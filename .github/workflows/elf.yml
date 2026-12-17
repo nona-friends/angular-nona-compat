@@ -1,0 +1,59 @@
+name: Angular AOT ELF
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  elf:
+    name: Angular ${{ matrix.major }} AOT ELF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [18, 19, 20, 21, 22]
+    env:
+      ANGULAR_MAJOR: ${{ matrix.major }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.3'
+          cache: npm
+          cache-dependency-path: matrix/${{ matrix.major }}/package-lock.json
+      - name: Install pinned build dependencies
+        run: npm ci --prefix "matrix/$ANGULAR_MAJOR" --no-audit --no-fund
+      - name: AOT compile and build Linux ELF
+        shell: bash
+        run: |
+          mkdir -p "out/$ANGULAR_MAJOR"
+          (
+            set -euo pipefail
+            git rev-parse HEAD
+            node --version
+            npm --version
+            node "matrix/$ANGULAR_MAJOR/node_modules/typescript/bin/tsc" --version
+            node build.mjs "$ANGULAR_MAJOR"
+            bash ci/build-elf.sh "$ANGULAR_MAJOR"
+          ) 2>&1 | tee "out/$ANGULAR_MAJOR/build.log"
+      - name: Run in Ubuntu without Node or a browser
+        shell: bash
+        run: |
+          version=$(node -p 'require("./matrix/" + process.env.ANGULAR_MAJOR + "/package.json").dependencies["@angular/core"]')
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap
+          bash ci/run-clean.sh "$ANGULAR_MAJOR" "$version" 2>&1 | tee "out/$ANGULAR_MAJOR/clean-ubuntu.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: angular-${{ matrix.major }}-elf-probe
+          path: |
+            out/${{ matrix.major }}/probe
+            out/${{ matrix.major }}/*.log
+            out/${{ matrix.major }}/*.txt
+            out/${{ matrix.major }}/SHA256SUMS
+            out/${{ matrix.major }}/bundle-inputs.json

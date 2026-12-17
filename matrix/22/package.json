@@ -1,0 +1,19 @@
+{
+  "name": "angular-nona-compat-aot-22",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.22.3"
+  },
+  "dependencies": {
+    "@angular/core": "22.3.3",
+    "rxjs": "7.8.2",
+    "tslib": "2.8.1"
+  },
+  "devDependencies": {
+    "@angular/compiler": "22.3.3",
+    "@angular/compiler-cli": "22.3.3",
+    "typescript": "6.0.3",
+    "esbuild": "0.25.10"
+  }
+}
