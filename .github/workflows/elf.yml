@@ -27,6 +27,10 @@ jobs:
           cache-dependency-path: matrix/${{ matrix.major }}/package-lock.json
       - name: Install pinned build dependencies
         run: npm ci --prefix "matrix/$ANGULAR_MAJOR" --no-audit --no-fund
+      - name: Test the compiled ticket workspace in the logical renderer
+        run: |
+          node build.mjs "$ANGULAR_MAJOR" desk
+          node desk.test.mjs "$ANGULAR_MAJOR"
       - name: AOT compile and build Linux ELF
         shell: bash
         run: |
