@@ -1,1 +1,4 @@
 <button nativeProbe (click)="increment()">{{ doubled() }}</button>
+@for (id of visible(); track id) {
+  <button nativeProbe [id]="id" (click)="select(id)">{{ id }}</button>
+}
