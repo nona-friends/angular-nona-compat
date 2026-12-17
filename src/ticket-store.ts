@@ -34,9 +34,12 @@ export class TicketStore {
   search(value: string) { this.query.set(value); this.page.set(1); }
   filter() { this.onlyOpen.update(v => !v); this.page.set(1); }
   sort() { this.reverse.update(v => !v); this.page.set(1); }
-  updateDraft(ticket: Ticket) {
-    if (ticket.title.trim()) this.error.set('');
-    this.draft.set(ticket);
+  updateDraft(change: 'closed' | 'urgent' | {title: string}) {
+    const current = this.draft();
+    if (!current) return;
+    if (typeof change !== 'string' && change.title.trim()) this.error.set('');
+    this.draft.set(typeof change === 'string'
+      ? {...current, [change]: !current[change]} : {...current, ...change});
   }
   edit(item?: Ticket) {
     this.error.set('');

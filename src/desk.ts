@@ -13,10 +13,10 @@ class DeskControl {}
   template: `
     <ng-content />
     <input deskControl placeholder="Название" [value]="draft.title"
-      (input)="patch({ title: $any($event.target).value })" />
+      (input)="change.emit({title: $any($event.target).value})" />
     <p deskControl>{{ store.error() || ((draft.closed ? 'Закрыта' : 'Открыта') + ' · ' + (draft.urgent ? 'Срочный' : 'Обычный')) }}</p>
-    <button deskControl (click)="patch({closed: !draft.closed})">Статус</button>
-    <button deskControl (click)="patch({urgent: !draft.urgent})">Приоритет</button>
+    <button deskControl (click)="change.emit('closed')">Статус</button>
+    <button deskControl (click)="change.emit('urgent')">Приоритет</button>
     <button deskControl (click)="save.emit()">Сохранить</button>
     <button deskControl (click)="cancel.emit()">Отмена</button>
   `
@@ -24,10 +24,9 @@ class DeskControl {}
 class TicketEditor {
   readonly store = inject(TicketStore);
   @Input({required: true}) draft!: Ticket;
-  @Output() draftChange = new EventEmitter<Ticket>();
+  @Output() change = new EventEmitter<'closed' | 'urgent' | {title: string}>();
   @Output() save = new EventEmitter<void>();
   @Output() cancel = new EventEmitter<void>();
-  patch(change: Partial<Ticket>) { this.draftChange.emit({...this.draft, ...change}); }
 }
 
 @Component({
