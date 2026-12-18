@@ -1,0 +1,37 @@
+name: Angular ticket desk GTK
+on:
+  push:
+    paths: ['src/**','build.mjs','desk.test.mjs','test-gui.mjs','ci/desk-desktop.*','.github/workflows/desk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: npm ci --prefix matrix/18
+      - run: |
+          node build.mjs 18 desk
+          node desk.test.mjs 18
+          node desk.test.mjs 18 scene
+          node build.mjs 18 desk-gui
+          cp out/18/desk-gui.js out/18/probe.js
+          bash ci/build-elf.sh 18
+      - run: |
+          mkdir -p out/18/receipts
+          docker run --rm -v "$PWD/out/18/probe:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/18/receipts:/receipts" ubuntu:24.04 bash /ci/desk-desktop.sh 2>&1 | tee out/18/receipts/desktop.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: angular-18-ticket-desk
+          path: |
+            out/18/probe
+            out/18/SHA256SUMS
+            out/18/file.txt
+            out/18/receipts/

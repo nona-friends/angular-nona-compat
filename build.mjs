@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const major = process.argv[2];
 const target = process.argv[3] ?? 'probe';
-if (!['probe', 'native', 'native-gui'].includes(target)) throw Error('Expected probe, native or native-gui');
+if (!['probe', 'desk', 'native', 'native-gui', 'desk-gui'].includes(target)) throw Error('Unknown build target ' + target);
 if (!['18', '19', '20', '21', '22'].includes(major)) throw new Error('Supply an Angular major from 18 to 22');
 const root = new URL('./', import.meta.url);
 const row = new URL('matrix/' + major + '/', root);
@@ -23,19 +23,20 @@ const compile = spawnSync(process.execPath, [fileURLToPath(ngc), '-p', 'tsconfig
 });
 if (compile.error) throw compile.error;
 if (compile.status !== 0) process.exit(compile.status ?? 1);
-const aot = await readFile(new URL('aot/' + (target === 'native-gui' ? 'native' : target) + '.js', row), 'utf8');
+const entry = new URL('aot/' + target + '.js', row);
+const aot = await readFile(new URL('aot/' + target.replace(/-gui$/, '') + '.js', row), 'utf8');
 if (!aot.includes('ɵɵdefineComponent') || !aot.includes('ɵɵlistener')) {
   throw new Error('Expected AOT component and custom-renderer listener instructions');
 }
 const output = new URL('out/' + major + '/', root);
 await mkdir(output, { recursive: true });
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL('aot/' + target + '.js', row))],
-  outfile: fileURLToPath(new URL(target === 'native' ? 'native.mjs' : target + '.js', output)),
+  entryPoints: [fileURLToPath(entry)],
+  outfile: fileURLToPath(new URL(['desk', 'native'].includes(target) ? target + '.mjs' : target + '.js', output)),
   bundle: true,
   platform: 'neutral',
   target: 'es2020',
-  format: target === 'native' ? 'esm' : 'iife',
+  format: ['desk', 'native'].includes(target) ? 'esm' : 'iife',
   define: { ngJitMode: 'false', ngDevMode: 'false', ngServerMode: 'false' },
   metafile: true,
 });
@@ -43,5 +44,5 @@ const inputs = Object.keys(bundle.metafile.inputs);
 if (inputs.some(path => /@angular\/(platform-|common\/|compiler\/)|zone\.js/.test(path))) {
   throw new Error('Unexpected browser, JIT, or Zone.js dependency');
 }
-await writeFile(new URL('bundle-inputs.json', output), JSON.stringify(inputs, null, 2) + '\n');
+await writeFile(new URL(target === 'desk' ? 'desk-inputs.json' : 'bundle-inputs.json', output), JSON.stringify(inputs, null, 2) + '\n');
 console.log('AOT Angular ' + manifest.version + ' / Node ' + process.version);

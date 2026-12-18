@@ -36,17 +36,17 @@ export class NativeDemo {
   ngOnDestroy() { console.log('closed', this.count()); }
 }
 
-export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo) {
+export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo,
+  hostName = 'native-demo', options = {title: 'Angular native', width: 480, height: 400}) {
   configurePlatform();
   let pending: Promise<void> | null = null;
   let opened = false;
   let closed = false;
   let request = () => {};
-  const host = new TreeNode('element', 'native-demo');
+  const host = new TreeNode('element', hostName);
   const renderer = new TreeRenderer(host, () => request());
   const {app, destroy} = await createNativeApplication(renderer, scheduling);
-  const scene = new Scene(gui, renderer, () => request(), close,
-    {title: 'Angular native', width: 480, height: 400});
+  const scene = new Scene(gui, renderer, () => request(), close, options);
   function close() {
     if (closed) return;
     closed = true;
