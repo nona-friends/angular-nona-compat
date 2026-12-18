@@ -8,11 +8,11 @@ Node. The results cover only the logical renderer path.
 
 | Angular core / compiler / compiler-cli | TypeScript | Scheduling | AOT and Node witness | Nona ELF | GTK |
 | --- | --- | --- | --- | --- | --- |
-| 18.2.14 | 5.5.4 | Experimental zoneless provider | PASS | Pending CI | Pending |
-| 19.2.25 | 5.8.3 | Experimental zoneless provider | PASS | Pending CI | Pending |
-| 20.3.36 | 5.9.3 | Stable zoneless provider | PASS | Pending CI | Pending |
-| 21.2.27 | 5.9.3 | Default zoneless | PASS | Pending CI | Pending |
-| 22.3.3 | 6.0.3 | Default zoneless | PASS | Pending CI | Pending |
+| 18.2.14 | 5.5.4 | Experimental zoneless provider | PASS | PASS | Counter PASS |
+| 19.2.25 | 5.8.3 | Experimental zoneless provider | PASS | PASS | Counter PASS |
+| 20.3.36 | 5.9.3 | Stable zoneless provider | PASS | PASS | Counter PASS |
+| 21.2.27 | 5.9.3 | Default zoneless | PASS | PASS | Counter PASS |
+| 22.3.3 | 6.0.3 | Default zoneless | PASS | PASS | Counter PASS |
 
 The npm registry returned `latest=22.3.3` and HTTP 404 for both core and
 compiler-cli at 22.3.4, while the official GitHub latest-release page showed
@@ -45,7 +45,21 @@ frozen object with only `head: null`. The fixture has no document global,
 document injection provider, style host provider or document methods. The
 adapter is specific to this style-free path.
 
-Linux and GTK evidence will be recorded when the corresponding processes run.
+Hosted evidence on adapter commit `550ba480081fb423a582396dd341c9f516052444`
+passed all five [AOT ELF rows](https://github.com/nona-friends/angular-nona-compat/actions/runs/50235042506)
+and all five [native GTK counter rows](https://github.com/nona-friends/angular-nona-compat/actions/runs/50235042673).
+Each native row compiled and executed an ELF with GTK on X11/Xvfb, while the
+counter registered ten clicks and clean shutdown. The commit merged via [PR #10](https://github.com/nona-friends/angular-nona-compat/pull/10).
+These are counter results; medium workspace and external consumer acceptance
+use their own workflow receipts. A later exact-tag release must run all gates again.
+
+The first native workspace test failed on mouse coordinates in
+[run 50235519405](https://github.com/nona-friends/angular-nona-compat/actions/runs/50235519405).
+After switching to window-relative accessible bounds, the next run advanced
+through paging, filtering and the cancel/reopen sequence, but failed an AT-SPI
+text assertion. Its screenshot showed the expected initial editor title.
+The revised scenario waits for the full native text using the reported
+character count. See [run 50236822603](https://github.com/nona-friends/angular-nona-compat/actions/runs/50236822603).
 
 Verified with `validate.ps1 <major>` under the workspace CPU wrapper.
 Each final invocation returned 0. These SHA-256 values identify the local
