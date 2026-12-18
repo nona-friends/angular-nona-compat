@@ -83,7 +83,27 @@ RSS was 151340 KiB initially and 164752 KiB at the end; the ELF was 32747520
 bytes. The downloaded ELF matched the recorded SHA-256
 `3f137b70b8b617f18a46f6fe1eaedb5f3e0e1736a1752004b0885a53619bd256`.
 These timings include the X11 input and accessibility observer overhead.
-The 100-cycle native editor stress scenario belongs to the 250-record row.
+The 250-record row in the same run also passed all 100 native editor cycles.
+The downloaded ELF matched the same SHA-256 as the 1,000-record row;
+each cycle restored the baseline visible native control count after cancel.
+The 250-record receipt reported 30 samples, startup 4105.0 ms,
+p50 1675.6 ms, p95 2303.2 ms, p99 2305.8 ms, RSS 151764 KiB initially and
+165596 KiB at the end, and clean process shutdown.
+
+Comparable native X11/Xvfb results for
+[Vue 3.5.22](https://github.com/nona-friends/vue-nona-compat/actions/runs/50238448519)
+and Angular 18.2.14, both built using Nona v0.38.0:
+
+| Dataset | Framework | ELF bytes | Startup to label, ms | RSS start/end, KiB | p50/p95/p99, ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 250 | Vue | 27344896 | 4087.2 | 147880/159192 | 1656.7/2253.9/2255.1 |
+| 250 | Angular | 32747520 | 4105.0 | 151764/165596 | 1675.6/2303.2/2305.8 |
+| 1000 | Vue | 27344896 | 4189.8 | 149948/160848 | 1667.9/2275.2/2279.5 |
+| 1000 | Angular | 32747520 | 4023.3 | 151340/164752 | 1646.5/2258.6/2259.7 |
+
+These separate hosted runs measure time from keyboard input to the changed
+observed accessibility label. They include test-driver, X11 and AT-SPI overhead,
+so they do not establish comparative framework-only rendering latency.
 
 The Angular 18 installed consumer test passed on
 `5f40bfa790f2dfbc9f649b4600d9eff6bb96fd77`, job
