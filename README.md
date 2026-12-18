@@ -10,6 +10,30 @@ for the acceptance criteria and [REPORT.md](REPORT.md) for verified results.
 
 ## Ticket workspace
 
+### Build from a consumer project
+
+Create a local package archive with `npm pack` in this checkout. For a fresh
+consumer, copy the archive and the selected `matrix/<major>/package.json`
+into a new directory. Install the archive and pinned compiler dependencies:
+
+```sh
+npm install ./angular-nona-compat-0.0.1.tgz
+npx --no-install angular-nona-build 18 src main.ts bundle.js
+# On Ubuntu 24.04 x64 with GTK 4:
+npx --no-install angular-nona-build 18 src main.ts app --elf
+./app
+```
+
+Use a standalone component, with the marker directive and
+`CUSTOM_ELEMENTS_SCHEMA` from the native example, in your own source
+directory. Import `openNative` from `angular-nona-compat` and bootstrap
+your component with the GUI module and component selector. Keep the
+consumer's package-lock.json. The CLI verifies the installed versions
+against the matching matrix and uses the pinned Nona SDK checksum.
+
+Run `npm run test:consumer -- 18` from this checkout to exercise package
+installation, offline reinstall, template rebuild and AOT diagnostics.
+
 Run the standalone Angular application against the in-memory Renderer2.
 This exercises AOT, dependency injection, signals, tracked views, projection
 and editor inputs and outputs. The test drives rendered controls with 250

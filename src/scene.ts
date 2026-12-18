@@ -58,7 +58,8 @@ export class Scene {
     }});
   }
   private sync(node: TreeNode, seen: Set<TreeNode>): NativeElement {
-    const kind = node.kind === 'text' ? 'text' : controls[node.name];
+    const kind = node === this.renderer.host ? 'column' :
+      node.kind === 'text' ? 'text' : controls[node.name];
     if (!kind) throw Error('Unsupported native element ' + node.name);
     const children = kind === 'column' || kind === 'row'
       ? node.children.filter(n => n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()))
