@@ -1,0 +1,36 @@
+name: Angular external consumer
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  consumer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [18, 19, 20, 21, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - if: matrix.major != 18
+        run: npm run test:consumer -- ${{ matrix.major }}
+      - if: matrix.major == 18
+        run: npm run test:consumer -- 18 --elf
+      - if: matrix.major == 18
+        name: Run the installed consumer ELF in clean Ubuntu
+        shell: bash
+        run: |
+          mkdir -p out/consumer-receipts
+          chmod +x out/consumer-native
+          sha256sum out/consumer-native > out/consumer-receipts/SHA256SUMS
+          docker run --rm -v "$PWD/out/consumer-native:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/consumer-receipts:/receipts" ubuntu:24.04 bash /ci/consumer-desktop.sh 2>&1 | tee out/consumer-receipts/desktop.log
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.major == 18
+        with:
+          name: angular-external-consumer-native
+          path: |
+            out/consumer-native
+            out/consumer-receipts/

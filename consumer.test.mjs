@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, writeFile, copyFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
+import { createTestGui } from './test-gui.mjs'
+
+const major = process.argv[2] || '18'
+const root = process.cwd()
+const matrix = resolve(root, 'matrix', major)
+await mkdir('out', {recursive:true})
+const directory = await mkdtemp(resolve(root, 'out/consumer-'))
+const npm = process.env.npm_execpath
+if (!npm) throw Error('Run with npm run test:consumer')
+function run(command, args, cwd, expected = 0) {
+  const result = spawnSync(command, args, {cwd, encoding:'utf8'})
+  if (result.error) throw result.error
+  assert.equal(result.status, expected, result.stdout + result.stderr)
+  return result.stdout + result.stderr
+}
+const pack = JSON.parse(run(process.execPath, [npm, 'pack', '--json', '--pack-destination', directory], root))
+const manifest = JSON.parse(await readFile(resolve(matrix, 'package.json'), 'utf8'))
+manifest.dependencies['angular-nona-compat'] = 'file:./' + pack[0].filename
+await writeFile(resolve(directory, 'package.json'), JSON.stringify(manifest))
+await copyFile(resolve(matrix,'package-lock.json'), resolve(directory,'package-lock.json'))
+run(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
+run(process.execPath, [npm, 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
+const src = resolve(directory, 'src')
+await mkdir(src)
+await writeFile(resolve(src, 'main.ts'), `
+import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { openNative } from 'angular-nona-compat';
+declare const process: {getBuiltinModule(name: string): any};
+@Directive({selector:'[native]',standalone:true})
+class Native {}
+@Component({standalone:true,selector:'consumer-app',imports:[Native],schemas:[CUSTOM_ELEMENTS_SCHEMA],templateUrl:'./app.html'})
+class App {
+  count = signal(0);
+  add() { this.count.update(value => value + 1); }
+  ngOnDestroy() { console.log('closed'); }
+}
+void openNative(process.getBuiltinModule('nona:gui'), App, 'consumer-app').then(app => {
+  (globalThis as any).consumer = app;
+  console.log('ready');
+});
+`)
+const cli = ['node_modules/angular-nona-compat/consumer-cli.mjs', major, 'src', 'main.ts', 'bundle.js']
+for (const title of ['Первый', 'Второй']) {
+  await writeFile(resolve(src,'app.html'), `<n-column native><n-text native>${title} {{ count() }}</n-text><n-button native (click)="add()">Добавить</n-button></n-column>`)
+  run(process.execPath, cli, directory)
+  const {gui, all, close} = createTestGui()
+  const sandbox = {console, process:{getBuiltinModule: () => gui}, performance, setTimeout, clearTimeout, queueMicrotask}
+  runInNewContext(await readFile(resolve(directory, 'bundle.js'), 'utf8'), sandbox)
+  const deadline = Date.now() + 5000
+  while (!sandbox.consumer && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(sandbox.consumer, 'consumer app bootstrapped')
+  assert.equal(all('text')[0].props.text.trim(), title + ' 0')
+  all('button')[0].events.get('activate')({})
+  await sandbox.consumer.applied()
+  assert.equal(all('text')[0].props.text.trim(), title + ' 1')
+  close()
+}
+await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
+assert.match(run(process.execPath, cli, directory, 1), /app\.html/)
+if (process.argv.includes('--elf')) {
+  await writeFile(resolve(src,'app.html'), '<n-column native><n-text native>Второй {{ count() }}</n-text><n-button native (click)="add()">Добавить</n-button></n-column>')
+  console.log(run(process.execPath, [...cli.slice(0,4), 'native', '--elf'], directory))
+  await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
+}
+console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

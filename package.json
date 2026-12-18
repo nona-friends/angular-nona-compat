@@ -1,0 +1,14 @@
+{
+  "name": "angular-nona-compat",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {"test:consumer": "node consumer.test.mjs"},
+  "bin": {"angular-nona-build": "./consumer-cli.mjs"},
+  "files": [
+    "consumer-cli.mjs", "src/tree.ts", "src/runtime.ts", "src/scene.ts", "src/native.ts",
+    "matrix/*/package.json", "matrix/*/package-lock.json", "matrix/*/scheduling.ts",
+    "tsconfig.base.json", "ci/build-elf.sh", "README.md", "SPEC.md"
+  ],
+  "engines": {"node": ">=22.22.3"}
+}
