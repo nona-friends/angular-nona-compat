@@ -40,6 +40,8 @@ export class TreeRenderer implements Renderer2 {
     child.parent = parent;
   }
   removeChild(parent: TreeNode | null, child: TreeNode) {
+    // Angular can detach an embedded view without supplying the host.
+    parent ??= child.parent;
     if (!parent || child.parent !== parent) return;
     parent.children.splice(parent.children.indexOf(child), 1);
     child.parent = null;
