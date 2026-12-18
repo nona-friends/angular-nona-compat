@@ -61,6 +61,16 @@ text assertion. Its screenshot showed the expected initial editor title.
 The revised scenario waits for the full native text using the reported
 character count. See [run 50236822603](https://github.com/nona-friends/angular-nona-compat/actions/runs/50236822603).
 
+The Angular 18 installed consumer test passed on
+`5f40bfa790f2dfbc9f649b4600d9eff6bb96fd77`, job
+[154946976213](https://github.com/nona-friends/angular-nona-compat/actions/runs/50239055863/job/154946976213).
+It installed the local package, reinstalled its dependencies offline,
+rebuilt the AOT template, compiled the external application into ELF and
+observed the changed template and a real GTK button click in Ubuntu 24.04
+with GTK 4.14.5. Shutdown was observed and the extracted ELF hash checked
+against the archived receipt:
+`eb89ce98e94e6542d2be5be99252186adf2c6732cece95a0b8d0327e0d61c63c`.
+
 Verified with `validate.ps1 <major>` under the workspace CPU wrapper.
 Each final invocation returned 0. These SHA-256 values identify the local
 JavaScript witnesses produced on Windows.
