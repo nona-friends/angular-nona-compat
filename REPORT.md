@@ -72,6 +72,19 @@ before save. The downloaded ELF matched the receipt SHA-256
 The longer 250/1000-record performance and lifecycle acceptance remains
 separate from this smoke scenario.
 
+The hosted 1,000-record workspace acceptance passed on
+`4aba76750bfd323eacf5a1727738a16bb8b1d368`.
+[Run 50238501626, acceptance (1000)](https://github.com/nona-friends/angular-nona-compat/actions/runs/50238501626)
+verified native focus, caret and selection during sorting, search, page and
+editor operations, validation, save/cancel, undo and process shutdown.
+Thirty input-to-observed-accessible-label samples produced p50 1646.5 ms,
+p95 2258.6 ms and p99 2259.7 ms. Startup to the observed label was 4023.3 ms.
+RSS was 151340 KiB initially and 164752 KiB at the end; the ELF was 32747520
+bytes. The downloaded ELF matched the recorded SHA-256
+`3f137b70b8b617f18a46f6fe1eaedb5f3e0e1736a1752004b0885a53619bd256`.
+These timings include the X11 input and accessibility observer overhead.
+The 100-cycle native editor stress scenario belongs to the 250-record row.
+
 The Angular 18 installed consumer test passed on
 `5f40bfa790f2dfbc9f649b4600d9eff6bb96fd77`, job
 [154946976213](https://github.com/nona-friends/angular-nona-compat/actions/runs/50239055863/job/154946976213).
