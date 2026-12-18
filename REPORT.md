@@ -126,3 +126,12 @@ JavaScript witnesses produced on Windows.
 21  57b41252b7593e8804697f82539e12f2e397e530a6c48fdf72ecd4a1659230d8
 22  8273b8e8fdd27ea946c77909b2f8ed91c87d7bcd9a5382604a4e0679cf1455fe
 ```
+
+## Release-candidate acceptance deadline
+
+The shared AT-SPI/X11 acceptance driver reached its 1500-second outer
+deadline in the [Vue candidate run](https://github.com/nona-friends/vue-nona-compat/actions/runs/50248482974/job/154977821964)
+while still exercising editor controls. The Angular candidate uses the same
+driver. Its observation deadline is now 2100 seconds and its job timeout 50
+minutes. All 100 editor cycles, 30 samples, state assertions and clean process
+shutdown remain required. The original Vue run remains a failed run.
