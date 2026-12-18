@@ -1,4 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
+declare const process: {env?: Record<string, string>};
+const size = process.env?.NONA_DESK_RECORDS === '1000' ? 1000 : 250;
 
 export interface Ticket {
   id: number;
@@ -9,8 +11,8 @@ export interface Ticket {
 
 @Injectable()
 export class TicketStore {
-  private nextId = 251;
-  private readonly items = signal<Ticket[]>(Array.from({ length: 250 }, (_, i) => ({
+  private nextId = size + 1;
+  private readonly items = signal<Ticket[]>(Array.from({ length: size }, (_, i) => ({
     id: i + 1, title: (i % 2 ? 'Печать ' : 'Доступ ') + (i + 1),
     closed: i % 2 === 1, urgent: i % 3 === 0
   })));

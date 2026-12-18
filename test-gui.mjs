@@ -24,6 +24,10 @@ export function createTestGui() {
     constructor(options) { this.options = options; window = this }
     setRoot(root) { this.root = root; return this }
     open() {}
+    addShortcut(key, modifiers, callback) {
+      this.shortcut = callback
+      return () => { this.shortcut = null }
+    }
     dispose() { this.disposed = true }
   }
   const walk = node => [node, ...node.children.flatMap(walk)]
@@ -31,6 +35,7 @@ export function createTestGui() {
   return {
     gui: {Element, Window},
     all,
+    shortcut: () => window.shortcut(),
     close() {
       window.options.onEvent({type:'close'})
       assert.equal(window.disposed, true)

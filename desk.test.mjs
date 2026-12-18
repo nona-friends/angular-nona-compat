@@ -50,6 +50,13 @@ const released = n => mock ? n.events.size === 0 : n.listeners.size === 0
 const see = expected => assert.ok(texts().includes(expected), expected + ' missing in ' + texts())
 const records = () => texts().filter(s => /^#\d+ · /.test(s))
 see('Заявок: 250 · 1/50')
+if (mock) {
+  mock.shortcut()
+  await native.applied()
+  assert.deepEqual(records().map(r => r.split(' ')[0]), ['#250','#249','#248','#247','#246'])
+  mock.shortcut()
+  await native.applied()
+}
 assert.equal(new Set(records()).size, 5)
 await click('Далее')
 see('Заявок: 250 · 2/50')
