@@ -6,6 +6,7 @@ import time
 import pyatspi
 
 pid = int(sys.argv[1])
+window_id = sys.argv[2]
 desktop = pyatspi.Registry.getDesktop(0)
 
 
@@ -43,10 +44,10 @@ def xdo(*args):
 
 def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
     node = find(name, role)
-    bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+    bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
     assert bounds.width > 0 and bounds.height > 0, (name, bounds)
-    xdo("mousemove", bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "click", 1)
-    print("clicked", name, flush=True)
+    xdo("mousemove", "--window", window_id, bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "click", 1)
+    print("clicked", name, bounds, flush=True)
 
 
 def paste(value):

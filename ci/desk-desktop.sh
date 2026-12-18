@@ -21,6 +21,6 @@ timeout 10 bash -c 'until grep -Fxq ready /receipts/events.log; do kill -0 "$1" 
 id=$(timeout 10 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
 xdotool windowactivate "$id"
 timeout 10 bash -c 'until [ "$(xdotool getactivewindow)" = "$1" ]; do sleep .05; done' _ "$id"
-python3 /ci/desk-desktop.py "$pid"
+python3 /ci/desk-desktop.py "$pid" "$id"
 wait "$pid"
 grep -Fx 'closed' /receipts/events.log
