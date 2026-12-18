@@ -76,7 +76,8 @@ def paste(value, replace=True):
 
 
 def read(name):
-    return entry(name).queryText().getText(0, -1)
+    text = entry(name).queryText()
+    return text.getText(0, text.characterCount)
 
 
 def wait_text(name, value):
@@ -85,7 +86,7 @@ def wait_text(name, value):
         if read(name) == value:
             return
         time.sleep(.02)
-    raise AssertionError(f"Entry {name} did not become {value}")
+    raise AssertionError(f"Entry {name} did not become {value!r}: observed {read(name)!r}")
 
 
 def rss():
@@ -121,7 +122,7 @@ button(f"№{size}")
 after = entry("Поиск")
 assert after.getState().contains(pyatspi.STATE_FOCUSED)
 text = after.queryText()
-assert text.getText(0, -1) == "Печать"
+assert text.getText(0, text.characterCount) == "Печать"
 assert text.getSelection(0) == selection and text.caretOffset == caret
 xdo("key", "ctrl+r")
 button("№2")
