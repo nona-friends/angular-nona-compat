@@ -18,7 +18,7 @@ function unsupported(operation: string): never {
 
 export class TreeRenderer implements Renderer2 {
   readonly data = Object.create(null);
-  constructor(readonly host: TreeNode) {}
+  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) {}
   destroy() {}
   destroyNode(node: TreeNode) { node.listeners.clear(); }
   createElement(name: string, namespace?: string | null) {
@@ -38,6 +38,7 @@ export class TreeRenderer implements Renderer2 {
     const index = anchor ? parent.children.indexOf(anchor) : parent.children.length;
     parent.children.splice(index, 0, child);
     child.parent = parent;
+    this.changed();
   }
   removeChild(parent: TreeNode | null, child: TreeNode) {
     // Angular can detach an embedded view without supplying the host.
@@ -45,6 +46,7 @@ export class TreeRenderer implements Renderer2 {
     if (!parent || child.parent !== parent) return;
     parent.children.splice(parent.children.indexOf(child), 1);
     child.parent = null;
+    this.changed();
   }
   selectRootElement(host: TreeNode | string, preserveContent = false) {
     if (typeof host === 'string') {
@@ -64,18 +66,21 @@ export class TreeRenderer implements Renderer2 {
   setAttribute(node: TreeNode, name: string, value: string, namespace?: string | null) {
     if (namespace || /^style$|^class$|^on/i.test(name)) unsupported('attribute ' + name);
     node.attributes.set(name, value);
+    this.changed();
   }
   removeAttribute(node: TreeNode, name: string, namespace?: string | null) {
     if (namespace) unsupported('attribute namespace ' + namespace);
     node.attributes.delete(name);
+    this.changed();
   }
   setProperty(node: TreeNode, name: string, value: unknown) {
     if (['innerHTML', 'outerHTML', 'className', 'style', 'textContent'].includes(name)) {
       unsupported('property ' + name);
     }
     node.properties.set(name, value);
+    this.changed();
   }
-  setValue(node: TreeNode, value: string) { node.value = value; }
+  setValue(node: TreeNode, value: string) { node.value = value; this.changed(); }
   addClass() { unsupported('CSS classes'); }
   removeClass() { unsupported('CSS classes'); }
   setStyle() { unsupported('CSS styles'); }

@@ -1,0 +1,37 @@
+name: Angular native GTK
+on:
+  push:
+    paths: ['src/**','build.mjs','native.test.mjs','ci/native-desktop.sh','.github/workflows/native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gtk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [18, 19, 20, 21, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: npm ci --prefix matrix/${{ matrix.major }}
+      - run: |
+          node build.mjs ${{ matrix.major }} native
+          node native.test.mjs ${{ matrix.major }}
+          node build.mjs ${{ matrix.major }} native-gui
+      - run: |
+          cp out/${{ matrix.major }}/native-gui.js out/${{ matrix.major }}/probe.js
+          bash ci/build-elf.sh ${{ matrix.major }}
+      - run: |
+          docker run --rm -v "$PWD/out/${{ matrix.major }}/probe:/native:ro" -v "$PWD/ci/native-desktop.sh:/desktop.sh:ro" ubuntu:24.04 bash /desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: angular-${{ matrix.major }}-native
+          path: |
+            out/${{ matrix.major }}/probe
+            out/${{ matrix.major }}/SHA256SUMS
+            out/${{ matrix.major }}/file.txt
