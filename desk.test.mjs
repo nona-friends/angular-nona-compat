@@ -1,19 +1,38 @@
 import assert from 'node:assert/strict'
+import { createTestGui } from './test-gui.mjs'
 const major = process.argv[2] || '18'
-const { openDesk } = await import('./out/' + major + '/desk.mjs')
-const { host, renderer, app, destroy } = await openDesk()
+const { openDesk, openNativeDesk } = await import('./out/' + major + '/desk.mjs')
+const mock = process.argv[3] === 'scene' ? createTestGui() : null
+const native = mock ? await openNativeDesk(mock.gui) : null
+const { host, renderer, app, destroy } = native
+  ? { host: native.renderer.host, renderer: native.renderer, app: native.app, destroy: native.close }
+  : await openDesk()
 const walk = n => [n, ...n.children.flatMap(walk)]
 const all = name => walk(host).filter(n => n.name === name)
 const content = n => walk(n).filter(c => c.kind === 'text').map(c => c.value).join('').trim()
-const texts = () => all('p').map(content)
-const values = () => all('input').map(n => n.properties.get('value'))
+const texts = () => mock ? mock.all('text').map(n => n.props.text.trim()) : all('p').map(content)
+const values = () => mock ? mock.all('entry').map(n => n.props.text) : all('input').map(n => n.properties.get('value'))
 async function click(label) {
+  if (mock) {
+    const button = mock.all('button').find(n => n.props.text.trim() === label)
+    assert.ok(button?.props.enabled, label)
+    button.events.get('activate')({})
+    await native.applied()
+    return
+  }
   const button = all('button').find(b => content(b) === label)
   assert.ok(button && !button.properties.get('disabled'), label)
   assert.equal(renderer.emit(button, 'click'), 1)
   await app.whenStable()
 }
 async function fill(index, value) {
+  if (mock) {
+    const field = mock.all('entry')[index]
+    field.props.text = value
+    field.events.get('input')({text: value})
+    await native.applied()
+    return
+  }
   const field = all('input')[index]
   field.properties.set('value', value)
   assert.equal(renderer.emit(field, 'input', { target: { value } }), 1)
@@ -21,12 +40,13 @@ async function fill(index, value) {
 }
 function close() {
   const controls = walk(host)
-  destroy()
+  if (mock) mock.close()
+  else destroy()
   assert.ok(controls.every(n => n.listeners.size === 0))
 }
 
-const controls = () => walk(host).filter(n => n.listeners.size)
-const released = n => n.listeners.size === 0
+const controls = () => mock ? [...mock.all('button'), ...mock.all('entry')] : walk(host).filter(n => n.listeners.size)
+const released = n => mock ? n.events.size === 0 : n.listeners.size === 0
 const see = expected => assert.ok(texts().includes(expected), expected + ' missing in ' + texts())
 const records = () => texts().filter(s => /^#\d+ · /.test(s))
 see('Заявок: 250 · 1/50')

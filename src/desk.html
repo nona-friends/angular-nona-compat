@@ -1,17 +1,24 @@
+<n-column deskControl [padding]="16" [gap]="6">
 <p deskControl>Заявок: {{ store.matches().length }} · {{ store.page() }}/{{ store.pages() }}</p>
 <input deskControl placeholder="Поиск" [value]="store.query()" (input)="store.search($any($event.target).value)" />
+<n-row deskControl [gap]="6">
 <button deskControl (click)="store.filter()">{{ store.onlyOpen() ? 'Все' : 'Открытые' }}</button>
 <button deskControl (click)="store.sort()">Порядок</button>
 <button deskControl [disabled]="!!store.draft()" (click)="store.edit()">Создать</button>
 <button deskControl [disabled]="!store.history().length || !!store.draft()" (click)="store.undo()">Вернуть</button>
+</n-row>
 @for (item of store.rows(); track item.id) {
+  <n-row deskControl [gap]="6">
   <p deskControl>#{{ item.id }} · {{ item.title }} · {{ item.closed ? 'Закрыта' : 'Открыта' }} · {{ item.urgent ? 'Срочный' : 'Обычный' }}</p>
   <button deskControl [disabled]="!!store.draft()" (click)="store.edit(item)">№{{ item.id }}</button>
+  </n-row>
 } @empty {
   <p deskControl>Ничего не найдено</p>
 }
+<n-row deskControl [gap]="6">
 <button deskControl [disabled]="store.page() === 1" (click)="store.page.set(store.page() - 1)">Назад</button>
 <button deskControl [disabled]="store.page() === store.pages()" (click)="store.page.set(store.page() + 1)">Далее</button>
+</n-row>
 @if (store.draft(); as draft) {
   <ticket-editor [draft]="draft" (change)="store.updateDraft($event)"
     (save)="store.save()" (cancel)="store.draft.set(null)">
@@ -20,3 +27,4 @@
 } @else {
   <p deskControl>История: {{ store.recent() }}</p>
 }
+</n-column>

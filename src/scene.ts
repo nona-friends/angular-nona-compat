@@ -26,6 +26,8 @@ interface RecordEntry {
 const controls: Record<string, string> = {
   'native-demo': 'column', 'n-column': 'column', 'n-row': 'row',
   'n-text': 'text', 'n-button': 'button', 'n-input': 'entry',
+  'ticket-desk': 'column', 'ticket-editor': 'column',
+  'p': 'text', 'button': 'button', 'input': 'entry',
 };
 
 function text(node: TreeNode): string {
