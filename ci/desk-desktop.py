@@ -55,6 +55,20 @@ def paste(value):
     xdo("key", "ctrl+a", "ctrl+v")
 
 
+def wait_text(name, expected):
+    deadline = time.monotonic() + 10
+    actual = None
+    while time.monotonic() < deadline:
+        node = find(name, pyatspi.ROLE_TEXT)
+        text = node.queryText()
+        actual = text.getText(0, text.characterCount)
+        if actual == expected:
+            print("observed entry", name, repr(actual), flush=True)
+            return
+        time.sleep(.05)
+    raise AssertionError(f"{name}: expected {expected!r}, observed {actual!r}")
+
+
 click("Далее")
 find("№6", pyatspi.ROLE_PUSH_BUTTON)
 click("Поиск", pyatspi.ROLE_TEXT)
@@ -68,12 +82,13 @@ click("Все")
 click("№1")
 click("Название", pyatspi.ROLE_TEXT)
 paste("Новый заголовок")
+wait_text("Название", "Новый заголовок")
 click("Отмена")
 click("№1")
-entry = find("Название", pyatspi.ROLE_TEXT)
-assert entry.queryText().getText(0, -1) == "Доступ 1"
+wait_text("Название", "Доступ 1")
 click("Название", pyatspi.ROLE_TEXT)
 paste("Новый заголовок")
+wait_text("Название", "Новый заголовок")
 click("Статус")
 click("Сохранить")
 click("Поиск", pyatspi.ROLE_TEXT)
