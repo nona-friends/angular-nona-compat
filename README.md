@@ -52,8 +52,22 @@ node desk.test.mjs 18
 ```
 
 Replace 18 in all three commands to test another pinned row. The desk
-bundle exports openDesk for logical tests. GTK integration is pending.
-The ELF in the workflow still covers the smaller bootstrap probe.
+bundle exports `openDesk` for logical tests and `openNativeDesk` for
+renderer-to-scene tests. The five pinned Angular majors have hosted small
+ELF and GTK counter receipts. The native medium desk and installed
+consumer ELF acceptance use Angular 18.2.14. See REPORT.md for the exact
+commits, workflow links, limitations and comparative responsiveness observations.
+
+The supported native elements include rows, columns, text, buttons and
+entries. The adapter uses normal Angular inputs, events and value bindings
+to control them. Tracked row reordering within the same container preserves
+native control identity. Moving an already-attached control between different
+containers is outside the supported preview. `ApplicationRef.whenStable()`
+observes Angular scheduling. `await native.applied()` additionally waits for
+the retained scene adapter's Element updates, but does not assert that a
+frame has been presented. Nona v0.38.0 applies individual Element updates;
+a single atomic transaction for the whole scene is unavailable.
+Use Ctrl+R in the desk to sort without leaving the active entry.
 
 ## Reproduce the first checkpoint
 
