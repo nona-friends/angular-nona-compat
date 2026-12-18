@@ -2,6 +2,7 @@ name: Angular native workspace acceptance
 on:
   workflow_call:
   push:
+    branches: ['**']
     paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
   workflow_dispatch:
 permissions:

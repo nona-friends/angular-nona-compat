@@ -3,6 +3,7 @@ name: Angular AOT ELF
 on:
   workflow_call:
   push:
+    branches: ['**']
   workflow_dispatch:
 
 permissions:

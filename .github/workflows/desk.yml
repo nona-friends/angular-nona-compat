@@ -2,6 +2,7 @@ name: Angular ticket desk GTK
 on:
   workflow_call:
   push:
+    branches: ['**']
     paths: ['src/**','build.mjs','desk.test.mjs','test-gui.mjs','ci/desk-desktop.*','.github/workflows/desk.yml']
   workflow_dispatch:
 permissions:
