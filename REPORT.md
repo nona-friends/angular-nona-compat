@@ -61,6 +61,17 @@ text assertion. Its screenshot showed the expected initial editor title.
 The revised scenario waits for the full native text using the reported
 character count. See [run 50236822603](https://github.com/nona-friends/angular-nona-compat/actions/runs/50236822603).
 
+The corrected medium desk passed native paging, Cyrillic search, filter,
+cancel, save, undo and clean close on commit
+`4da1ae9e1e55ddda4a6314b98717127253b8f773`.
+[Run 50238476133](https://github.com/nona-friends/angular-nona-compat/actions/runs/50238476133)
+used Ubuntu 24.04, GTK 4.14.5 and X11/Xvfb. The accessible editor returned
+the edited title, the original title after cancel/reopen, and the new title
+before save. The downloaded ELF matched the receipt SHA-256
+`3dca4666737e13e359ee95cbe2f16df70d368eedcc67e56efc4207ab0a8e4a54`.
+The longer 250/1000-record performance and lifecycle acceptance remains
+separate from this smoke scenario.
+
 The Angular 18 installed consumer test passed on
 `5f40bfa790f2dfbc9f649b4600d9eff6bb96fd77`, job
 [154946976213](https://github.com/nona-friends/angular-nona-compat/actions/runs/50239055863/job/154946976213).
