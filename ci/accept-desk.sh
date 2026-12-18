@@ -11,7 +11,8 @@ if [ -z "${DISPLAY:-}" ]; then
   ldd /native
   uname -a
   export LANG=C.UTF-8 GDK_BACKEND=x11 GTK_A11Y=atspi GSK_RENDERER=cairo
-  exec timeout 1500 dbus-run-session -- xvfb-run -a bash /ci/accept-desk.sh
+  # Full AT-SPI tree observations during 100 editor cycles need runner headroom.
+  exec timeout 2100 dbus-run-session -- xvfb-run -a bash /ci/accept-desk.sh
 fi
 openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'

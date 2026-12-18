@@ -1,6 +1,8 @@
 name: Angular native GTK
 on:
+  workflow_call:
   push:
+    branches: ['**']
     paths: ['src/**','build.mjs','native.test.mjs','ci/native-desktop.sh','.github/workflows/native.yml']
   workflow_dispatch:
 permissions:

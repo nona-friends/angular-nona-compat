@@ -1,0 +1,79 @@
+name: Release v0.1.0
+on:
+  push:
+    tags: ['v0.1.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: compat-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  runtime:
+    uses: ./.github/workflows/elf.yml
+  native:
+    uses: ./.github/workflows/native.yml
+  desk:
+    uses: ./.github/workflows/desk.yml
+  workspace:
+    uses: ./.github/workflows/desk-acceptance.yml
+  consumer:
+    uses: ./.github/workflows/consumer.yml
+  assemble:
+    needs: [runtime, native, desk, workspace, consumer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: angular-desk-*-evidence
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: angular-external-consumer-native
+          path: verified/consumer
+      - name: Prepare release package and test receipts
+        run: |
+          node ci/assemble-release.test.mjs angular
+          mkdir -p release
+          npm pack --pack-destination release
+          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe --exclude=consumer-native -C verified .
+          node ci/assemble-release.mjs angular
+          (cd release && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-angular-v0.1.0
+          path: release/
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0'
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-angular-v0.1.0
+          path: release
+      - name: Publish the verified release and verify downloaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test "$(git rev-parse "$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
+          (cd release && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,url --jq 'if .isDraft or .tagName != "v0.1.0" then error("Invalid release") else .url end'
+          mkdir published
+          gh release download "$GITHUB_REF_NAME" --dir published
+          (cd published && sha256sum -c SHA256SUMS)

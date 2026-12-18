@@ -1,6 +1,8 @@
 name: Angular native workspace acceptance
 on:
+  workflow_call:
   push:
+    branches: ['**']
     paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
   workflow_dispatch:
 permissions:
@@ -8,7 +10,7 @@ permissions:
 jobs:
   acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -24,9 +26,7 @@ jobs:
         run: |
           node build.mjs 18 desk
           node desk.test.mjs 18 scene
-          node build.mjs 18 desk-gui
-          cp out/18/desk-gui.js out/18/probe.js
-          bash ci/build-elf.sh 18
+          bash ci/build-external-desk.sh
       - name: Native input and responsiveness
         shell: bash
         run: |

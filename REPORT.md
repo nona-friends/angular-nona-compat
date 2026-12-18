@@ -8,11 +8,11 @@ Node. The results cover only the logical renderer path.
 
 | Angular core / compiler / compiler-cli | TypeScript | Scheduling | AOT and Node witness | Nona ELF | GTK |
 | --- | --- | --- | --- | --- | --- |
-| 18.2.14 | 5.5.4 | Experimental zoneless provider | PASS | Pending CI | Pending |
-| 19.2.25 | 5.8.3 | Experimental zoneless provider | PASS | Pending CI | Pending |
-| 20.3.36 | 5.9.3 | Stable zoneless provider | PASS | Pending CI | Pending |
-| 21.2.27 | 5.9.3 | Default zoneless | PASS | Pending CI | Pending |
-| 22.3.3 | 6.0.3 | Default zoneless | PASS | Pending CI | Pending |
+| 18.2.14 | 5.5.4 | Experimental zoneless provider | PASS | PASS | Counter PASS |
+| 19.2.25 | 5.8.3 | Experimental zoneless provider | PASS | PASS | Counter PASS |
+| 20.3.36 | 5.9.3 | Stable zoneless provider | PASS | PASS | Counter PASS |
+| 21.2.27 | 5.9.3 | Default zoneless | PASS | PASS | Counter PASS |
+| 22.3.3 | 6.0.3 | Default zoneless | PASS | PASS | Counter PASS |
 
 The npm registry returned `latest=22.3.3` and HTTP 404 for both core and
 compiler-cli at 22.3.4, while the official GitHub latest-release page showed
@@ -45,7 +45,75 @@ frozen object with only `head: null`. The fixture has no document global,
 document injection provider, style host provider or document methods. The
 adapter is specific to this style-free path.
 
-Linux and GTK evidence will be recorded when the corresponding processes run.
+Hosted evidence on adapter commit `550ba480081fb423a582396dd341c9f516052444`
+passed all five [AOT ELF rows](https://github.com/nona-friends/angular-nona-compat/actions/runs/50235042506)
+and all five [native GTK counter rows](https://github.com/nona-friends/angular-nona-compat/actions/runs/50235042673).
+Each native row compiled and executed an ELF with GTK on X11/Xvfb, while the
+counter registered ten clicks and clean shutdown. The commit merged via [PR #10](https://github.com/nona-friends/angular-nona-compat/pull/10).
+These are counter results; medium workspace and external consumer acceptance
+use their own workflow receipts. A later exact-tag release must run all gates again.
+
+The first native workspace test failed on mouse coordinates in
+[run 50235519405](https://github.com/nona-friends/angular-nona-compat/actions/runs/50235519405).
+After switching to window-relative accessible bounds, the next run advanced
+through paging, filtering and the cancel/reopen sequence, but failed an AT-SPI
+text assertion. Its screenshot showed the expected initial editor title.
+The revised scenario waits for the full native text using the reported
+character count. See [run 50236822603](https://github.com/nona-friends/angular-nona-compat/actions/runs/50236822603).
+
+The corrected medium desk passed native paging, Cyrillic search, filter,
+cancel, save, undo and clean close on commit
+`4da1ae9e1e55ddda4a6314b98717127253b8f773`.
+[Run 50238476133](https://github.com/nona-friends/angular-nona-compat/actions/runs/50238476133)
+used Ubuntu 24.04, GTK 4.14.5 and X11/Xvfb. The accessible editor returned
+the edited title, the original title after cancel/reopen, and the new title
+before save. The downloaded ELF matched the receipt SHA-256
+`3dca4666737e13e359ee95cbe2f16df70d368eedcc67e56efc4207ab0a8e4a54`.
+The longer 250/1000-record performance and lifecycle acceptance remains
+separate from this smoke scenario.
+
+The hosted 1,000-record workspace acceptance passed on
+`4aba76750bfd323eacf5a1727738a16bb8b1d368`.
+[Run 50238501626, acceptance (1000)](https://github.com/nona-friends/angular-nona-compat/actions/runs/50238501626)
+verified native focus, caret and selection during sorting, search, page and
+editor operations, validation, save/cancel, undo and process shutdown.
+Thirty input-to-observed-accessible-label samples produced p50 1646.5 ms,
+p95 2258.6 ms and p99 2259.7 ms. Startup to the observed label was 4023.3 ms.
+RSS was 151340 KiB initially and 164752 KiB at the end; the ELF was 32747520
+bytes. The downloaded ELF matched the recorded SHA-256
+`3f137b70b8b617f18a46f6fe1eaedb5f3e0e1736a1752004b0885a53619bd256`.
+These timings include the X11 input and accessibility observer overhead.
+The 250-record row in the same run also passed all 100 native editor cycles.
+The downloaded ELF matched the same SHA-256 as the 1,000-record row;
+each cycle restored the baseline visible native control count after cancel.
+The 250-record receipt reported 30 samples, startup 4105.0 ms,
+p50 1675.6 ms, p95 2303.2 ms, p99 2305.8 ms, RSS 151764 KiB initially and
+165596 KiB at the end, and clean process shutdown.
+
+Comparable native X11/Xvfb results for
+[Vue 3.5.22](https://github.com/nona-friends/vue-nona-compat/actions/runs/50238448519)
+and Angular 18.2.14, both built using Nona v0.38.0:
+
+| Dataset | Framework | ELF bytes | Startup to label, ms | RSS start/end, KiB | p50/p95/p99, ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 250 | Vue | 27344896 | 4087.2 | 147880/159192 | 1656.7/2253.9/2255.1 |
+| 250 | Angular | 32747520 | 4105.0 | 151764/165596 | 1675.6/2303.2/2305.8 |
+| 1000 | Vue | 27344896 | 4189.8 | 149948/160848 | 1667.9/2275.2/2279.5 |
+| 1000 | Angular | 32747520 | 4023.3 | 151340/164752 | 1646.5/2258.6/2259.7 |
+
+These separate hosted runs measure time from keyboard input to the changed
+observed accessibility label. They include test-driver, X11 and AT-SPI overhead,
+so they do not establish comparative framework-only rendering latency.
+
+The Angular 18 installed consumer test passed on
+`5f40bfa790f2dfbc9f649b4600d9eff6bb96fd77`, job
+[154946976213](https://github.com/nona-friends/angular-nona-compat/actions/runs/50239055863/job/154946976213).
+It installed the local package, reinstalled its dependencies offline,
+rebuilt the AOT template, compiled the external application into ELF and
+observed the changed template and a real GTK button click in Ubuntu 24.04
+with GTK 4.14.5. Shutdown was observed and the extracted ELF hash checked
+against the archived receipt:
+`eb89ce98e94e6542d2be5be99252186adf2c6732cece95a0b8d0327e0d61c63c`.
 
 Verified with `validate.ps1 <major>` under the workspace CPU wrapper.
 Each final invocation returned 0. These SHA-256 values identify the local
@@ -58,3 +126,12 @@ JavaScript witnesses produced on Windows.
 21  57b41252b7593e8804697f82539e12f2e397e530a6c48fdf72ecd4a1659230d8
 22  8273b8e8fdd27ea946c77909b2f8ed91c87d7bcd9a5382604a4e0679cf1455fe
 ```
+
+## Release-candidate acceptance deadline
+
+The shared AT-SPI/X11 acceptance driver reached its 1500-second outer
+deadline in the [Vue candidate run](https://github.com/nona-friends/vue-nona-compat/actions/runs/50248482974/job/154977821964)
+while still exercising editor controls. The Angular candidate uses the same
+driver. Its observation deadline is now 2100 seconds and its job timeout 50
+minutes. All 100 editor cycles, 30 samples, state assertions and clean process
+shutdown remain required. The original Vue run remains a failed run.

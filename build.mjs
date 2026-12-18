@@ -24,7 +24,8 @@ const compile = spawnSync(process.execPath, [fileURLToPath(ngc), '-p', 'tsconfig
 if (compile.error) throw compile.error;
 if (compile.status !== 0) process.exit(compile.status ?? 1);
 const entry = new URL('aot/' + target + '.js', row);
-const aot = await readFile(new URL('aot/' + target.replace(/-gui$/, '') + '.js', row), 'utf8');
+const componentTarget = target.startsWith('desk') ? 'desk-components' : target.replace(/-gui$/, '');
+const aot = await readFile(new URL('aot/' + componentTarget + '.js', row), 'utf8');
 if (!aot.includes('ɵɵdefineComponent') || !aot.includes('ɵɵlistener')) {
   throw new Error('Expected AOT component and custom-renderer listener instructions');
 }

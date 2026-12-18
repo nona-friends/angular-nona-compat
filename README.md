@@ -17,7 +17,7 @@ consumer, copy the archive and the selected `matrix/<major>/package.json`
 into a new directory. Install the archive and pinned compiler dependencies:
 
 ```sh
-npm install ./angular-nona-compat-0.0.1.tgz
+npm install ./angular-nona-compat-0.1.0.tgz
 npx --no-install angular-nona-build 18 src main.ts bundle.js
 # On Ubuntu 24.04 x64 with GTK 4:
 npx --no-install angular-nona-build 18 src main.ts app --elf
@@ -34,6 +34,11 @@ against the matching matrix and uses the pinned Nona SDK checksum.
 Run `npm run test:consumer -- 18` from this checkout to exercise package
 installation, offline reinstall, template rebuild and AOT diagnostics.
 
+Run `bash ci/build-external-desk.sh` to build the entire Angular ticket desk
+from an installed package archive in a separate consumer project on Linux.
+Use the `bundle` argument for an AOT JavaScript build without the Nona SDK.
+Its consumer lockfile is retained at `out/receipts/consumer-lock.json`.
+
 Run the standalone Angular application against the in-memory Renderer2.
 This exercises AOT, dependency injection, signals, tracked views, projection
 and editor inputs and outputs. The test drives rendered controls with 250
@@ -47,8 +52,22 @@ node desk.test.mjs 18
 ```
 
 Replace 18 in all three commands to test another pinned row. The desk
-bundle exports openDesk for logical tests. GTK integration is pending.
-The ELF in the workflow still covers the smaller bootstrap probe.
+bundle exports `openDesk` for logical tests and `openNativeDesk` for
+renderer-to-scene tests. The five pinned Angular majors have hosted small
+ELF and GTK counter receipts. The native medium desk and installed
+consumer ELF acceptance use Angular 18.2.14. See REPORT.md for the exact
+commits, workflow links, limitations and comparative responsiveness observations.
+
+The supported native elements include rows, columns, text, buttons and
+entries. The adapter uses normal Angular inputs, events and value bindings
+to control them. Tracked row reordering within the same container preserves
+native control identity. Moving an already-attached control between different
+containers is outside the supported preview. `ApplicationRef.whenStable()`
+observes Angular scheduling. `await native.applied()` additionally waits for
+the retained scene adapter's Element updates, but does not assert that a
+frame has been presented. Nona v0.38.0 applies individual Element updates;
+a single atomic transaction for the whole scene is unavailable.
+Use Ctrl+R in the desk to sort without leaving the active entry.
 
 ## Reproduce the first checkpoint
 
