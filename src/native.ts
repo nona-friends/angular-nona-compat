@@ -64,7 +64,10 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     await app.whenStable();
     scene.open();
     opened = true;
-    return {app, instance, renderer, close, applied: async () => {
+    return {app, instance, renderer, close,
+      addShortcut: (keyval: number, modifiers: number, callback: () => void) =>
+        scene.addShortcut(keyval, modifiers, callback),
+      applied: async () => {
       await app.whenStable();
       await pending;
     }};

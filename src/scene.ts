@@ -11,6 +11,7 @@ export interface NativeWindow {
   setRoot(root: NativeElement): NativeWindow;
   open(): void;
   dispose(): void;
+  addShortcut(keyval: number, modifiers: number, callback: () => void): () => void;
 }
 export interface Gui {
   Element: new (kind: string, props: Props, children: NativeElement[]) => NativeElement;
@@ -50,6 +51,7 @@ function properties(node: TreeNode, kind: string): Props {
 export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private closed = false;
+  private readonly shortcuts: (() => void)[] = [];
   readonly window: NativeWindow;
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
     private readonly request: () => void, onClose: () => void, options: Props) {
@@ -112,9 +114,13 @@ export class Scene {
     if (!root) throw Error('Scene closed');
     this.window.setRoot(root).open();
   }
+  addShortcut(keyval: number, modifiers: number, callback: () => void) {
+    this.shortcuts.push(this.window.addShortcut(keyval, modifiers, callback));
+  }
   dispose() {
     if (this.closed) return;
     this.closed = true;
+    for (const off of this.shortcuts) off();
     for (const record of this.live.values()) record.off?.();
     this.live.clear();
     this.window.dispose();

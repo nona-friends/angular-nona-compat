@@ -1,0 +1,42 @@
+name: Angular native workspace acceptance
+on:
+  push:
+    paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        records: [250, 1000]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: npm ci --prefix matrix/18
+      - name: Build and validate pinned framework
+        shell: bash
+        run: |
+          node build.mjs 18 desk
+          node desk.test.mjs 18 scene
+          node build.mjs 18 desk-gui
+          cp out/18/desk-gui.js out/18/probe.js
+          bash ci/build-elf.sh 18
+      - name: Native input and responsiveness
+        shell: bash
+        run: |
+          mkdir -p out/receipts
+          sha256sum out/18/probe > out/receipts/SHA256SUMS
+          docker run --rm -e NONA_DESK_RECORDS=${{ matrix.records }} -v "$PWD/out/18/probe:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/receipts:/receipts" ubuntu:24.04 bash /ci/accept-desk.sh 2>&1 | tee out/receipts/desktop.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: angular-desk-${{ matrix.records }}-evidence
+          path: |
+            out/18/probe
+            out/receipts/

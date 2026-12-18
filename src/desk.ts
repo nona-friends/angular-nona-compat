@@ -59,7 +59,9 @@ export async function openDesk() {
   }
 }
 
-export function openNativeDesk(gui: Gui) {
-  return openNative(gui, Desk, 'ticket-desk',
+export async function openNativeDesk(gui: Gui) {
+  const app = await openNative(gui, Desk, 'ticket-desk',
     {title:'Заявки Angular', width:860, height:700});
+  app.addShortcut(114, 4, () => (app.instance as Desk).store.sort());
+  return app;
 }
