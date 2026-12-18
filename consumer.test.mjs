@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, copyFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
@@ -22,6 +22,7 @@ const pack = JSON.parse(run(process.execPath, [npm, 'pack', '--json', '--pack-de
 const manifest = JSON.parse(await readFile(resolve(matrix, 'package.json'), 'utf8'))
 manifest.dependencies['angular-nona-compat'] = 'file:./' + pack[0].filename
 await writeFile(resolve(directory, 'package.json'), JSON.stringify(manifest))
+await copyFile(resolve(matrix,'package-lock.json'), resolve(directory,'package-lock.json'))
 run(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 run(process.execPath, [npm, 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 const src = resolve(directory, 'src')
@@ -36,9 +37,11 @@ class Native {}
 class App {
   count = signal(0);
   add() { this.count.update(value => value + 1); }
+  ngOnDestroy() { console.log('closed'); }
 }
 void openNative(process.getBuiltinModule('nona:gui'), App, 'consumer-app').then(app => {
   (globalThis as any).consumer = app;
+  console.log('ready');
 });
 `)
 const cli = ['node_modules/angular-nona-compat/consumer-cli.mjs', major, 'src', 'main.ts', 'bundle.js']
@@ -59,4 +62,9 @@ for (const title of ['Первый', 'Второй']) {
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
 assert.match(run(process.execPath, cli, directory, 1), /app\.html/)
+if (process.argv.includes('--elf')) {
+  await writeFile(resolve(src,'app.html'), '<n-column native><n-text native>Второй {{ count() }}</n-text><n-button native (click)="add()">Добавить</n-button></n-column>')
+  console.log(run(process.execPath, [...cli.slice(0,4), 'native', '--elf'], directory))
+  await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
+}
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

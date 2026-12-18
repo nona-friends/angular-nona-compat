@@ -34,12 +34,16 @@ jobs:
         with:
           pattern: angular-desk-*-evidence
           path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: angular-external-consumer-native
+          path: verified/consumer
       - name: Prepare release package and test receipts
         run: |
           node ci/assemble-release.test.mjs angular
           mkdir -p release
           npm pack --pack-destination release
-          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe -C verified .
+          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe --exclude=consumer-native -C verified .
           node ci/assemble-release.mjs angular
           (cd release && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4

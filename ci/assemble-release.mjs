@@ -37,6 +37,15 @@ for (const size of [250, 1000]) {
   observations.push({asset:name, sha256:hash, ...metrics})
 }
 
+const external = join(evidence, 'consumer')
+const externalBinary = join(external, 'consumer-native')
+const externalReceipts = join(external, 'consumer-receipts')
+const externalHash = await checksum(externalBinary)
+const externalRecorded = (await readFile(join(externalReceipts,'SHA256SUMS'),'utf8')).trim().split(/\s+/)[0]
+assert.equal(externalHash, externalRecorded, 'External consumer ELF checksum mismatch')
+assert.ok((await readFile(join(externalReceipts,'desktop.log'),'utf8')).includes('PASS installed consumer native ELF'))
+assert.ok((await readFile(join(externalReceipts,'events.log'),'utf8')).split(/\r?\n/).includes('closed'))
+
 const versions = {}
 if (framework === 'vue') versions.vue = packageJson.dependencies['@vue/runtime-core']
 else for (const major of [18,19,20,21,22]) {
@@ -56,6 +65,8 @@ assert.match(manifest.ci_run || '', /^\d+$/)
 await writeFile(join(assets,'build-manifest.json'), JSON.stringify(manifest,null,2)+'\n')
 await writeFile(join(assets,'test-report.json'), JSON.stringify({
   ...manifest, result:'pass', desktop: observations,
+  consumer: {result:'pass', sha256:externalHash, framework_major:framework === 'angular' ? 18 : 3,
+    native_evidence:'native-evidence.tar.gz'},
   notes:'Hosted native observations use X11/Xvfb. Timing includes accessibility-query and input dispatch overhead. Full workflow job outcomes are linked by ci_run.'
 },null,2)+'\n')
 await copyFile('SYSTEM-REQUIREMENTS.md',join(assets,'SYSTEM-REQUIREMENTS.md'))

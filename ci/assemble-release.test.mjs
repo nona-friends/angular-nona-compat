@@ -33,6 +33,11 @@ for (const size of [250,1000]) {
   await writeFile(resolve(base,'receipts','events.log'),'closed\n')
 }
 const env = {...process.env,GITHUB_SHA:'a'.repeat(40),GITHUB_REF_NAME:'test-fixture',GITHUB_RUN_ID:'1'}
+await mkdir(resolve(directory,'verified/consumer/consumer-receipts'),{recursive:true})
+await writeFile(resolve(directory,'verified/consumer/consumer-native'),header)
+await writeFile(resolve(directory,'verified/consumer/consumer-receipts/SHA256SUMS'),sha+'  synthetic-consumer\n')
+await writeFile(resolve(directory,'verified/consumer/consumer-receipts/desktop.log'),'PASS installed consumer native ELF\n')
+await writeFile(resolve(directory,'verified/consumer/consumer-receipts/events.log'),'closed\n')
 function assemble() {
   return spawnSync(process.execPath,[resolve(root,'ci/assemble-release.mjs'),framework],{cwd:directory,encoding:'utf8',env})
 }
