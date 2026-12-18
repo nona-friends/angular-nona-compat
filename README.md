@@ -34,6 +34,11 @@ against the matching matrix and uses the pinned Nona SDK checksum.
 Run `npm run test:consumer -- 18` from this checkout to exercise package
 installation, offline reinstall, template rebuild and AOT diagnostics.
 
+Run `bash ci/build-external-desk.sh` to build the entire Angular ticket desk
+from an installed package archive in a separate consumer project on Linux.
+Use the `bundle` argument for an AOT JavaScript build without the Nona SDK.
+Its consumer lockfile is retained at `out/receipts/consumer-lock.json`.
+
 Run the standalone Angular application against the in-memory Renderer2.
 This exercises AOT, dependency injection, signals, tracked views, projection
 and editor inputs and outputs. The test drives rendered controls with 250

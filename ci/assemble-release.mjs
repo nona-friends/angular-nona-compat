@@ -25,6 +25,12 @@ for (const size of [250, 1000]) {
   assert.equal(header[4], 2, 'ELF64')
   assert.equal(header.readUInt16LE(18), 62, 'ELF x86-64')
   const metrics = JSON.parse(await readFile(join(receipts,'metrics.json'),'utf8'))
+  const consumerLock = JSON.parse(await readFile(join(receipts,'consumer-lock.json'),'utf8'))
+  assert.equal(consumerLock.packages['node_modules/' + packageJson.name].version, packageJson.version)
+  const frameworkName = framework === 'vue' ? '@vue/runtime-core' : '@angular/core'
+  const pinnedVersion = framework === 'vue' ? packageJson.dependencies[frameworkName] :
+    JSON.parse(await readFile('matrix/18/package.json','utf8')).dependencies[frameworkName]
+  assert.equal(consumerLock.packages['node_modules/' + frameworkName].version, pinnedVersion)
   assert.equal(metrics.records, size)
   assert.equal(metrics.samples, 30)
   assert.equal(metrics.native_editor_cycles, size === 250 ? 100 : 0)
@@ -34,7 +40,7 @@ for (const size of [250, 1000]) {
   const name = size === 250 ? outputName : outputName + '-1000-verified'
   await copyFile(binary, join(assets,name))
   await chmod(join(assets,name), 0o755)
-  observations.push({asset:name, sha256:hash, ...metrics})
+  observations.push({asset:name, sha256:hash, consumer_lock_sha256:await checksum(join(receipts,'consumer-lock.json')), ...metrics})
 }
 
 const external = join(evidence, 'consumer')

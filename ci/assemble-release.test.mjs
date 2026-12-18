@@ -31,6 +31,14 @@ for (const size of [250,1000]) {
   await writeFile(resolve(base,'receipts','metrics.json'),JSON.stringify({records:size,samples:30,native_editor_cycles:size===250?100:0}))
   await writeFile(resolve(base,'receipts','desktop.log'),'PASS native desk scenario and responsiveness\n')
   await writeFile(resolve(base,'receipts','events.log'),'closed\n')
+  const packageJson = JSON.parse(await readFile(resolve(directory,'package.json'),'utf8'))
+  const frameworkName = framework === 'vue' ? '@vue/runtime-core' : '@angular/core'
+  const version = framework === 'vue' ? packageJson.dependencies[frameworkName] :
+    JSON.parse(await readFile(resolve(directory,'matrix/18/package.json'),'utf8')).dependencies[frameworkName]
+  await writeFile(resolve(base,'receipts','consumer-lock.json'), JSON.stringify({packages:{
+    ['node_modules/' + packageJson.name]:{version:packageJson.version},
+    ['node_modules/' + frameworkName]:{version}
+  }}))
 }
 const env = {...process.env,GITHUB_SHA:'a'.repeat(40),GITHUB_REF_NAME:'test-fixture',GITHUB_RUN_ID:'1'}
 await mkdir(resolve(directory,'verified/consumer/consumer-receipts'),{recursive:true})

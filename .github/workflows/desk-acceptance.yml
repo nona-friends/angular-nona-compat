@@ -25,9 +25,7 @@ jobs:
         run: |
           node build.mjs 18 desk
           node desk.test.mjs 18 scene
-          node build.mjs 18 desk-gui
-          cp out/18/desk-gui.js out/18/probe.js
-          bash ci/build-elf.sh 18
+          bash ci/build-external-desk.sh
       - name: Native input and responsiveness
         shell: bash
         run: |
