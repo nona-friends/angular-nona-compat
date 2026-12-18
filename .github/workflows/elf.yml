@@ -1,6 +1,7 @@
 name: Angular AOT ELF
 
 on:
+  workflow_call:
   push:
   workflow_dispatch:
 

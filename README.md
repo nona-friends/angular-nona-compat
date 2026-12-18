@@ -17,7 +17,7 @@ consumer, copy the archive and the selected `matrix/<major>/package.json`
 into a new directory. Install the archive and pinned compiler dependencies:
 
 ```sh
-npm install ./angular-nona-compat-0.0.1.tgz
+npm install ./angular-nona-compat-0.1.0.tgz
 npx --no-install angular-nona-build 18 src main.ts bundle.js
 # On Ubuntu 24.04 x64 with GTK 4:
 npx --no-install angular-nona-build 18 src main.ts app --elf
