@@ -1,5 +1,9 @@
-import { Component, inject, InjectionToken, signal } from '@angular/core';
-import { DOCUMENT } from '@angular/common';
+import { Component, inject, InjectionToken, signal, DestroyRef } from '@angular/core';
+import { DOCUMENT, AsyncPipe } from '@angular/common';
+import { TuiHint, TuiHintService } from '@taiga-ui/core/directives/hint';
+import { TuiAlertService, TUI_ALERTS } from '@taiga-ui/core/components/alert';
+import { TuiNotification } from '@taiga-ui/core/components/notification';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, FormControl, FormGroup, Validators } from '@angular/forms';
 import { TuiButton } from '@taiga-ui/core/components/button';
 import { TuiTextfield } from '@taiga-ui/core/components/textfield';
@@ -24,7 +28,7 @@ export const CONFIGURATION_API = new InjectionToken<ConfigurationApi>('Museum co
 
 @Component({
     selector: 'app-settings', standalone: true,
-    imports: [TuiIslandDirective, ReactiveFormsModule, TuiButton, TuiSwitch, TuiTextfield, TuiSelect],
+    imports: [TuiIslandDirective, ReactiveFormsModule, TuiButton, TuiSwitch, TuiTextfield, TuiSelect, TuiHint, TuiNotification, AsyncPipe],
     templateUrl: './settings.component.html',
 })
 export class SettingsComponent {
@@ -34,6 +38,11 @@ export class SettingsComponent {
         changeInterval: new FormControl(ChangePeriods[0].label, {nonNullable: true, validators: [Validators.required]}),
         enabledCarousel: new FormControl(false, {nonNullable: true}),
     });
+    private readonly alerts = inject(TuiAlertService);
+    readonly notifications = inject(TUI_ALERTS);
+    readonly hints = inject(TuiHintService);
+    private readonly destroyRef = inject(DestroyRef);
+    readonly hint = 'Когда приложение включено, обои меняются с выбранной периодичностью.';
     readonly status = signal('Загрузка настроек…');
     readonly saving = signal(true);
     constructor() { void this.loadConfiguration(); }
@@ -55,7 +64,9 @@ export class SettingsComponent {
         try {
             await this.configurationApiService.saveConfig({enabledCarousel: value.enabledCarousel, changeInterval: {name: interval.name, timestamp: interval.timestamp}});
             this.status.set('Все настройки успешно сохранены. Приложение может быть закрыто.');
-        } catch (_) { this.status.set('Настройки не сохранены. Пожалуйста, попробуйте ещё раз.'); }
+            this.alerts.open(this.status(), {label:'Сохранение',appearance:'positive',autoClose:0}).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        } catch (_) { this.status.set('Настройки не сохранены. Пожалуйста, попробуйте ещё раз.');
+            this.alerts.open(this.status(), {label:'Ошибка',appearance:'negative',autoClose:0}).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(); }
         finally { this.saving.set(false); }
     }
 }

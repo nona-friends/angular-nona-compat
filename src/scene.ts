@@ -33,7 +33,7 @@ const controls: Record<string, string> = {
   'ticket-desk': 'column', 'ticket-editor': 'column',
   'p': 'text', 'button': 'button', 'input': 'entry',
   'tui-textfield': 'column', 'label': 'text', 'span': 'column', 'select': 'dropdown',
-  'div':'column', 'form':'column', 'tui-island':'column', 'h2':'text',
+  'div':'column', 'form':'column', 'tui-island':'column', 'h2':'text', 'tui-notification':'column',
 };
 
 function text(node: TreeNode): string {
@@ -44,7 +44,7 @@ function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
 }
 function properties(node: TreeNode, kind: string): Props {
-  if (kind === 'text') return {text: text(node), height: node.name === 'p' && node.parent?.name === 'form' ? 48 : 32, width: 'fill', ...(node.name === 'h2' ? {fontSize: 22} : {})};
+  if (kind === 'text') return {text: text(node), ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}), height: node.name === 'p' && node.parent?.name === 'form' ? 48 : 32, width: 'fill', ...(node.name === 'h2' ? {fontSize: 22} : {})};
   if (kind === 'button') return {text: text(node).trim(), height: 40, width: 160,
     enabled: !property(node, 'disabled')};
   if (kind === 'toggle') return {text: String(property(node, 'aria-label') ?? ''), accessibleName: String(property(node, 'aria-label') ?? ''), checked: node.checked, enabled: !property(node, 'disabled'), height: 40};
@@ -119,11 +119,18 @@ export class Scene {
         record.focusOff = [widget.on('focus', () => { this.renderer.focus(node); this.request(); }),
           widget.on('blur', () => { if (this.renderer.document.activeElement === node) this.renderer.focus(null); this.request(); })];
       }
+      if (kind === 'text' && node.eventListeners.has('mouseenter')) {
+        record.focusOff = [widget.on('pointerenter', () => { this.renderer.emit(node, 'mouseenter', {target:node}); this.request(); }),
+          widget.on('pointerleave', () => { this.renderer.emit(node, 'mouseleave', {target:node}); this.request(); })];
+      }
       this.live.set(node, record);
       entry = record;
     } else {
       const patch: Props = {};
-      for (const key of Object.keys(props)) if (props[key] !== entry.props[key]) patch[key] = props[key];
+      for (const key of Object.keys(props)) {
+        if (key === 'items' && JSON.stringify(props[key]) === JSON.stringify(entry.props[key])) continue;
+        if (props[key] !== entry.props[key]) patch[key] = props[key];
+      }
       if (Object.keys(patch).length) entry.widget.update(patch);
       const previousChildren = entry.children;
       if (children.length !== previousChildren.length || children.some((child, i) => child !== previousChildren[i])) {

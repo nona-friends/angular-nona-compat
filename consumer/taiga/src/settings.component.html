@@ -4,11 +4,13 @@
             <form [formGroup]="configurationGroup">
                 <h2>Настройки Museum</h2>
                 <div class="make-row">
-                    <label class="label-custom" tuiLabel>Включить приложение:</label>
+                    <label class="label-custom" tuiLabel [tuiHint]="hint">Включить приложение:</label>
                     <input type="checkbox" tuiSwitch formControlName="enabledCarousel"
                            aria-label="Включить приложение" size="m" [showIcons]="true" />
                 </div>
-                <p>Когда приложение включено, обои меняются с выбранной периодичностью.</p>
+                @if ((hints | async)?.length) {
+                    <p>{{ hint }}</p>
+                }
                 <tui-textfield class="mt" tuiTextfieldSize="l" [tuiTextfieldCleaner]="false">
                     <label tuiLabel>Интервал смены картины</label>
                     <select tuiSelect formControlName="changeInterval" [items]="changeIntervals"
@@ -16,7 +18,13 @@
                 </tui-textfield>
                 <button (click)="saveConfiguration()" class="tui-island__footer-button" tuiButton
                         [disabled]="saving() || configurationGroup.invalid" type="button">Сохранить</button>
-                <p>{{ status() }}</p>
+                @for (notification of notifications | async; track notification.id) {
+                    <tui-notification [appearance]="notification.appearance" size="m">
+                        <p>{{ notification.content }}</p>
+                        <button tuiButton size="s" type="button" (click)="notification.$implicit.complete()">Закрыть</button>
+                    </tui-notification>
+                }
+                @if (!(notifications | async)?.length) { <p>{{ status() }}</p> }
             </form>
         </div>
     </tui-island>

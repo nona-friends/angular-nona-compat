@@ -29,6 +29,12 @@ def click(n):
     b=n.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
     assert b.width>0 and b.height>0
     subprocess.run(['xdotool','mousemove','--window',wid,str(b.x+b.width//2),str(b.y+b.height//2),'click','1'],check=True)
+label=find('label','Включить приложение:')
+b=label.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+subprocess.run(['xdotool','mousemove','--window',wid,str(b.x+b.width//2),str(b.y+b.height//2)],check=True)
+find('label','Когда приложение включено, обои меняются с выбранной периодичностью.')
+subprocess.run(['xdotool','mousemove','--window',wid,'1','1'],check=True)
+time.sleep(.35)
 click(find('check box'))
 time.sleep(.3)
 click(find('combo box'))
@@ -37,6 +43,7 @@ subprocess.run(['xdotool','key','Down','Return'],check=True)
 time.sleep(.3)
 click(find('push button','Сохранить'))
 find('label','Все настройки успешно сохранены. Приложение может быть закрыто.')
+click(find('push button','Закрыть'))
 subprocess.run(['xdotool','key','alt+F4'],check=True)
 PY
 wait "$pid"
