@@ -1,4 +1,5 @@
-import type { Renderer2 } from '@angular/core';
+import type { Renderer2, RendererType2 } from '@angular/core';
+import { cssName, StyleEngine } from './css.js';
 
 type Listener = (event: any) => boolean | void;
 
@@ -49,8 +50,8 @@ export class TreeNode extends NativeEventTarget {
   readonly attributes = new Map<string, string>();
   readonly styles = new Map<string, string>();
   readonly style = new Proxy(Object.create(null), {
-        get: (_, key) => key === 'setProperty' ? (name: string, value: string) => this.styles.set(name, value) : key === 'removeProperty' ? (name: string) => { const old = this.styles.get(name) ?? ''; this.styles.delete(name); return old; } : key === 'getPropertyValue' ? (name: string) => this.styles.get(name) ?? '' : this.styles.get(String(key)) ?? '',
-    set: (_, key, value) => { this.styles.set(String(key), String(value)); return true; },
+    get: (_, key) => key === 'setProperty' ? (name: string, value: string, priority = '') => this.styles.set(cssName(name), value + (priority === 'important' ? ' !important' : '')) : key === 'removeProperty' ? (name: string) => { name = cssName(name); const old = this.styles.get(name) ?? ''; this.styles.delete(name); return old; } : key === 'getPropertyValue' ? (name: string) => this.styles.get(cssName(name)) ?? '' : this.styles.get(cssName(String(key))) ?? '',
+    set: (_, key, value) => { this.styles.set(cssName(String(key)), String(value)); return true; },
   });
   get checked() { return this.properties.get('checked') === true; }
   set checked(value: boolean) { this.properties.set('checked', Boolean(value)); }
@@ -101,7 +102,13 @@ export class NativeDocument extends NativeEventTarget {
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
   });
   activeElement: TreeNode | null = null;
-  constructor(readonly body: TreeNode) { super(); body.ownerDocument = this; }
+  constructor(readonly body: TreeNode, css: StyleEngine) {
+    super(); body.ownerDocument = this;
+    Object.assign(this.defaultView, {getComputedStyle: (node: TreeNode) => {
+      const computed = css.computed(node);
+      return new Proxy(Object.create(null), {get: (_, key) => key === 'getPropertyValue' ? (name: string) => computed.get(cssName(name)) ?? '' : computed.get(cssName(String(key))) ?? ''});
+    }});
+  }
   hasFocus() { return this.activeElement !== null; }
   createTreeWalker(root: TreeNode, whatToShow: number, filter?: {acceptNode(node: TreeNode): number}) {
     if (whatToShow !== 1) throw Error('Only element tree traversal is supported');
@@ -125,7 +132,26 @@ export class NativeDocument extends NativeEventTarget {
 export class TreeRenderer implements Renderer2 {
   readonly document: NativeDocument;
   readonly data = Object.create(null);
-  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) { this.document = new NativeDocument(host); }
+  readonly css: StyleEngine;
+  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}, stylesheets?: readonly string[]) {
+    this.css = new StyleEngine(stylesheets, stylesheets !== undefined);
+    this.document = new NativeDocument(host, this.css);
+  }
+  forComponent(host: TreeNode | null, type: RendererType2 | null): Renderer2 {
+    if (!this.css.enabled || !host || !type || !type.styles.length) return this;
+    if (type.encapsulation === 3) throw Error('Native CSS does not support Shadow DOM encapsulation');
+    const scope = 'nona-' + type.id;
+    for (const style of type.styles.flat(Infinity) as string[]) this.css.add(style.replace(/%COMP%/g, scope));
+    if (type.encapsulation !== 0) return this;
+    host.setAttribute('_nghost-' + scope, '');
+    const scoped = Object.create(this) as TreeRenderer;
+    scoped.createElement = (name, namespace) => {
+      const node = this.createElement(name, namespace);
+      node.setAttribute('_ngcontent-' + scope, '');
+      return node;
+    };
+    return scoped;
+  }
   destroy() {}
   destroyNode(node: TreeNode) { node.listeners.clear(); node.eventListeners.clear(); node.focusNative = null; if (this.document.activeElement === node) this.document.activeElement = null; }
   createElement(name: string, namespace?: string | null) {
@@ -196,8 +222,8 @@ export class TreeRenderer implements Renderer2 {
     const classes = (node.getAttribute('class') || '').split(/\s+/).filter(value => value && value !== name);
     node.setAttribute('class', classes.join(' ')); this.changed();
   }
-  setStyle(node: TreeNode, name: string, value: unknown) { node.styles.set(name, String(value)); this.changed(); }
-  removeStyle(node: TreeNode, name: string) { node.styles.delete(name); this.changed(); }
+  setStyle(node: TreeNode, name: string, value: unknown, flags = 0) { node.styles.set(cssName(name), String(value) + (flags & 1 ? ' !important' : '')); this.changed(); }
+  removeStyle(node: TreeNode, name: string) { node.styles.delete(cssName(name)); this.changed(); }
   listen(target: NativeEventTarget | string, name: string, callback: Listener) {
     const parts = name.split('.');
     name = parts.shift()!;

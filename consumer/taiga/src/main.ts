@@ -1,3 +1,4 @@
+import { theme } from './theme.js';
 import { Component, inject, InjectionToken, signal, DestroyRef } from '@angular/core';
 import { DOCUMENT, AsyncPipe } from '@angular/common';
 import { TuiHint, TuiHintService } from '@taiga-ui/core/directives/hint';
@@ -73,5 +74,5 @@ export class SettingsComponent {
 export function openMuseum(gui: any, api: ConfigurationApi) {
     return openNative(gui, SettingsComponent, 'app-settings', {title: 'Museum', width: 580, height: 420}, renderer => [
         {provide: DOCUMENT, useValue: renderer.document}, {provide: CONFIGURATION_API, useValue: api},
-    ]);
+    ], {stylesheets: [theme]});
 }

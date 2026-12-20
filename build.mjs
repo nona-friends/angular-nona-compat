@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const major = process.argv[2];
 const target = process.argv[3] ?? 'probe';
-if (!['probe', 'desk', 'native', 'native-gui', 'desk-gui'].includes(target)) throw Error('Unknown build target ' + target);
+if (!['probe', 'desk', 'native', 'native-gui', 'desk-gui', 'css-probe'].includes(target)) throw Error('Unknown build target ' + target);
 if (!['18', '19', '20', '21', '22'].includes(major)) throw new Error('Supply an Angular major from 18 to 22');
 const root = new URL('./', import.meta.url);
 const row = new URL('matrix/' + major + '/', root);
@@ -33,11 +33,11 @@ const output = new URL('out/' + major + '/', root);
 await mkdir(output, { recursive: true });
 const bundle = await build({
   entryPoints: [fileURLToPath(entry)],
-  outfile: fileURLToPath(new URL(['desk', 'native'].includes(target) ? target + '.mjs' : target + '.js', output)),
+  outfile: fileURLToPath(new URL(['desk', 'native', 'css-probe'].includes(target) ? target + '.mjs' : target + '.js', output)),
   bundle: true,
   platform: 'neutral',
   target: 'es2020',
-  format: ['desk', 'native'].includes(target) ? 'esm' : 'iife',
+  format: ['desk', 'native', 'css-probe'].includes(target) ? 'esm' : 'iife',
   define: { ngJitMode: 'false', ngDevMode: 'false', ngServerMode: 'false' },
   metafile: true,
 });

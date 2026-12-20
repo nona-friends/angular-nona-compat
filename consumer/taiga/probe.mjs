@@ -8,6 +8,9 @@ runInNewContext(await readFile(new URL('./bundle.js', import.meta.url), 'utf8'),
 const deadline = Date.now() + 5000;
 while (!sandbox.museum && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
 assert.ok(sandbox.museum);
+const theme = sandbox.museum.renderer.css.computed(sandbox.museum.renderer.host);
+assert.ok(theme.get('--tui-background-accent-1'), 'Taiga palette loaded from published Less theme');
+assert.ok(theme.get('--tui-radius-m'), 'Taiga layout tokens loaded');
 const label = all('text').find(n => n.props.text.includes('Включить приложение:'));
 assert.ok(label?.events.has('pointerenter'));
 label.events.get('pointerenter')({});

@@ -20,6 +20,7 @@ jobs:
           cd consumer/taiga
           npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund
           npm ci --offline --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          node build-theme.mjs
           node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts bundle.js
           node probe.mjs
           node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts native --elf
