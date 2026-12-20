@@ -44,10 +44,17 @@ function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
 }
 function properties(node: TreeNode, kind: string): Props {
-  if (kind === 'text') return {text: text(node), ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}), height: node.name === 'p' && node.parent?.name === 'form' ? 48 : 32, width: 'fill', ...(node.name === 'h2' ? {fontSize: 22} : {})};
+  if (kind === 'text') return {text: text(node), ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
+    ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
+    width: 'fill', ...(node.name === 'h2' ? {fontSize: 22} : {})};
   if (kind === 'button') return {text: text(node).trim(), height: 40, width: 160,
     enabled: !property(node, 'disabled')};
-  if (kind === 'toggle') return {text: String(property(node, 'aria-label') ?? ''), accessibleName: String(property(node, 'aria-label') ?? ''), checked: node.checked, enabled: !property(node, 'disabled'), height: 40};
+  if (kind === 'toggle') {
+    const label = String(property(node, 'aria-label') ?? '');
+    const hasVisibleLabel = node.parent?.children.some(child => child.name === 'label');
+    return {text: hasVisibleLabel ? '' : label, accessibleName: label, checked: node.checked,
+      enabled: !property(node, 'disabled'), height: 40, ...(hasVisibleLabel ? {width: 48} : {})};
+  }
   if (kind === 'dropdown') {
     const options = node.children.filter(child => child.name === 'option');
     const items = options.flatMap((option, index) => property(option, 'disabled') !== undefined && property(option, 'disabled') !== false ? [] : [{id: String(index), label: text(option).trim()}]);
@@ -75,9 +82,11 @@ export class Scene {
     const kind = node === this.renderer.host ? 'column' : node.name === 'div' && node.classList.contains('make-row') ? 'row' :
       node.kind === 'text' ? 'text' : node.name === 'input' && property(node, 'type') === 'checkbox' ? 'toggle' : controls[node.name];
     if (!kind) throw Error('Unsupported native element ' + node.name);
-    const children = kind === 'column' || kind === 'row'
-      ? node.children.filter(n => n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()))
-        .map(n => this.sync(n, seen)) : [];
+    let visible = node.children.filter(n => n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()));
+    if (node.name === 'tui-textfield') {
+      visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
+    }
+    const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen)) : [];
     const props = properties(node, kind);
     let entry = this.live.get(node);
     if (!entry) {
