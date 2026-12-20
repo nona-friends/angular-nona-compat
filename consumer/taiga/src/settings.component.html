@@ -1,0 +1,31 @@
+<div class="centred">
+    <tui-island size="l">
+        <div class="tui-island__content">
+            <form [formGroup]="configurationGroup">
+                <h2>Настройки Museum</h2>
+                <div class="make-row">
+                    <label class="label-custom" tuiLabel [tuiHint]="hint">Включить приложение:</label>
+                    <input type="checkbox" tuiSwitch formControlName="enabledCarousel"
+                           aria-label="Включить приложение" size="m" [showIcons]="true" />
+                </div>
+                @if ((hints | async)?.length) {
+                    <p>{{ hint }}</p>
+                }
+                <tui-textfield class="mt" tuiTextfieldSize="l" [tuiTextfieldCleaner]="false">
+                    <label tuiLabel>Интервал смены картины</label>
+                    <select tuiSelect formControlName="changeInterval" [items]="changeIntervals"
+                            aria-label="Интервал смены картины"></select>
+                </tui-textfield>
+                <button (click)="saveConfiguration()" class="tui-island__footer-button" tuiButton
+                        [disabled]="saving() || configurationGroup.invalid" type="button">Сохранить</button>
+                @for (notification of notifications | async; track notification.id) {
+                    <tui-notification [appearance]="notification.appearance" size="m">
+                        <p>{{ notification.content }}</p>
+                        <button tuiButton size="s" type="button" (click)="notification.$implicit.complete()">Закрыть</button>
+                    </tui-notification>
+                }
+                @if (!(notifications | async)?.length) { <p>{{ status() }}</p> }
+            </form>
+        </div>
+    </tui-island>
+</div>

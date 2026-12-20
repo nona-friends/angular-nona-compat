@@ -1,4 +1,4 @@
-import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, signal, type Type } from '@angular/core';
+import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
 import { createNativeApplication } from './runtime.js';
 import { configurePlatform, scheduling } from './scheduling.js';
 import { TreeNode, TreeRenderer } from './tree.js';
@@ -37,15 +37,16 @@ export class NativeDemo {
 }
 
 export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo,
-  hostName = 'native-demo', options = {title: 'Angular native', width: 480, height: 400}) {
+  hostName = 'native-demo', options = {title: 'Angular native', width: 480, height: 400}, providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = []) {
   configurePlatform();
+  if (!(globalThis as any).NodeFilter) (globalThis as any).NodeFilter = Object.freeze({SHOW_ELEMENT:1,FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3});
   let pending: Promise<void> | null = null;
   let opened = false;
   let closed = false;
   let request = () => {};
   const host = new TreeNode('element', hostName);
   const renderer = new TreeRenderer(host, () => request());
-  const {app, destroy} = await createNativeApplication(renderer, scheduling);
+  const {app, destroy} = await createNativeApplication(renderer, scheduling, typeof providers === 'function' ? providers(renderer) : providers);
   const scene = new Scene(gui, renderer, () => request(), close, options);
   function close() {
     if (closed) return;
