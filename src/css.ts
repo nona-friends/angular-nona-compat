@@ -1,0 +1,234 @@
+import type { TreeNode } from './tree.js';
+
+type Declaration = { name: string; value: string; important: boolean };
+type Compound = { tests: ((node: TreeNode) => boolean)[]; specificity: number };
+type Selector = { parts: Compound[]; combinators: string[]; specificity: number };
+type Rule = { selector: Selector; declarations: Declaration[] };
+type Candidate = Declaration & { specificity: number };
+
+// Split only at CSS delimiters outside quoted strings and functional values.
+function split(source: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let start = 0, depth = 0, quote = '';
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') { i++; continue; }
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(' || ch === '[') depth++;
+    if (ch === ')' || ch === ']') depth--;
+    if (ch === delimiter && depth === 0) { result.push(source.slice(start, i)); start = i + 1; }
+  }
+  result.push(source.slice(start));
+  return result;
+}
+
+function declarations(source: string): Declaration[] {
+  return split(source, ';').flatMap(part => {
+    const colon = part.indexOf(':');
+    if (colon < 0) return [];
+      const name = part.slice(0, colon).trim();
+    const value = part.slice(colon + 1).trim();
+    return name && value ? [{name: name.startsWith('--') ? name : name.toLowerCase(),
+      value: value.replace(/\s*!important\s*$/i, '').trim(), important: /!important\s*$/i.test(value)}] : [];
+  });
+}
+
+function compound(source: string): Compound | null {
+  const tests: Compound['tests'] = [];
+  let specificity = 0;
+  const tag = /^[\w-]+|^\*/.exec(source);
+  if (tag) {
+    if (tag[0] !== '*') { const name = tag[0].toLowerCase(); tests.push(node => node.name === name); specificity++; }
+    source = source.slice(tag[0].length);
+  }
+  while (source) {
+    const idOrClass = /^([.#])([\w-]+)/.exec(source);
+    const attr = /^\[([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+)))?\]/.exec(source);
+    const pseudo = /^:(root|focus|focus-within|disabled|enabled|checked|invalid|read-only|first-child|last-child)(?![\w-])/.exec(source);
+    const functionName = /^:(not|is|where|has)\(/.exec(source);
+    if (idOrClass) {
+      const [, prefix, name] = idOrClass;
+      tests.push(prefix === '#' ? node => node.id === name : node => node.classList.contains(name));
+      specificity += prefix === '#' ? 1000000 : 1000;
+      source = source.slice(idOrClass[0].length);
+    } else if (attr) {
+      const name = attr[1], value = attr[2] ?? attr[3] ?? attr[4];
+      tests.push(node => node.hasAttribute(name) && (value === undefined || node.getAttribute(name) === value));
+      specificity += 1000; source = source.slice(attr[0].length);
+    } else if (functionName) {
+      let end = functionName[0].length, depth = 1, quote = '';
+      for (; end < source.length && depth; end++) {
+        const ch = source[end];
+        if (ch === '\\') { end++; continue; }
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === '(') depth++;
+        if (ch === ')') depth--;
+      }
+      if (depth) return null;
+      const name = functionName[1];
+      const choices: Selector[] = [];
+      for (const argument of split(source.slice(functionName[0].length, end - 1), ',')) {
+        const parsed = parseSelector(argument.trim());
+        if (!parsed) return null;
+        choices.push(parsed);
+      }
+      if (name === 'has') {
+        // Descendant (unanchored) compounds only. Relative/complex :has selectors need an anchored matcher.
+        if (choices.some(choice => choice.parts.length !== 1)) return null;
+        const visit = (node: TreeNode): boolean => node.children.some(child => child.kind === 'element' && (choices.some(choice => matches(child, choice)) || visit(child)));
+        tests.push(visit);
+      } else tests.push(node => name === 'not' ? !choices.some(choice => matches(node, choice)) : choices.some(choice => matches(node, choice)));
+      specificity += name === 'where' ? 0 : Math.max(...choices.map(choice => choice.specificity));
+      source = source.slice(end);
+    } else if (pseudo) {
+      const name = pseudo[1];
+      tests.push(node => {
+        const focus = node.ownerDocument?.activeElement ?? null;
+        switch (name) {
+          case 'root': return node.parent === null;
+          case 'focus': return focus === node;
+          case 'focus-within': return node.contains(focus);
+          case 'disabled': return node.disabled;
+          case 'enabled': return ['button','input','select','textarea','option'].includes(node.name) && !node.disabled;
+          case 'checked': return node.checked;
+          case 'invalid': return node.classList.contains('ng-invalid') || Boolean(node.properties.get('validationMessage'));
+          case 'read-only': return node.name !== 'input' && node.name !== 'textarea' || node.properties.get('readOnly') === true;
+          case 'first-child': return node.parent?.children.find(child => child.kind === 'element') === node;
+          case 'last-child': return node.parent?.children.filter(child => child.kind === 'element').at(-1) === node;
+          default: return false;
+        }
+      });
+      specificity += 1000; source = source.slice(pseudo[0].length);
+    } else return null;
+  }
+  return {tests, specificity};
+}
+
+function parseSelector(source: string): Selector | null {
+  const pieces: string[] = [], combinators: string[] = [];
+  let current = '', depth = 0, quote = '', next = '';
+  for (const ch of source.trim()) {
+    if (quote) { current += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
+    if (ch === '[' || ch === '(') depth++;
+    if (ch === ']' || ch === ')') depth--;
+    if (!depth && (/\s/.test(ch) || ch === '>')) {
+      if (current) { pieces.push(current); current = ''; }
+      if (ch === '>') next = '>';
+      else if (!next) next = ' ';
+      continue;
+    }
+    if (next) { combinators.push(next); next = ''; }
+    current += ch;
+  }
+  if (current) pieces.push(current);
+  if (!pieces.length || combinators.length !== pieces.length - 1) return null;
+  const parts: Compound[] = [];
+  for (const piece of pieces) { const item = compound(piece); if (!item) return null; parts.push(item); }
+  return {parts, combinators, specificity: parts.reduce((sum, item) => sum + item.specificity, 0)};
+}
+
+function matches(node: TreeNode, selector: Selector, index = selector.parts.length - 1): boolean {
+  if (!selector.parts[index].tests.every(test => test(node))) return false;
+  if (index === 0) return true;
+  if (selector.combinators[index - 1] === '>') return node.parent !== null && matches(node.parent, selector, index - 1);
+  for (let parent = node.parent; parent; parent = parent.parent) if (matches(parent, selector, index - 1)) return true;
+  return false;
+}
+
+const inherited = new Set(['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'white-space']);
+export function cssName(name: string) { return name.startsWith('--') ? name : name.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()); }
+
+export class StyleEngine {
+  readonly diagnostics = new Set<string>();
+  private readonly stylesheets = new Set<string>();
+  private readonly rules: Rule[] = [];
+  constructor(sheets: readonly string[] = [], readonly enabled = true) { for (const sheet of sheets) this.add(sheet); }
+
+  add(sheet: string) {
+    if (this.stylesheets.has(sheet)) return;
+    this.stylesheets.add(sheet);
+    this.parseRules(sheet);
+  }
+
+  private parseRules(sheet: string) {
+    const source = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
+    let start = 0, open = -1, depth = 0, quote = '';
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === '\\') { i++; continue; }
+      if (quote) { if (ch === quote) quote = ''; continue; }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === ';' && depth === 0) { this.diagnostics.add('Unsupported CSS statement: ' + source.slice(start, i).trim()); start = i + 1; }
+      if (ch === '{') { if (depth++ === 0) open = i; continue; }
+      if (ch !== '}' || --depth !== 0) continue;
+      const header = source.slice(start, open).trim();
+      const body = source.slice(open + 1, i);
+      start = i + 1;
+      if (header === '@media screen' || header === '@media all') { this.parseRules(body); continue; }
+      if (header === '@media print') continue;
+      if (header.startsWith('@')) { this.diagnostics.add('Unsupported CSS rule: ' + header); continue; }
+      const values = declarations(body);
+      for (const raw of split(header, ',')) {
+        const selector = parseSelector(raw);
+        if (!selector) this.diagnostics.add('Unsupported CSS selector: ' + raw.trim());
+        else this.rules.push({selector, declarations: values});
+      }
+    }
+    if (depth !== 0) this.diagnostics.add('Unterminated CSS rule');
+  }
+
+  compute(node: TreeNode, parent = new Map<string, string>()): Map<string, string> {
+    const result = new Map<string, string>();
+    if (!this.enabled) return result;
+    for (const [name, value] of parent) if (name.startsWith('--') || inherited.has(name)) result.set(name, value);
+    if (node.kind !== 'element') return result;
+    const winners = new Map<string, Candidate>();
+    const offer = (declaration: Declaration, specificity: number) => {
+      const prior = winners.get(declaration.name);
+      if (!prior || (declaration.important === prior.important ? specificity >= prior.specificity : declaration.important)) {
+        winners.set(declaration.name, {...declaration, specificity});
+      }
+    };
+    for (const {selector, declarations} of this.rules) if (matches(node, selector)) for (const item of declarations) offer(item, selector.specificity);
+    for (const [name, value] of node.styles) for (const item of declarations(cssName(name) + ':' + value)) offer(item, Number.MAX_SAFE_INTEGER);
+    for (const [name, item] of winners) if (name.startsWith('--')) result.set(name, item.value);
+    // Variables are computed where declared, before their values are inherited.
+    for (const [name] of winners) {
+      if (!name.startsWith('--')) continue;
+      const value = this.resolve(result.get(name)!, result, [name]);
+      if (value === null) result.delete(name); else result.set(name, value);
+    }
+    for (const [name, item] of winners) {
+      if (name.startsWith('--')) continue;
+      if (item.value === 'inherit' || (item.value === 'unset' && inherited.has(name))) {
+        if (parent.has(name)) result.set(name, parent.get(name)!); else result.delete(name); continue;
+      }
+      if (item.value === 'initial' || item.value === 'unset') { result.delete(name); continue; }
+      const value = this.resolve(item.value, result, []);
+      if (value !== null) result.set(name, value); else if (!inherited.has(name)) result.delete(name);
+    }
+    return result;
+  }
+
+  computed(node: TreeNode): Map<string, string> {
+    return this.compute(node, node.parent ? this.computed(node.parent) : undefined);
+  }
+
+  private resolve(value: string, variables: Map<string, string>, path: string[]): string | null {
+    const index = value.indexOf('var(');
+    if (index < 0) return value;
+    let end = index + 4, depth = 1;
+    for (; end < value.length && depth; end++) { if (value[end] === '(') depth++; if (value[end] === ')') depth--; }
+    if (depth) return null;
+    const [name, ...fallback] = split(value.slice(index + 4, end - 1), ',');
+    const key = name.trim();
+    const variable = path.includes(key) ? undefined : variables.get(key);
+    const resolved = variable === undefined ? null : this.resolve(variable, variables, [...path, key]);
+    const replacement = resolved ?? (fallback.length ? this.resolve(fallback.join(',').trim(), variables, path) : null);
+    if (replacement === null) { this.diagnostics.add('Unresolved CSS variable: ' + key); return null; }
+    return this.resolve(value.slice(0, index) + replacement + value.slice(end), variables, path);
+  }
+}

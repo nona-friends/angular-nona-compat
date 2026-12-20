@@ -57,3 +57,13 @@ the tree or GUI code per row.
 Arbitrary HTML/CSS, SSR/hydration, browser libraries, Router, animations, HMR
 and registry publication are outside the initial release. Forms integration
 is optional. Ordinary two-way value binding is required.
+
+## CSS extension
+
+Issue #16 extends the initial release toward a common stylesheet pipeline.
+The logical DOM owns style matching, scope, cascade and inheritance, while the
+GUI host consumes computed geometry and visual properties. The CSS extension
+must preserve existing unstyled component behavior until explicitly enabled.
+The platform host must implement styled interactive semantics before original
+library appearance can be treated as accepted. Third-party UI libraries are
+consumer fixtures and must use the same CSS pipeline as ordinary components.

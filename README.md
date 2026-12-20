@@ -99,9 +99,44 @@ mkdir -p consumer/taiga/vendor
 npm pack --pack-destination consumer/taiga/vendor
 cd consumer/taiga
 npm install --legacy-peer-deps --ignore-scripts
+node build-theme.mjs
 node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts bundle.js
 node probe.mjs
 node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts native --elf
 ```
 
 The separate pull request workflow runs the actual GTK binary and exercises its accessible controls using X11/Xvfb. The logical test also reopens the settings and checks the saved values.
+
+## Experimental CSS support (issue #16)
+
+Pass the sixth argument to `openNative` to enable CSS, for example
+`{stylesheets: [compiledGlobalCss]}`. An empty array enables component CSS
+alone. Angular AOT component styles, including emulated host/content scope,
+are read through `RendererFactory2`. Global styles precede component styles.
+The per-application engine computes selector specificity, source order,
+importance, inherited text properties and custom properties with `var()`
+fallbacks. It exposes `renderer.css.computed(node)`, a bounded
+`document.defaultView.getComputedStyle(node)` and a set of diagnostics at
+`renderer.css.diagnostics`.
+
+The supported subset includes type/class/ID/attribute selectors, descendant
+and child combinators, state and structural pseudo-classes, `:is`, `:not`,
+`:where` and simple descendant `:has`, `@media screen`, inline styles, pixel
+and rem dimensions, hex and comma-separated RGB(A) colors, basic row/column
+layout, padding, gap, text font and colors, borders/radii for painted elements,
+and clipping/scrolling. A rem currently uses a fixed 16px root. Unsupported
+CSS declarations, selectors and at-rules are reported; arbitrary web layout,
+pseudo-elements, general overlays, font shorthand, CSS animations, and styled
+native controls remain incomplete. When the host advertises
+`capabilities.controlAppearance`, supported colors, borders, radii and font
+properties are sent to the interactive control. Older hosts retain their
+native themes. This is opt-in while the general CSS layer is being developed.
+
+The Taiga consumer compiles the package's own `taiga-ui-theme.less` with Less
+at build time and passes it to the same CSS engine. The independent `css-probe`
+fixture checks Angular encapsulation, cascade, variable inheritance, media
+rules, dynamic classes/inline styles and property reset with real AOT
+components. Run `node build.mjs 18 css-probe && node css.test.mjs 18` after
+installing the pinned matrix dependencies. The Windows and macOS GUI work and
+styled native control support are tracked in nona-friends/nona#784, #785 and
+#786 respectively.

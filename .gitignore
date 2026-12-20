@@ -7,4 +7,5 @@ matrix/*/tsconfig.json
 consumer/taiga/vendor/
 consumer/taiga/bundle.js
 consumer/taiga/native
+consumer/taiga/src/theme.ts
 *.tgz
