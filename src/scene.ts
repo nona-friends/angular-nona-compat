@@ -75,7 +75,7 @@ function cssProperties(style: Map<string, string>, kind: string, diagnostics: Se
     } else if (name === 'font-family' && kind === 'text') props.fontFamily = value.split(',')[0].replace(/['"]/g,'').trim();
     else if (name === 'font-weight' && kind === 'text' && /^(normal|bold|[1-9]00)$/.test(value)) props.fontWeight = value === 'normal' ? 400 : value === 'bold' ? 700 : Number(value);
     else if (name === 'text-align' && kind === 'text' && /^(left|right|start|end|center)$/.test(value)) props.textAlign = value === 'left' ? 'start' : value === 'right' ? 'end' : value;
-    else if (name === 'display' && ['block','flex','inline','inline-flex'].includes(value)) continue;
+    else if (name === 'display' && ['block','flex','inline','inline-flex','none'].includes(value)) continue;
     else if (name === 'flex-direction' && ['row','column'].includes(value)) continue;
     else if (name === 'align-items' && ['start','center','end','stretch','flex-start','flex-end'].includes(value)) props.align = value.replace('flex-', '');
     else if (name === 'justify-content' && ['start','center','end','flex-start','flex-end'].includes(value)) props.justify = value.replace('flex-', '');
@@ -148,14 +148,24 @@ export class Scene {
     if (!kind) throw Error('Unsupported native element ' + node.name);
     let entry = this.live.get(node);
     if (kind === 'column' || kind === 'row') {
-      if (style.get('display') === 'flex' || style.get('display') === 'inline-flex') kind = style.get('flex-direction') === 'column' ? 'column' : 'row';
+      const nativeSelectField = node.children.some(child => child.name === 'select');
+      if (nativeSelectField && kind === 'column') {
+        if (style.get('display') === 'flex') this.renderer.css.diagnostics.add('Native select field uses a stacked label and control');
+      } else if (style.get('display') === 'flex' || style.get('display') === 'inline-flex') kind = style.get('flex-direction') === 'column' ? 'column' : 'row';
       if (entry && entry.kind !== kind) {
         this.renderer.css.diagnostics.add('Changing native container direction after attachment is unsupported');
         kind = entry.kind;
       }
     }
     let visible = node.children.filter(n => n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()));
+    if (this.renderer.css.enabled) visible = visible.filter(child => this.renderer.css.compute(child, style).get('display') !== 'none');
     if (node.name === 'tui-textfield') {
+      const picker = visible.some(child => child.name === 'select');
+      if (picker) {
+        // Native select includes its own decoration and popup. Keep the
+        // projected label and control, omitting redundant web decoration.
+        visible = visible.filter(child => child.name === 'label' || child.name === 'select');
+      }
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
     const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, style)) : [];
