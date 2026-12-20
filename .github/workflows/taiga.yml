@@ -1,0 +1,39 @@
+name: Taiga UI native consumer
+on:
+  pull_request:
+    paths: ['src/**','consumer-cli.mjs','consumer/taiga/**','ci/taiga-desktop.sh','.github/workflows/taiga.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  taiga:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: |
+          mkdir -p consumer/taiga/vendor
+          npm pack --pack-destination consumer/taiga/vendor
+          cd consumer/taiga
+          npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          npm ci --offline --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts bundle.js
+          node probe.mjs
+          node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts native --elf
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libgtk-4-1 fonts-dejavu-core xvfb xauth xdotool dbus-x11 python3-pyatspi at-spi2-core openbox
+          mkdir -p out/taiga
+          timeout 90 dbus-run-session -- xvfb-run -a bash ci/taiga-desktop.sh "$PWD/consumer/taiga/native" "$PWD/out/taiga/events.log"
+          sha256sum consumer/taiga/native > out/taiga/SHA256SUMS
+          stat -c '%s bytes' consumer/taiga/native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: taiga-native-consumer
+          path: |
+            consumer/taiga/native
+            out/taiga/

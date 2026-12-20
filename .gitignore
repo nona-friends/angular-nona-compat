@@ -3,3 +3,8 @@ out/
 aot/
 matrix/*/src/
 matrix/*/tsconfig.json
+
+consumer/taiga/vendor/
+consumer/taiga/bundle.js
+consumer/taiga/native
+*.tgz

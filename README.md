@@ -85,3 +85,23 @@ bash ci/run-clean.sh 18 18.2.14
 
 The workflow runs the same probe for each major and records process results,
 bundle input list, ELF metadata, shared libraries and SHA-256 when available.
+
+## Native Taiga UI settings preview (issue #14)
+
+The external consumer in `consumer/taiga` uses Angular 18.2.14 and real Taiga UI 4.76.0 directives/components (`TuiIslandDirective`, `TuiSwitch`, `TuiTextfield`, the native `select[tuiSelect]` picker, and `TuiButton`). The consumer builder runs Angular Linker over partial declarations before bundling. The application is still bootstrapped by the custom native Renderer2 and uses no browser engine or runtime JIT. `@angular/common` and tokens from platform-browser may be linked as library dependencies.
+
+This preview supplies a bounded logical document through DI, logical element metadata and event targets, native focus events, native dropdown selection and Angular reactive forms. Class/style metadata is retained; arbitrary CSS, browser layout and Taiga portal overlays are not implemented. The host uses GTK control appearance. The Museum migration selects Taiga 4's own native picker instead of the legacy portal dropdown. Hover hint/alert portals and Windows/macOS GUI remain outside this increment. The explanatory hint is shown inline and save feedback is rendered as text.
+
+Build and exercise the installed consumer on Linux:
+
+```sh
+mkdir -p consumer/taiga/vendor
+npm pack --pack-destination consumer/taiga/vendor
+cd consumer/taiga
+npm install --legacy-peer-deps --ignore-scripts
+node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts bundle.js
+node probe.mjs
+node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts native --elf
+```
+
+The separate pull request workflow runs the actual GTK binary and exercises its accessible controls using X11/Xvfb. The logical test also reopens the settings and checks the saved values.

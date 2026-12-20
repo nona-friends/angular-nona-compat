@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, writeFile, rm, copyFile, chmod } from 'no
 import { spawnSync } from 'node:child_process'
 import { resolve, basename, dirname } from 'node:path'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const [major, sourceDirectory, entry, output, flag] = process.argv.slice(2)
 if (!['18','19','20','21','22'].includes(major) || !sourceDirectory || !entry ||
@@ -42,17 +42,38 @@ try {
   const ngc = resolve(dirname(require.resolve('@angular/compiler-cli/package.json')), compiler.bin.ngc)
   run(process.execPath, [ngc, '-p', 'tsconfig.json'])
   const {build} = require('esbuild')
+  const compilerRequire = createRequire(require.resolve('@angular/compiler-cli/package.json'))
+  const {transformAsync} = compilerRequire('@babel/core')
+  const {default: linker} = await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)
+  const linked = []
+  const linkAngular = {
+    name: 'angular-partial-linker',
+    setup(build) {
+      build.onLoad({filter: /\.[cm]?js$/}, async ({path}) => {
+        if (!path.includes('node_modules')) return
+        const contents = await readFile(path, 'utf8')
+        if (!/\.ɵɵngDeclare(?:Component|Directive|Factory|Injectable|Injector|NgModule|Pipe|ClassMetadata)/.test(contents)) return
+        const result = await transformAsync(contents, {
+          filename: path, babelrc: false, configFile: false,
+          compact: false, sourceMaps: false, plugins: [[linker, {linkerJitMode: false}]],
+        })
+        linked.push(path)
+        return {contents: result.code, loader: 'js', resolveDir: dirname(path)}
+      })
+    },
+  }
   const destination = resolve(consumer, output)
   const js = flag ? resolve(staging, 'out', major, 'probe.js') : destination
   const result = await build({
     entryPoints: [resolve(staging, 'aot', entry.replace(/\.ts$/, '.js'))],
-    outfile: js, bundle:true, platform:'neutral', target:'es2020', format:'iife',
+    outfile: js, bundle:true, platform:'neutral', mainFields:['module','main'], target:'es2020', format:'iife',
     alias: {'angular-nona-compat': resolve(staging, 'aot/compat/native.js')},
+    plugins: [linkAngular],
     define: {ngJitMode:'false', ngDevMode:'false', ngServerMode:'false'}, metafile:true
   })
   const inputs = Object.keys(result.metafile.inputs)
-  if (inputs.some(path => /@angular\/(platform-|common\/|compiler\/)|zone\.js/.test(path))) {
-    throw Error('Unexpected browser, compiler or Zone.js dependency')
+  if (inputs.some(path => /@angular\/(platform-browser-dynamic|platform-server|compiler)\/|zone\.js/.test(path.replaceAll('\\','/')))) {
+    throw Error('Unexpected runtime dependency: ' + inputs.filter(path => /@angular\/(platform-browser-dynamic|platform-server|compiler)\/|zone\.js/.test(path.replaceAll('\\','/'))).join(', '))
   }
   if (flag) {
     run('bash', [fileURLToPath(new URL('ci/build-elf.sh', root)), major])
@@ -60,7 +81,8 @@ try {
     await copyFile(resolve(staging, 'out', major, 'probe'), destination)
     await chmod(destination, 0o755)
   }
-  console.log('PASS consumer bundle, Angular', manifest.dependencies['@angular/core'])
+  // Angular platform-browser tokens may be imported by third-party libraries; the native renderer remains the bootstrap provider.
+  console.log('PASS consumer bundle, Angular', manifest.dependencies['@angular/core'], 'linked libraries:', linked.length)
 } finally {
   await rm(staging, {recursive:true, force:true})
 }
