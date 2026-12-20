@@ -18,6 +18,7 @@ export interface NativeWindow {
 export interface Gui {
   Element: new (kind: string, props: Props, children: NativeElement[]) => NativeElement;
   Window: new (options: Props) => NativeWindow;
+  capabilities?: { controlAppearance?: boolean };
 }
 interface RecordEntry {
   kind: string;
@@ -28,8 +29,9 @@ interface RecordEntry {
   focusOff?: (() => void)[];
 }
 
-function cssProperties(style: Map<string, string>, kind: string, diagnostics: Set<string>): Props {
+function cssProperties(style: Map<string, string>, kind: string, diagnostics: Set<string>, supportsAppearance: boolean): Props {
   const props: Props = {};
+  const appearance: Props = {};
   const length = (value: string): number | undefined => {
     if (value === '0') return 0;
     const match = /^(\d+(?:\.\d+)?|\.\d+)(px|rem)$/.exec(value);
@@ -56,7 +58,12 @@ function cssProperties(style: Map<string, string>, kind: string, diagnostics: Se
     if (name.startsWith('--')) continue;
     if (name in lengths) {
       const key = lengths[name];
-      if (!passive && ['borderWidth','radius','fontSize','lineHeight'].includes(key)) { diagnostics.add('Native control styling unavailable: ' + name); continue; }
+      if (!passive && ['borderWidth','radius','fontSize','lineHeight'].includes(key)) {
+        const numeric = length(value);
+        if (supportsAppearance && key !== 'lineHeight' && numeric !== undefined) appearance[key] = numeric;
+        else diagnostics.add('Native control styling unavailable: ' + name);
+        continue;
+      }
       if (kind !== 'text' && ['fontSize','lineHeight'].includes(key)) continue;
       const numeric = length(value);
       if (numeric !== undefined) props[key] = numeric;
@@ -67,13 +74,19 @@ function cssProperties(style: Map<string, string>, kind: string, diagnostics: Se
         else diagnostics.add('Unsupported CSS value: ' + name + ': ' + value);
       } else diagnostics.add('Unsupported CSS value: ' + name + ': ' + value);
     } else if (name in colors) {
-      if (!passive) { diagnostics.add('Native control styling unavailable: ' + name); continue; }
-      if (name === 'color' && kind !== 'text') continue;
+      if (name === 'color' && passive && kind !== 'text') continue;
       const parsed = color(value === 'currentColor' ? style.get('color') ?? '#000000' : value);
-      if (parsed) props[colors[name]] = parsed;
+      if (!passive) {
+        if (supportsAppearance && parsed) appearance[colors[name]] = parsed;
+        else diagnostics.add('Native control styling unavailable: ' + name);
+      } else if (parsed) props[colors[name]] = parsed;
       else diagnostics.add('Unsupported CSS color: ' + value);
     } else if (name === 'font-family' && kind === 'text') props.fontFamily = value.split(',')[0].replace(/['"]/g,'').trim();
-    else if (name === 'font-weight' && kind === 'text' && /^(normal|bold|[1-9]00)$/.test(value)) props.fontWeight = value === 'normal' ? 400 : value === 'bold' ? 700 : Number(value);
+    else if (name === 'font-weight' && /^(normal|bold|[1-9]00)$/.test(value)) {
+      const weight = value === 'normal' ? 400 : value === 'bold' ? 700 : Number(value);
+      if (kind === 'text') props.fontWeight = weight;
+      else if (!passive && supportsAppearance) appearance.fontWeight = weight;
+    }
     else if (name === 'text-align' && kind === 'text' && /^(left|right|start|end|center)$/.test(value)) props.textAlign = value === 'left' ? 'start' : value === 'right' ? 'end' : value;
     else if (name === 'display' && ['block','flex','inline','inline-flex','none'].includes(value)) continue;
     else if (name === 'flex-direction' && ['row','column'].includes(value)) continue;
@@ -85,6 +98,7 @@ function cssProperties(style: Map<string, string>, kind: string, diagnostics: Se
     }
     else if (!['font-family','font-weight','text-align'].includes(name)) diagnostics.add('Unsupported native CSS property: ' + name);
   }
+  if (!passive && supportsAppearance) props.appearance = Object.keys(appearance).length ? appearance : null;
   return props;
 }
 
@@ -169,7 +183,7 @@ export class Scene {
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
     const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, style)) : [];
-    const props = {...properties(node, kind), ...cssProperties(style, kind, this.renderer.css.diagnostics)};
+    const props = {...properties(node, kind), ...cssProperties(style, kind, this.renderer.css.diagnostics, this.gui.capabilities?.controlAppearance === true)};
     if (!entry) {
       const widget = new this.gui.Element(kind, props, children);
       const record: RecordEntry = {kind, widget, props, children};
@@ -219,10 +233,10 @@ export class Scene {
       const patch: Props = {};
       const defaults: Props = {background:'#00000000',color:'#000000',borderColor:'#000000',borderWidth:0,radius:0,
         fontFamily:'sans',fontSize:16,fontWeight:400,lineHeight:19.2,textAlign:'start',width:'auto',height:'auto',
-        minWidth:0,minHeight:0,maxWidth:1048576,maxHeight:1048576,padding:0,gap:0,align:'stretch',justify:'start',clip:false,scroll:false};
+        minWidth:0,minHeight:0,maxWidth:1048576,maxHeight:1048576,padding:0,gap:0,align:'stretch',justify:'start',clip:false,scroll:false,appearance:null};
       for (const key of new Set([...Object.keys(props), ...Object.keys(entry.props)])) {
         const value = key in props ? props[key] : defaults[key];
-        if (Array.isArray(value) && JSON.stringify(value) === JSON.stringify(entry.props[key])) continue;
+        if ((Array.isArray(value) || key === 'appearance') && JSON.stringify(value) === JSON.stringify(entry.props[key])) continue;
         if (value !== entry.props[key]) patch[key] = value;
       }
       if (Object.keys(patch).length) entry.widget.update(patch);

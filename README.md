@@ -127,8 +127,10 @@ layout, padding, gap, text font and colors, borders/radii for painted elements,
 and clipping/scrolling. A rem currently uses a fixed 16px root. Unsupported
 CSS declarations, selectors and at-rules are reported; arbitrary web layout,
 pseudo-elements, general overlays, font shorthand, CSS animations, and styled
-native controls remain incomplete. The control backend retains its native
-theme. This is opt-in while the general CSS layer is being developed.
+native controls remain incomplete. When the host advertises
+`capabilities.controlAppearance`, supported colors, borders, radii and font
+properties are sent to the interactive control. Older hosts retain their
+native themes. This is opt-in while the general CSS layer is being developed.
 
 The Taiga consumer compiles the package's own `taiga-ui-theme.less` with Less
 at build time and passes it to the same CSS engine. The independent `css-probe`

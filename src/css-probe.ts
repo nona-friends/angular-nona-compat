@@ -26,6 +26,8 @@ class Child {}
     .panel.active > .note { color: var(--accent); }
     .panel.active { padding: 20px; }
     .row { display: flex; gap: .25rem; }
+    button { background-color: #123456; color: #ffffff; border-radius: 6px; }
+    .active button { background-color: #008800; }
     .row > :first-child { font-weight: bold; }
     .active .reset { background-color: rgb(255,170,0); }
     .reset { color: var(--missing, var(--accent)); }
