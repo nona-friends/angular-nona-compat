@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 import { cp, mkdir, mkdtemp, readFile, writeFile, rm, copyFile, chmod } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
-import { resolve, basename, dirname } from 'node:path'
+import { resolve, basename, dirname, relative, isAbsolute } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const [major, sourceDirectory, entry, output, flag] = process.argv.slice(2)
+const [major, sourceDirectory, entry, output, ...flags] = process.argv.slice(2)
+const flag = flags.includes('--elf')
+const workspace = flags.includes('--workspace')
 if (!['18','19','20','21','22'].includes(major) || !sourceDirectory || !entry ||
-    basename(entry) !== entry || !entry.endsWith('.ts') || !output || (flag && flag !== '--elf')) {
-  throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--elf]')
+    basename(entry) !== entry || !entry.endsWith('.ts') || !output ||
+    flags.some(option => !['--elf', '--workspace'].includes(option))) {
+  throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--elf]')
 }
 if (flag && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
 const consumer = process.cwd()
@@ -37,6 +40,31 @@ try {
   await cp(new URL('scheduling.ts', matrix), resolve(compat, 'scheduling.ts'))
   const config = JSON.parse(await readFile(new URL('tsconfig.base.json', root), 'utf8'))
   config.compilerOptions.paths = {'angular-nona-compat': ['./src/compat/native.ts']}
+  // ngc resolves source files. Its output retains bare workspace imports, which
+  // must point at the compiled JS during bundling, never back at undecorated TS.
+  const emittedPaths = {}
+  if (workspace) {
+    const ts = require('typescript')
+    const project = ts.readConfigFile(resolve(source, 'tsconfig.json'), ts.sys.readFile)
+    if (project.error) throw Error(ts.flattenDiagnosticMessageText(project.error.messageText, '\n'))
+    const {paths = {}, baseUrl = '.'} = project.config.compilerOptions ?? {}
+    Object.assign(config.compilerOptions, {module: 'ESNext', moduleResolution: 'Bundler'})
+    for (const [alias, targets] of Object.entries(paths)) {
+      if (alias === 'angular-nona-compat' || !Array.isArray(targets) || !targets.length) {
+        throw Error('Invalid workspace mapping for ' + alias)
+      }
+      const local = targets.map(target => {
+        const name = relative(source, resolve(source, baseUrl, target)).replaceAll('\\', '/')
+        if (isAbsolute(name) || name === '..' || name.startsWith('../')) {
+          throw Error('Workspace mapping outside source directory: ' + alias)
+        }
+        return name
+      })
+      config.compilerOptions.paths[alias] = local.map(path => './src/' + path)
+      emittedPaths[alias] = local.map(path => './aot/' + path.replace(/\.ts$/, '.js'))
+    }
+    await writeFile(resolve(staging, 'bundle.json'), JSON.stringify({compilerOptions: {paths: emittedPaths}}))
+  }
   await writeFile(resolve(staging, 'tsconfig.json'), JSON.stringify(config))
   const compiler = require('@angular/compiler-cli/package.json')
   const ngc = resolve(dirname(require.resolve('@angular/compiler-cli/package.json')), compiler.bin.ngc)
@@ -65,6 +93,7 @@ try {
   const destination = resolve(consumer, output)
   const js = flag ? resolve(staging, 'out', major, 'probe.js') : destination
   const result = await build({
+    ...(workspace ? {tsconfig: resolve(staging, 'bundle.json')} : {}),
     entryPoints: [resolve(staging, 'aot', entry.replace(/\.ts$/, '.js'))],
     outfile: js, bundle:true, platform:'neutral', mainFields:['module','main'], target:'es2020', format:'iife',
     alias: {'angular-nona-compat': resolve(staging, 'aot/compat/native.js')},

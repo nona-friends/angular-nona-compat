@@ -1,0 +1,49 @@
+<n-column [gap]="8">
+  <h2>Password generator</h2>
+  <n-row [gap]="8">
+    @if (revealed()) {
+      <input type="text" aria-label="Generated password" [readOnly]="true" [value]="password()" />
+    } @else {
+      <input type="password" aria-label="Generated password" [readOnly]="true" [value]="password()" />
+    }
+    <button type="button" [disabled]="!password()" (click)="revealed.set(!revealed())">
+      {{ revealed() ? 'Hide password' : 'Show password' }}
+    </button>
+    <button type="button" (click)="regenerate()">Regenerate</button>
+  </n-row>
+
+  <n-row [gap]="8">
+    <p>Length</p>
+    <input type="text" aria-label="Length" [value]="length"
+      (input)="length = $any($event.target).value; regenerate()" />
+  </n-row>
+  <n-row [gap]="8">
+    <input type="checkbox" aria-label="Uppercase" [checked]="uppercase"
+      (change)="uppercase = $any($event.target).checked; regenerate()" />
+    <input type="checkbox" aria-label="Lowercase" [checked]="lowercase"
+      (change)="lowercase = $any($event.target).checked; regenerate()" />
+    <input type="checkbox" aria-label="Avoid ambiguous characters" [checked]="avoidAmbiguous"
+      (change)="avoidAmbiguous = $any($event.target).checked; regenerate()" />
+  </n-row>
+  <n-row [gap]="8">
+    <input type="checkbox" aria-label="Numbers" [checked]="numbers"
+      (change)="numbers = $any($event.target).checked; regenerate()" />
+    <p>Minimum numbers</p>
+    <input type="text" aria-label="Minimum numbers" [disabled]="!numbers" [value]="minNumbers"
+      (input)="minNumbers = $any($event.target).value; regenerate()" />
+  </n-row>
+  <n-row [gap]="8">
+    <input type="checkbox" aria-label="Symbols" [checked]="symbols"
+      (change)="symbols = $any($event.target).checked; regenerate()" />
+    <p>Minimum symbols</p>
+    <input type="text" aria-label="Minimum symbols" [disabled]="!symbols" [value]="minSymbols"
+      (input)="minSymbols = $any($event.target).value; regenerate()" />
+  </n-row>
+  @if (error()) {
+    <p>{{ error() }}</p>
+  }
+  <n-row [gap]="8">
+    <button type="button" [disabled]="!password()" (click)="apply()">Use password</button>
+    <button type="button" (click)="cancel()">Cancel</button>
+  </n-row>
+</n-column>

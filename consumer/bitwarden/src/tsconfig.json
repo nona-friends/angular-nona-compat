@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "@bitwarden/common/vault/enums": ["./upstream/common/cipher-type.ts"],
+      "@bitwarden/common/vault/utils/cipher-view-like-utils": ["./model.ts"],
+      "@bitwarden/components/*": ["./upstream/components/*"],
+      "@bitwarden/generator/*": ["./upstream/generator/*"],
+      "@bitwarden/vault/*": ["./upstream/vault/*"],
+      "@bitwarden/angular/*": ["./upstream/angular/*"]
+    }
+  }
+}

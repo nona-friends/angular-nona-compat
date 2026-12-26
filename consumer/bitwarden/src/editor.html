@@ -1,0 +1,80 @@
+@if (generating) {
+  <vault-generator (generated)="usePassword($event)" (cancelled)="generating = false" />
+} @else {
+  <form (submit)="save()">
+    <h2>{{ draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
+    <n-row [gap]="8">
+      <button type="button" [disabled]="!organizing" (click)="showPage(page)">Details</button>
+      <button type="button" [disabled]="organizing" (click)="revealed = ''; organizing = true">
+        Folder &amp; notes
+      </button>
+    </n-row>
+    @if (organizing) {
+      <n-row [gap]="8">
+        <label for="item-folder">Folder</label>
+        <select id="item-folder" aria-label="Folder" (change)="draft.folderId = $any($event.target).value || null">
+          <option value="" [selected]="!draft.folderId">No folder</option>
+          @for (folder of folders(); track folder.id) {
+            <option [value]="folder.id" [selected]="folder.id === draft.folderId">{{ folder.name }}</option>
+          }
+        </select>
+      </n-row>
+      <input type="checkbox" aria-label="Favorite" [checked]="draft.favorite"
+        (change)="draft.favorite = $any($event.target).checked" />
+    } @else {
+      <n-row [gap]="8">
+        <label for="item-name">Name</label>
+        <input type="text" id="item-name" aria-label="Name" [value]="draft.name"
+          (input)="draft.name = $any($event.target).value" />
+      </n-row>
+      @for (field of fields.slice(page * pageSize, (page + 1) * pageSize); track field.key) {
+        <n-row [gap]="8">
+          <label [attr.for]="field.key">{{ field.label }}</label>
+          @if (field.key === 'privateKey') {
+            @if (revealed === field.key) {
+              <textarea [id]="field.key" [attr.aria-label]="field.label" [value]="draft.fields[field.key] || ''"
+                (input)="draft.fields[field.key] = $any($event.target).value"></textarea>
+            }
+          } @else if (field.sensitive && revealed !== field.key) {
+            <input type="password" [id]="field.key" [attr.aria-label]="field.label"
+              [value]="draft.fields[field.key] || ''" (input)="draft.fields[field.key] = $any($event.target).value" />
+          } @else {
+            <input type="text" [id]="field.key" [attr.aria-label]="field.label"
+              [value]="draft.fields[field.key] || ''" (input)="draft.fields[field.key] = $any($event.target).value" />
+          }
+          @if (field.sensitive) {
+            <button type="button" (click)="toggleReveal(field.key)">
+              {{ revealed === field.key ? 'Hide' : 'Show' }} {{ field.label.toLowerCase() }}
+            </button>
+          }
+          @if (field.key === 'password') {
+            <button type="button" (click)="revealed = ''; generating = true">Generate password</button>
+          }
+        </n-row>
+        @if (field.key === 'number' && revealed === 'number' && draft.fields['number']) {
+          <p>{{ draft.fields['number'] | creditCardNumber:cardBrand }}</p>
+        }
+      }
+      @if (fields.length > pageSize) {
+        <n-row [gap]="8">
+          <button type="button" [disabled]="page === 0" (click)="showPage(page - 1)">Previous fields</button>
+          <button type="button" [disabled]="(page + 1) * pageSize >= fields.length"
+            (click)="showPage(page + 1)">Next fields</button>
+        </n-row>
+      }
+    }
+    @if (organizing || draft.type === types.SecureNote) {
+      <button type="button" (click)="toggleReveal('notes')">{{ revealed === 'notes' ? 'Hide notes' : 'Show notes' }}</button>
+      @if (revealed === 'notes') {
+        <textarea aria-label="Notes" [value]="draft.notes" (input)="draft.notes = $any($event.target).value"></textarea>
+      }
+    }
+    @if (!draft.name.trim()) {
+      <p>Enter an item name to save.</p>
+    }
+    <n-row [gap]="8">
+      <button type="submit" [disabled]="!draft.name.trim()">Save</button>
+      <button type="button" (click)="cancelled.emit()">Cancel</button>
+    </n-row>
+  </form>
+}

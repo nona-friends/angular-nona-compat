@@ -1,0 +1,119 @@
+<bit-page (click)="activity()" (input)="activity()" (change)="activity()">
+  <n-column [padding]="16" [gap]="8">
+    @if (screen() === 'start') {
+      <bit-card-content>
+        <h1>Vault workspace</h1>
+        <p>Bitwarden Desktop port · Offline preview with sample data</p>
+        <p>Use test values only. Closing the window or ending this session discards all changes.</p>
+        <button (click)="start()">Start sample session</button>
+      </bit-card-content>
+    } @else {
+      <n-row [gap]="8">
+        <h1>Sample vault</h1>
+        <button (click)="end()">End session</button>
+      </n-row>
+      @switch (screen()) {
+        @case ('list') {
+          <n-row [gap]="8">
+            @for (name of scopes; track name) {
+              <button [disabled]="scope() === name" (click)="show(name)">{{ name }}</button>
+            }
+            <button (click)="screen.set('settings')">Settings</button>
+          </n-row>
+          <n-row [gap]="8">
+            <label for="search">Search vault</label>
+            <input id="search" type="search" [value]="query()" (input)="search($any($event.target).value)" />
+            <button [disabled]="!query()" (click)="search('')">Clear search</button>
+            <button (click)="descending.set(!descending())">{{ descending() ? 'Z to A' : 'A to Z' }}</button>
+          </n-row>
+          <n-row [gap]="8">
+            <select aria-label="Filter by type" (change)="filterType($any($event.target).value)">
+              <option value="" [selected]="!type()">All types</option>
+              @for (kind of types; track kind) {
+                <option [value]="kind" [selected]="kind === type()">{{ typeLabels[kind] }}</option>
+              }
+            </select>
+            <select aria-label="Filter by folder" (change)="selectFolder($any($event.target).value)">
+              <option value="" [selected]="!folderId()">All folders</option>
+              <option [value]="noFolder" [selected]="folderId() === noFolder">No folder</option>
+              @for (folder of folders(); track folder.id) {
+                <option [value]="folder.id" [selected]="folder.id === folderId()">{{ folder.name }}</option>
+              }
+            </select>
+            <button (click)="screen.set('folders')">Folders</button>
+            <button (click)="screen.set('create')">New item</button>
+          </n-row>
+          <h3>{{ scope() }} · {{ results().length | pluralize:'item':'items' }}</h3>
+          <bit-item-group *vaultRemountOn="scope()">
+            @for (item of visible(); track item.id) {
+              <n-row [gap]="6">
+                @if (item.deleted) {
+                  <span>{{ item.name | ellipsis:32 }}</span>
+                  <button (click)="move(item, {deleted: false, archived: false})">Restore</button>
+                  <button (click)="remove(item)">Delete forever</button>
+                } @else {
+                  <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
+                  <span>{{ typeLabels[item.type] }} {{ prefs().showUsername ? (item.fields['username'] || '' | ellipsis:24) : '' }}</span>
+                  <button (click)="move(item, {favorite: !item.favorite})">{{ item.favorite ? 'Unfavorite' : 'Favorite' }}</button>
+                  <button (click)="move(item, {archived: !item.archived})">{{ item.archived ? 'Unarchive' : 'Archive item' }}</button>
+                  <button (click)="remove(item)">Move to trash</button>
+                }
+              </n-row>
+            } @empty {
+              <p>No matching items.</p>
+            }
+          </bit-item-group>
+          <n-row [gap]="8">
+            <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
+            <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
+            <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
+          </n-row>
+        }
+        @case ('settings') {
+          <vault-settings [prefs]="prefs()" (saved)="savePreferences($event)" (cancelled)="back()" />
+        }
+        @case ('folders') {
+          <h2>Folders</h2>
+          <p>Removing a folder keeps its items in the vault.</p>
+          <form (submit)="saveFolder()">
+            <n-row [gap]="8">
+              <label for="folder-name">Folder name</label>
+              <input id="folder-name" [value]="folderName()" (input)="folderName.set($any($event.target).value)" />
+              <button type="submit" [disabled]="!canSaveFolder()">{{ editingFolder() ? 'Save folder' : 'Add folder' }}</button>
+            </n-row>
+          </form>
+          @for (folder of folders(); track folder.id) {
+            <n-row [gap]="8">
+              <span>{{ folder.name }}</span>
+              <button (click)="editingFolder.set(folder.id); folderName.set(folder.name)">Rename</button>
+              <button (click)="removeFolder(folder.id)">Remove folder</button>
+            </n-row>
+          }
+          <button (click)="back()">Back to vault</button>
+        }
+        @case ('create') {
+          <h2>Choose item type</h2>
+          @for (kind of types; track kind) {
+            <button (click)="create(kind)">{{ typeLabels[kind] }}</button>
+          }
+          <button (click)="back()">Cancel</button>
+        }
+        @case ('edit') {
+          @if (selected(); as item) {
+            <vault-editor [item]="item" [folders]="folders()" (saved)="save($event)" (cancelled)="back()" />
+          }
+        }
+        @case ('confirm') {
+          @if (selected(); as item) {
+            <h2>{{ item.name }}</h2>
+            <p>{{ item.deleted ? 'Delete this item permanently?' : 'Move this item to trash?' }}</p>
+            <n-row [gap]="8">
+              <button (click)="confirm(item)">{{ item.deleted ? 'Confirm deletion' : 'Confirm trash' }}</button>
+              <button (click)="back()">Cancel</button>
+            </n-row>
+          }
+        }
+      }
+    }
+  </n-column>
+</bit-page>

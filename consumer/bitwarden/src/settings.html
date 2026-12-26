@@ -1,0 +1,46 @@
+<n-column [gap]="8" [padding]="8">
+  <h2>Settings</h2>
+  <n-row [gap]="8">
+    <input type="text" aria-label="Search settings" placeholder="Search settings"
+      [value]="query()" (input)="query.set($any($event.target).value)">
+    <button type="button" (click)="query.set('')" [disabled]="!query()">Clear search</button>
+  </n-row>
+  @for (result of results(); track result.entry.id) {
+    @switch (result.entry.id) {
+      @case ('pageSize') {
+        <n-row [gap]="8">
+          <label for="pageSize">{{ result.label }} (1–6)</label>
+          <input id="pageSize" type="text" [attr.aria-label]="result.label"
+            [value]="pageSize()" (input)="pageSize.set($any($event.target).value)">
+        </n-row>
+      }
+      @case ('showUsername') {
+        <input type="checkbox" [attr.aria-label]="result.label"
+          [checked]="showUsername()" (change)="showUsername.set($any($event.target).checked)">
+      }
+      @case ('lockMinutes') {
+        <n-column>
+          <n-row [gap]="8">
+            <label for="lockMinutes">{{ result.label }}</label>
+            <input id="lockMinutes" type="text" [attr.aria-label]="result.label"
+              [value]="lockMinutes()" (input)="lockMinutes.set($any($event.target).value)">
+          </n-row>
+          <p>{{ result.entry.descriptionKey }}</p>
+        </n-column>
+      }
+      @case ('confirmTrash') {
+        <input type="checkbox" [attr.aria-label]="result.label"
+          [checked]="confirmTrash()" (change)="confirmTrash.set($any($event.target).checked)">
+      }
+    }
+  } @empty {
+    <p>No matching settings.</p>
+  }
+  @if (error()) {
+    <p>{{ error() }}</p>
+  }
+  <n-row [gap]="8">
+    <button type="button" (click)="save()" [disabled]="!!error()">Save settings</button>
+    <button type="button" (click)="cancelled.emit()">Cancel</button>
+  </n-row>
+</n-column>

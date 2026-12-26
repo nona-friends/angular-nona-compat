@@ -1,0 +1,77 @@
+name: Desktop vault consumer
+on:
+  pull_request:
+    paths:
+      - 'consumer/bitwarden/**'
+      - 'src/**'
+      - 'consumer-cli.mjs'
+      - 'ci/bitwarden-desktop.*'
+      - 'ci/build-elf.sh'
+      - 'matrix/21/**'
+      - 'package.json'
+      - '.github/workflows/bitwarden.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/clients
+          ref: 6fdd01bf2bdcee11012e77942ebdff66062b3296
+          path: out/upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Verify Desktop sources and record declared routes
+        run: |
+          mkdir -p out/bitwarden/receipts
+          node consumer/bitwarden/inventory.mjs out/upstream > out/bitwarden/receipts/inventory.json
+      - name: Compile external consumer from the packed CLI
+        run: |
+          npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
+          npm run build:bitwarden -- out/upstream
+          npm run test:bitwarden
+      - name: Compile the tested application bundle with Nona v0.38.0
+        run: |
+          mkdir -p out/21
+          cp out/bitwarden/desktop.js out/21/probe.js
+          bash ci/build-elf.sh 21
+          cp out/21/probe out/bitwarden/desktop
+      - name: Exercise GTK with native input on X11
+        run: |
+          docker run --rm -v "$PWD/out/bitwarden/desktop:/native:ro" \
+            -v "$PWD/ci:/ci:ro" -v "$PWD/out/bitwarden/receipts:/receipts" \
+            ubuntu:24.04 bash /ci/bitwarden-desktop.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-vault-evidence
+          path: |
+            out/bitwarden/receipts/
+            out/bitwarden/upstream.json
+            out/bitwarden/consumer-lock.json
+      - name: Include corresponding source and notices
+        run: |
+          git archive --prefix=compat/ HEAD > out/bitwarden/source.tar
+          mapfile -t sources < <(jq -r '.modules | keys[]' out/bitwarden/upstream.json)
+          test "${#sources[@]}" -gt 0
+          git -C out/upstream archive --prefix=clients/ HEAD -- LICENSE.txt LICENSE_GPL.txt "${sources[@]}" > out/bitwarden/clients.tar
+          gzip out/bitwarden/*.tar
+          cd out/bitwarden
+          sha256sum desktop *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-vault-ubuntu-x64
+          path: |
+            out/bitwarden/desktop
+            out/bitwarden/*.tar.gz
+            out/bitwarden/LICENSE*.txt
+            out/bitwarden/SHA256SUMS

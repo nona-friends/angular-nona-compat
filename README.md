@@ -8,6 +8,23 @@ The first checkpoint builds a normal standalone Angular component with an
 external template, and exercises it through a logical tree. See [SPEC.md](SPEC.md)
 for the acceptance criteria and [REPORT.md](REPORT.md) for verified results.
 
+## Desktop vault consumer
+
+The [Bitwarden Desktop port](consumer/bitwarden/README.md) exercises Angular
+workspace imports, standalone library components, protected and multiline
+entries, and form submission in an offline sample session.
+
+For multi-library consumers, add `--workspace` to the build command.
+The CLI reads `compilerOptions.paths` and `baseUrl` from the source directory's
+`tsconfig.json`. Use relative paths within that directory. The CLI selects
+Bundler resolution for ngc and maps workspace imports to emitted JavaScript
+for esbuild. The remaining compiler options come from the pinned compat row.
+
+The renderer supports semantic containers, labels, headings, custom component
+hosts and submit events. Use separate Angular branches to switch an entry
+between masked and visible states. Single-line readonly fields are disabled.
+Multiline fields use the native text view's editable flag.
+
 ## Ticket workspace
 
 ### Build from a consumer project

@@ -31,6 +31,9 @@ export class TreeNode extends NativeEventTarget {
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
   get disabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
+  get readOnly() {
+    return Boolean(this.properties.get('readOnly') ?? this.properties.get('readonly') ?? this.hasAttribute('readonly'));
+  }
   get textContent(): string { return this.kind === 'text' ? this.value : this.children.map(child => child.textContent).join(''); }
   contains(node: TreeNode | null): boolean {
     for (; node; node = node.parent) if (node === this) return true;
@@ -52,7 +55,7 @@ export class TreeNode extends NativeEventTarget {
         get: (_, key) => key === 'setProperty' ? (name: string, value: string) => this.styles.set(name, value) : key === 'removeProperty' ? (name: string) => { const old = this.styles.get(name) ?? ''; this.styles.delete(name); return old; } : key === 'getPropertyValue' ? (name: string) => this.styles.get(name) ?? '' : this.styles.get(String(key)) ?? '',
     set: (_, key, value) => { this.styles.set(String(key), String(value)); return true; },
   });
-  get checked() { return this.properties.get('checked') === true; }
+  get checked() { return Boolean(this.properties.get('checked') ?? this.hasAttribute('checked')); }
   set checked(value: boolean) { this.properties.set('checked', Boolean(value)); }
   closest(selector: string): TreeNode | null {
     for (let node: TreeNode | null = this; node; node = node.parent) {
@@ -67,7 +70,7 @@ export class TreeNode extends NativeEventTarget {
   matches(selector: string): boolean {
     if (selector === ':focus') return this.ownerDocument?.activeElement === this;
     if (selector === ':disabled') return this.disabled;
-    if (selector === ':read-only') return this.name !== 'input' && this.name !== 'textarea' || this.properties.get('readOnly') === true;
+    if (selector === ':read-only') return !['input', 'n-input', 'textarea'].includes(this.name) || this.readOnly;
     if (selector === '[dir="rtl"] :scope') return this.closest('[dir="rtl"]') !== null;
     if (selector.includes(',')) return selector.split(',').some(value => this.matches(value.trim()));
     const match = /^([a-zA-Z][a-zA-Z0-9-]*)?(?:\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])?$/.exec(selector);
@@ -76,7 +79,11 @@ export class TreeNode extends NativeEventTarget {
   }
   private textValue: string;
   constructor(readonly kind: Kind, readonly name: string, value = '') { super(); this.textValue = value; }
-  get value(): string { return this.kind === 'element' ? String(this.properties.get('value') ?? this.getAttribute('value') ?? '') : this.textValue; }
+  get value(): string {
+    if (this.kind !== 'element') return this.textValue;
+    if (this.properties.has('value')) return String(this.properties.get('value') ?? '');
+    return this.getAttribute('value') ?? (this.name === 'textarea' ? this.textContent : '');
+  }
   set value(value: string) {
     if (this.kind === 'element') this.properties.set('value', String(value));
     else this.textValue = value;
@@ -240,15 +247,19 @@ export class TreeRenderer implements Renderer2 {
     if (target) { this.emit(target, 'focus', {relatedTarget: previous}); this.emit(target, 'focusin', {relatedTarget: previous}); }
   }
   emit(target: TreeNode, name: string, event: unknown = {}) {
+    return this.dispatch(target, name, event).count;
+  }
+  dispatch(target: TreeNode, name: string, event: unknown = {}) {
     const path: NativeEventTarget[] = [];
     for (let node: TreeNode | null = target; node; node = node.parent) path.push(node);
     path.push(this.document, this.document.defaultView);
     let stopped = false;
-    const input = Object.assign({target, type: name, defaultPrevented: false,
+    const input = Object.assign({target, type: name, currentTarget: null as NativeEventTarget | null, defaultPrevented: false,
       composedPath: () => [...path], preventDefault() { this.defaultPrevented = true; },
       stopPropagation() { stopped = true; }}, event);
     let count = 0;
     for (const node of path) {
+      input.currentTarget = node;
       node.deliver(name, input);
       if (node instanceof TreeNode) {
         for (const listener of [...(node.listeners.get(name) ?? [])]) {
@@ -258,6 +269,7 @@ export class TreeRenderer implements Renderer2 {
       }
       if (stopped) break;
     }
-    return count;
+    input.currentTarget = null;
+    return {count, defaultPrevented: input.defaultPrevented};
   }
 }

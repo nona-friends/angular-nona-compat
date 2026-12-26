@@ -1,34 +1,9 @@
 import assert from 'node:assert/strict'
+import { createTestGui } from './test-gui.mjs'
 const major = process.argv[2] || '18'
 const { openNative } = await import('./out/' + major + '/native.mjs')
-let window
-let subscriptions = 0
-class Element {
-  constructor(kind, props, children) {
-    this.kind = kind
-    this.props = {...props}
-    this.children = children
-    this.events = new Map()
-  }
-  update(props) { Object.assign(this.props, props) }
-  setChildren(children) { this.children = children }
-  on(event, handler) {
-    assert.ok(!this.events.has(event))
-    this.events.set(event, handler)
-    subscriptions++
-    return () => { assert.ok(this.events.delete(event)); subscriptions-- }
-  }
-  dispose() { this.disposed = true }
-}
-class Window {
-  constructor(options) { this.options = options; window = this }
-  setRoot(root) { this.root = root; return this }
-  open() {}
-  dispose() { this.disposed = true }
-}
-const app = await openNative({Element, Window})
-const walk = node => [node, ...node.children.flatMap(walk)]
-const all = kind => walk(window.root).filter(node => node.kind === kind)
+const { gui, all, close } = createTestGui()
+const app = await openNative(gui)
 const labels = () => all('text').map(node => node.props.text)
 const field = all('entry')[0]
 const add = all('button').find(node => node.props.text === 'Добавить')
@@ -50,8 +25,114 @@ all('button').find(node => node.props.text === 'Порядок').events.get('act
 await app.applied()
 assert.equal(all('text')[1], generator)
 assert.equal(all('entry')[0], field)
-window.options.onEvent({type:'close'})
-assert.equal(subscriptions, 0)
-assert.equal(window.disposed, true)
+close()
 assert.equal(app.app.destroyed, true)
 console.log('PASS native scene logical controls, 10 clicks, filter, reorder, close')
+
+// Exercise the same compiled scene with a controlled sequence of native callbacks.
+const { Scene } = await import('./matrix/' + major + '/aot/scene.js')
+const { TreeRenderer, TreeNode } = await import('./matrix/' + major + '/aot/tree.js')
+const mock = createTestGui()
+const host = new TreeNode('element', 'native-test')
+const renderer = new TreeRenderer(host)
+const scene = new Scene(mock.gui, renderer, () => {}, () => scene.dispose(), {})
+function append(parent, tag, attributes = {}, caption = '') {
+  const node = renderer.createElement(tag)
+  for (const [key, value] of Object.entries(attributes)) renderer.setAttribute(node, key, value)
+  if (caption) renderer.appendChild(node, renderer.createText(caption))
+  renderer.appendChild(parent, node)
+  return node
+}
+
+const main = append(host, 'main')
+const section = append(main, 'account-settings')
+const heading = append(section, 'h1', {}, 'Edit ')
+append(heading, 'strong', {}, 'profile')
+const form = append(section, 'form')
+append(form, 'label', { for: 'email' }, 'Email')
+const email = append(form, 'input', { type: 'email', id: 'email', disabled: '' })
+const wrapped = append(form, 'label', {}, 'Passphrase')
+const secret = append(wrapped, 'input', { type: 'password', placeholder: 'Required' })
+const notes = append(form, 'textarea', { 'aria-label': 'Notes', readonly: '' }, 'A\nB')
+append(form, 'button', { type: 'button' }, 'Back')
+const submit = append(form, 'button', { disabled: '' }, 'Save')
+const events = []
+renderer.listen(secret, 'input', event => {
+  assert.equal(event.target, secret)
+  events.push('input')
+})
+renderer.listen(secret, 'change', () => events.push('change'))
+renderer.listen(submit, 'click', () => events.push('click'))
+renderer.listen(form, 'submit', event => {
+  assert.equal(event.target, form)
+  assert.equal(event.currentTarget, form)
+  assert.equal(event.submitter, submit)
+  events.push('submit')
+  event.preventDefault()
+})
+scene.open()
+assert.equal(mock.all('text')[0].props.text, 'Edit profile')
+const [entry] = mock.all('entry')
+assert.equal(mock.all('entry').length, 1)
+assert.equal(entry.props.accessibleName, 'Email')
+assert.equal(entry.props.enabled, false)
+entry.events.get('input')({text: 'ignored'})
+assert.equal(email.value, '')
+const [password] = mock.all('password')
+assert.equal(password.props.accessibleName, 'Passphrase')
+const [textview] = mock.all('textview')
+assert.equal(textview.props.accessibleName, 'Notes')
+assert.equal(textview.props.editable, false)
+assert.equal(textview.props.text, 'A\nB')
+assert.equal(textview.events.has('activate'), false)
+const [back, save] = mock.all('button')
+back.events.get('activate')({})
+save.events.get('activate')({})
+password.events.get('activate')({})
+assert.deepEqual(events, [])
+
+renderer.removeAttribute(email, 'disabled')
+renderer.setProperty(email, 'readOnly', true)
+renderer.setProperty(submit, 'disabled', false)
+renderer.removeAttribute(notes, 'readonly')
+renderer.setAttribute(secret, 'aria-label', 'Private input')
+scene.commit()
+assert.equal(entry.props.enabled, false)
+assert.equal(textview.props.editable, true)
+assert.equal(password.props.accessibleName, 'Private input')
+assert.equal(mock.all('password')[0], password)
+textview.events.get('input')({text: 'Привет\nмир'})
+assert.equal(notes.value, 'Привет\nмир')
+password.events.get('focus')({})
+password.events.get('input')({text: 'synthetic-only'})
+assert.ok(secret.value === 'synthetic-only')
+password.events.get('blur')({})
+password.events.get('blur')({})
+renderer.setProperty(secret, 'value', '')
+scene.commit()
+assert.ok(password.props.text === '')
+assert.deepEqual(events, ['input', 'change'])
+assert.ok(mock.all('text').every(widget => !widget.props.text.includes('synthetic-only')))
+
+const cancel = renderer.listen(submit, 'click', event => event.preventDefault())
+save.events.get('activate')({})
+assert.deepEqual(events.splice(0), ['input', 'change', 'click'])
+cancel()
+password.events.get('activate')({})
+save.events.get('activate')({})
+assert.deepEqual(events, ['click', 'submit', 'click', 'submit'])
+renderer.setProperty(secret, 'type', 'text')
+assert.throws(() => scene.commit(), /separate template branches/)
+assert.equal(mock.all('entry').length, 1)
+renderer.setProperty(secret, 'type', 'password')
+renderer.setProperty(secret, 'value', 'synthetic-only')
+scene.commit()
+renderer.removeChild(form, wrapped)
+scene.commit()
+assert.equal(password.disposed, true)
+assert.equal(password.events.size, 0)
+assert.ok(secret.value === '')
+append(section, 'iframe')
+assert.throws(() => scene.commit(), /Unsupported native element iframe/)
+mock.close()
+console.log('PASS semantic containers, labelled fields, password widget routing, multiline, submit and teardown')
