@@ -43,6 +43,8 @@ export function createTestGui() {
       const children = this.children
       this.setChildren([])
       this.disposed = true
+      this.owner = null
+      this.props = {}
       for (const child of children) child.dispose()
     }
   }
@@ -54,10 +56,16 @@ export function createTestGui() {
       this.shortcut = callback
       return () => { this.shortcut = null }
     }
-    dispose() { this.disposed = true }
+    dispose() {
+      this.disposed = true
+      this.root?.dispose()
+      this.root = null
+      this.options = {}
+      this.shortcut = null
+    }
   }
   const walk = node => [node, ...node.children.flatMap(walk)]
-  const all = kind => walk(window.root).filter(node => node.kind === kind)
+  const all = kind => window.root ? walk(window.root).filter(node => node.kind === kind) : []
   return {
     gui: {Element, Window},
     all,

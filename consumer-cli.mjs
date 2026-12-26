@@ -10,8 +10,8 @@ const flag = flags.includes('--elf')
 const workspace = flags.includes('--workspace')
 if (!['18','19','20','21','22'].includes(major) || !sourceDirectory || !entry ||
     basename(entry) !== entry || !entry.endsWith('.ts') || !output ||
-    flags.some(option => !['--elf', '--workspace'].includes(option))) {
-  throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--elf]')
+    flags.some(option => !['--elf', '--workspace', '--compact'].includes(option))) {
+  throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--compact] [--elf]')
 }
 if (flag && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
 const consumer = process.cwd()
@@ -104,6 +104,7 @@ try {
     outfile: js, bundle:true, platform:'neutral', mainFields:['module','main'], target:'es2020', format:'iife',
     alias: {'angular-nona-compat': resolve(staging, 'aot/compat/native.js')},
     plugins: [linkAngular],
+    minifyWhitespace: flags.includes('--compact'),
     define: {ngJitMode:'false', ngDevMode:'false', ngServerMode:'false'}, metafile:true
   })
   const inputs = Object.keys(result.metafile.inputs)

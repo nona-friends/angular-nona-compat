@@ -2,7 +2,7 @@
   "compilerOptions": {
     "paths": {
       "@bitwarden/common/vault/enums": ["./enums.ts"],
-      "@bitwarden/sdk-internal": ["./sdk-types.d.ts"],
+      "@bitwarden/common/platform/misc/wordlist": ["./upstream/common/wordlist.ts"],
       "@bitwarden/common/vault/utils/cipher-view-like-utils": ["./model.ts"],
       "@bitwarden/components/*": ["./upstream/components/*"],
       "@bitwarden/generator/*": ["./upstream/generator/*"],

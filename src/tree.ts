@@ -132,9 +132,43 @@ export class NativeDocument extends NativeEventTarget {
 export class TreeRenderer implements Renderer2 {
   readonly document: NativeDocument;
   readonly data = Object.create(null);
+  private readonly destroyedRoots = new Set<TreeNode>();
   constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) { this.document = new NativeDocument(host); }
+  // This renderer is shared by every component. Angular calls destroy() per component.
   destroy() {}
-  destroyNode(node: TreeNode) { node.listeners.clear(); node.eventListeners.clear(); node.focusNative = null; if (this.document.activeElement === node) this.document.activeElement = null; }
+  destroyNode(node: TreeNode) {
+    // Angular can report only a view root, before its ngOnDestroy hooks run.
+    // removeChild alone also occurs for moves and detachable views.
+    if (!this.destroyedRoots.size) Promise.resolve().then(() => this.flushDestroyed());
+    this.destroyedRoots.add(node);
+  }
+  flushDestroyed() {
+    for (const node of this.destroyedRoots) {
+      if (node === this.host || !this.host.contains(node)) this.clearSubtree(node);
+    }
+    this.destroyedRoots.clear();
+  }
+  private clearSubtree(node: TreeNode) {
+    for (const child of node.children) this.clearSubtree(child);
+    node.children.length = 0;
+    node.parent = null;
+    node.ownerDocument = null;
+    node.focusNative = null;
+    if (this.document.activeElement === node) this.document.activeElement = null;
+    node.listeners.clear();
+    node.eventListeners.clear();
+    node.properties.clear();
+    node.attributes.clear();
+    node.styles.clear();
+    if (node.kind !== 'element') node.value = '';
+  }
+  dispose() {
+    this.flushDestroyed();
+    this.clearSubtree(this.host);
+    this.document.activeElement = null;
+    this.document.eventListeners.clear();
+    this.document.defaultView.eventListeners.clear();
+  }
   createElement(name: string, namespace?: string | null) {
     if (namespace) unsupported('element namespace ' + namespace);
     const node = new TreeNode('element', name); node.ownerDocument = this.document; return node;

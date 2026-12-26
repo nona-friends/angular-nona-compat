@@ -1,0 +1,38 @@
+import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output, signal } from '@angular/core';
+import { validAlias } from './storage.js';
+
+export interface Credentials { alias: string; password: string }
+
+@Component({
+  standalone: true,
+  selector: 'vault-account',
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  templateUrl: './account.html',
+})
+export class AccountGate {
+  readonly alias = input.required<string>();
+  readonly busy = input.required<boolean>();
+  readonly exporting = input(false);
+  readonly submitted = output<Credentials>();
+  readonly cancelled = output<void>();
+  readonly name = signal('');
+  readonly password = signal('');
+  readonly confirmation = signal('');
+
+  valid() {
+    if (this.busy()) return false;
+    if (this.alias()) return this.password().length > 0;
+    return (this.exporting() || validAlias(this.name())) &&
+      this.password().length >= 12 && this.password() === this.confirmation();
+  }
+
+  submit() {
+    if (!this.valid()) return;
+    const request = { alias: this.alias() || this.name(), password: this.password() };
+    this.clear();
+    this.submitted.emit(request);
+  }
+
+  private clear() { this.password.set(''); this.confirmation.set(''); }
+  ngOnDestroy() { this.clear(); }
+}

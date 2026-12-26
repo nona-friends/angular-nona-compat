@@ -3,6 +3,7 @@ import { CipherType, toCipherTypeName } from '@bitwarden/common/vault/enums';
 import { CreditCardNumberPipe } from '@bitwarden/vault/pipes/credit-card-number.pipe';
 import { CustomFieldsComponent, customFieldError } from './custom-fields.js';
 import { GeneratorComponent } from './generator.js';
+import { VerificationCode } from './verification-code.js';
 import type { CustomField, Folder, VaultItem } from './model.js';
 
 interface Field {
@@ -101,7 +102,7 @@ const fieldsByType: Record<CipherType, readonly Field[]> = {
 @Component({
   selector: 'vault-editor',
   standalone: true,
-  imports: [CreditCardNumberPipe, GeneratorComponent, CustomFieldsComponent],
+  imports: [CreditCardNumberPipe, GeneratorComponent, CustomFieldsComponent, VerificationCode],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './editor.html',
 })

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { adaptViews } from './memory.mjs'
 
 const require = createRequire(new URL('../../../matrix/21/package.json', import.meta.url))
 const { build } = require('esbuild')
@@ -15,6 +16,7 @@ if (createHash('sha512').update(await readFile(archive)).digest('base64') !== in
   throw Error('SDK does not match the pinned upstream lockfile')
 }
 execFileSync('tar', ['-xzf', archive, '-C', out])
+await adaptViews(resolve(out, 'package'))
 await copyFile(new URL('./probe.js', import.meta.url), resolve(out, 'main.js'))
 const outfile = resolve(out, 'probe.js')
 const result = await build({

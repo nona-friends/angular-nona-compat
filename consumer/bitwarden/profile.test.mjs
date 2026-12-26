@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict'
+import { runInNewContext } from 'node:vm'
+import { readFile } from 'node:fs/promises'
+import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, unlinkSync } from 'node:fs'
+import { createTestGui } from '../../test-gui.mjs'
+
+const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
+const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
+const alias = 'team-test'
+const secret = 'isolated fixture only 42'
+const doc = 'Закрытый блокнот'
+const file = directory + '/nona-bitwarden-test-v1-' + alias + '.enc'
+async function launch() {
+  const { gui, all, close } = createTestGui()
+  let inactivity
+  const context = {
+    testGui: gui, WebAssembly: undefined, TextEncoder, TextDecoder,
+    performance, crypto: { getRandomValues: array => globalThis.crypto.getRandomValues(array) },
+    queueMicrotask,
+    setTimeout(fn, delay, ...args) {
+      if (delay !== 300000) return setTimeout(fn, delay, ...args)
+      return inactivity = { fn }
+    },
+    clearTimeout(handle) {
+      if (handle && handle === inactivity) inactivity = undefined
+      else clearTimeout(handle)
+    },
+    console: { log(line) { assert.equal(line, 'closed') }, error() { throw Error('Unexpected error log') } },
+    process: { platform: process.platform, geteuid: process.geteuid, env: {NONA_BITWARDEN_TEST_DIR: directory},
+      getBuiltinModule(name) { assert.equal(name, 'node:fs'); return process.getBuiltinModule(name) } },
+  }
+  runInNewContext(bundle, context)
+  const client = await context.desktopReady
+  const find = (kind, name) => all(kind).find(node => node.props.accessibleName === name)
+  const dispatch = async (kind, name, event, value) => {
+    const node = find(kind, name)
+    assert.ok(node, 'Missing ' + name)
+    assert.notEqual(node.props.enabled, false, 'Disabled ' + name)
+    node.events.get(event)(value)
+    await client.instance.settled()
+    await client.applied()
+  }
+  const click = name => dispatch('button', name, 'activate', {})
+  const enter = (name, text, kind = 'password') => dispatch(kind, name, 'input', {text})
+  const unlock = async value => { await enter('Test password', value); await click('Unlock') }
+  const locked = () => {
+    assert.ok(find('button', 'Unlock'))
+    assert.equal(client.instance.items().length, 0)
+    assert.equal(client.instance.folders().length, 0)
+    assert.equal(client.instance.selected(), null)
+    assert.equal(client.instance.visible().length, 0)
+    assert.equal(client.instance.query(), '')
+    assert.equal(find('password', 'Test password').props.text.length, 0)
+    assert.equal(all('textview').length, 0)
+    assert.ok(!find('button', doc))
+  }
+  const idle = async () => {
+    assert.ok(inactivity, 'Missing inactivity timer')
+    inactivity.fn()
+    await client.instance.settled()
+    await client.applied()
+  }
+  return { close, click, enter, find, unlock, locked, client, idle }
+}
+
+let ui = await launch()
+try {
+  await ui.click('Create test profile')
+  await ui.enter('Profile alias', '../bad', 'entry')
+  await ui.enter('Test password', secret)
+  await ui.enter('Confirm test password', secret)
+  assert.equal(ui.find('button', 'Create profile').props.enabled, false)
+  await ui.enter('Profile alias', alias, 'entry')
+  await ui.click('Create profile')
+  assert.ok(ui.find('button', 'Lock vault'), 'Failed to open the new SDK profile')
+  console.log('PASS SDK local account created')
+  const types = ['Login', 'Secure note', 'Card', 'Identity', 'SSH key', 'Bank account', 'Driver’s license', 'Passport']
+  for (const type of types) {
+    await ui.click('New item')
+    await ui.click(type)
+    await ui.enter('Name', type === 'Secure note' ? doc : 'Desk ' + type, 'entry')
+    if (type === 'Secure note') {
+      await ui.click('Show notes')
+      await ui.enter('Notes', 'Synthetic private note', 'textview')
+    } else if (type === 'Login') {
+      await ui.enter('Password', 'Synthetic vault value')
+      await ui.click('Custom fields')
+      await ui.click('Add hidden')
+      await ui.enter('Field name', 'Test custom field', 'entry')
+      await ui.enter('Field value', 'Synthetic custom value')
+    }
+    await ui.click('Save')
+    assert.ok(ui.find('button', 'New item'), 'Failed to encrypt ' + type)
+  }
+  const stored = ui.client.instance.storage.read(alias)
+  assert.ok(stored && JSON.parse(stored).encrypted.length > 100)
+  for (const text of [secret, doc, 'Synthetic private note', 'Synthetic vault value', 'Synthetic custom value',
+    'Personal', 'Travel checklist', 'alex@example.invalid', 'Desk Login']) {
+    assert.ok(!stored.includes(text), 'Unsealed profile data')
+  }
+  await ui.enter('Search vault', doc, 'entry')
+  await ui.click(doc)
+  await ui.click('Show notes')
+  const retired = ui.find('textview', 'Notes')
+  const profile = ui.client.instance.profile
+  const lock = profile.lock.bind(profile)
+  const latch = Promise.withResolvers()
+  profile.lock = async () => { await latch.promise; await lock() }
+  ui.find('button', 'Lock vault').events.get('activate')({})
+  await ui.client.applied()
+  ui.locked()
+  assert.ok(ui.client.instance.busy(), 'Lock did not exercise pending SDK cleanup')
+  assert.ok(retired.disposed && !retired.events.size)
+  latch.resolve()
+  await ui.client.instance.settled()
+  await ui.client.applied()
+  assert.ok(!ui.client.instance.busy())
+  console.log('PASS SDK lock and encrypted writes for all eight types')
+  if (directory) {
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assert.ok(readFileSync(file, 'utf8') === stored)
+    const link = directory + '/nona-bitwarden-test-v1-link.enc'
+    symlinkSync(file, link)
+    assert.throws(() => ui.client.instance.storage.read('link'), /Unsafe/)
+    unlinkSync(link)
+    ui.close()
+    ui = await launch()
+    await ui.click(alias)
+    console.log('PASS Linux private file and process-independent profile listing')
+  }
+  await ui.unlock('deliberately incorrect synthetic value')
+  ui.locked()
+  assert.ok(ui.client.instance.storage.read(alias) === stored)
+  await ui.unlock(secret)
+  assert.ok(ui.find('button', 'Lock vault'), 'Failed to reopen the SDK profile')
+  const snapshot = ui.client.instance.items()
+  assert.equal(snapshot.length, 14)
+  assert.equal(new Set(snapshot.map(item => item.type)).size, 8)
+  assert.equal(ui.client.instance.folders().length, 2)
+  assert.ok(snapshot.find(item => item.name === doc)?.notes === 'Synthetic private note')
+  const login = snapshot.find(item => item.name === 'Desk Login')
+  assert.ok(login?.fields.password === 'Synthetic vault value')
+  assert.ok(login?.customFields[0]?.value === 'Synthetic custom value')
+  console.log('PASS rejected wrong password and restored SDK ciphers and folders')
+  const backupPassword = 'synthetic export only'
+  let exported
+  if (directory) {
+    await ui.click('Export vault')
+    await ui.enter('Test password', backupPassword)
+    await ui.enter('Confirm test password', backupPassword)
+    await ui.click('Save export')
+    const files = readdirSync(directory).filter(name => name.endsWith('.json'))
+    assert.equal(files.length, 1)
+    const backup = directory + '/' + files[0]
+    assert.equal(statSync(backup).mode & 0o777, 0o600)
+    exported = readFileSync(backup, 'utf8')
+    await ui.click('Back to vault')
+  } else {
+    exported = await ui.client.instance.profile.exportEncrypted(backupPassword)
+  }
+  const envelope = JSON.parse(exported)
+  assert.ok(envelope.encrypted && envelope.passwordProtected && envelope.data && envelope.encKeyValidation_DO_NOT_EDIT)
+  assert.ok(!exported.includes(doc) && !exported.includes(backupPassword) && !exported.includes('Desk Login'))
+  console.log('PASS Bitwarden SDK password-protected JSON envelope')
+  const delayed = Promise.withResolvers()
+  const account = ui.client.instance.profile
+  const save = account.save.bind(account)
+  account.save = async data => { await delayed.promise; await save(data) }
+  await ui.enter('Search vault', 'Desk Login', 'entry')
+  await ui.click('Desk Login')
+  await ui.enter('Name', 'Pending update', 'entry')
+  ui.find('button', 'Save').events.get('activate')({})
+  await ui.client.applied()
+  assert.ok(ui.client.instance.busy())
+  const idle = ui.idle()
+  await ui.client.applied()
+  ui.locked()
+  delayed.resolve()
+  await idle
+  ui.locked()
+  console.log('PASS locked scene before key teardown and during an outstanding save')
+  await ui.click('Back to profiles')
+  const updated = ui.client.instance.storage.read(alias)
+  assert.ok(updated !== stored)
+  const damaged = JSON.parse(updated)
+  const index = Math.floor(damaged.encrypted.length / 2)
+  damaged.encrypted = damaged.encrypted.slice(0, index) + (damaged.encrypted[index] === 'a' ? 'b' : 'a') +
+    damaged.encrypted.slice(index + 1)
+  ui.client.instance.storage.write(alias, updated, JSON.stringify(damaged))
+  await ui.click(alias)
+  await ui.unlock(secret)
+  ui.locked()
+  assert.throws(() => ui.client.instance.storage.write(alias, stored, stored), /changed/)
+  console.log('PASS refused damaged local data and stale writes')
+} finally {
+  ui.close()
+  if (directory) rmSync(directory, {recursive: true, force: true})
+}

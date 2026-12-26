@@ -1,6 +1,7 @@
 import { CipherType, FieldType } from '@bitwarden/common/vault/enums';
+import { newId } from './sdk.js';
 
-export interface Folder { id: string; name: string }
+export interface Folder { id: string; name: string; revisionDate?: string }
 
 export interface CustomField {
   name: string;
@@ -18,6 +19,10 @@ export interface VaultItem {
   fields: Record<string, string>;
   customFields?: CustomField[];
   passwordHistory?: { password: string; lastUsedDate: string }[];
+  creationDate?: string;
+  revisionDate?: string;
+  deletedDate?: string;
+  archivedDate?: string;
   notes: string;
   archived: boolean;
   deleted: boolean;
@@ -67,5 +72,11 @@ export function sampleVault() {
     { ...newItem(CipherType.Card), id: '5', name: 'Example card', fields: { brand: 'Other' } },
     { ...newItem(CipherType.Login), id: '6', name: 'Календарь', folderId: 'f2' },
   ];
-  return { folders, items };
+  const now = new Date().toISOString();
+  const ids = new Map(folders.map(folder => [folder.id, newId()]));
+  return {
+    folders: folders.map(folder => ({ name: folder.name, id: ids.get(folder.id)!, revisionDate: now })),
+    items: items.map(item => ({ ...item, id: newId(), folderId: item.folderId ? ids.get(item.folderId)! : null,
+      creationDate: now, revisionDate: now })),
+  };
 }

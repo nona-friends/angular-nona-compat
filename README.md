@@ -12,13 +12,16 @@ for the acceptance criteria and [REPORT.md](REPORT.md) for verified results.
 
 The [Bitwarden Desktop port](consumer/bitwarden/README.md) exercises Angular
 workspace imports, standalone library components, protected and multiline
-entries, and form submission in an offline sample session.
+entries, and form submission. Its offline test profiles use the pinned
+Bitwarden SDK. Use synthetic values only.
 
 For multi-library consumers, add `--workspace` to the build command.
 The CLI reads `compilerOptions.paths` and `baseUrl` from the source directory's
 `tsconfig.json`. Use relative paths within that directory. The CLI selects
 Bundler resolution for ngc and maps workspace imports to emitted JavaScript
 for esbuild. The remaining compiler options come from the pinned compat row.
+For large generated JavaScript inputs, `--compact` removes whitespace from
+the bundle without enabling identifier or syntax minification.
 
 The renderer supports semantic containers, labels, headings, custom component
 hosts and submit events. Use separate Angular branches to switch an entry

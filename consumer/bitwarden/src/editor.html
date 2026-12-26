@@ -1,5 +1,6 @@
 @if (generating) {
-  <vault-generator (generated)="usePassword($event)" (cancelled)="generating = false" />
+  <vault-generator (generated)="usePassword($event)"
+    (usernameGenerated)="draft.fields['username'] = $event; generating = false" (cancelled)="generating = false" />
 } @else {
   <form (submit)="save()">
     <h2>{{ draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
@@ -72,6 +73,9 @@
         </n-row>
         @if (field.key === 'number' && revealed === 'number' && draft.fields['number']) {
           <p>{{ draft.fields['number'] | creditCardNumber:cardBrand }}</p>
+        }
+        @if (field.key === 'totp' && draft.fields['totp']) {
+          <vault-code [seed]="draft.fields['totp']" />
         }
       }
       @if (fields.length > pageSize) {

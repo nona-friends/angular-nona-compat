@@ -1,4 +1,4 @@
-// Numeric result types used only in the upstream enum normalizers.
-// There is no runtime module. Any SDK call must fail at build time.
-export type FieldType = import('./upstream/common/enums/field-type.enum.js').FieldType;
-export type LinkedIdType = import('./upstream/common/enums/linked-id-type.enum.js').LinkedIdType;
+// Upstream provides declarations for its SDK but omits the JS fallback namespace.
+declare module '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.wasm.js' {
+  export const memory: { readonly buffer: ArrayBuffer };
+}

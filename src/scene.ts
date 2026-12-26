@@ -178,12 +178,10 @@ export class Scene {
   }
   private release(node: TreeNode, record: RecordEntry) {
     for (const off of record.unsubscribe) off();
-    if (record.kind === 'password') {
-      // Drop the renderer's references when the protected widget leaves the scene.
-      node.removeAttribute('value');
-      node.value = '';
-      record.props.text = '';
-    }
+    record.unsubscribe.length = 0;
+    // A detached Angular view may return. Only drop native caches here.
+    record.props = {};
+    record.children = [];
     node.focusNative = null;
     if (this.renderer.document.activeElement === node) this.renderer.document.activeElement = null;
     this.live.delete(node);
@@ -219,7 +217,10 @@ export class Scene {
       const record: RecordEntry = {kind, widget, props, children, unsubscribe: []};
       if (reattach && children.length) replacements.push(record);
       const on = (event: string, callback: Parameters<NativeElement['on']>[1]) =>
-        record.unsubscribe.push(widget.on(event, callback));
+        record.unsubscribe.push(widget.on(event, payload => {
+          // A delayed native event must not mutate a detached or re-created control.
+          if (!this.closed && node.isConnected && this.live.get(node) === record) callback(payload);
+        }));
       if (kind === 'button') on('activate', () => this.activateButton(node));
       if (kind === 'toggle') on('change', event => {
         if (this.closed || node.disabled) return;
@@ -289,6 +290,7 @@ export class Scene {
   }
   commit() {
     if (this.closed) return;
+    this.renderer.flushDestroyed();
     const seen = new Set<TreeNode>();
     const labels = new Map<string, string>();
     collectLabels(this.renderer.host, labels);
@@ -316,7 +318,12 @@ export class Scene {
     if (this.closed) return;
     this.closed = true;
     for (const off of this.shortcuts) off();
-    for (const [node, record] of this.live) this.release(node, record);
+    this.shortcuts.length = 0;
+    for (const [node, record] of this.live) {
+      if (!this.renderer.host.contains(node)) this.renderer.destroyNode(node);
+      this.release(node, record);
+    }
+    this.renderer.dispose();
     this.window.dispose();
   }
 }

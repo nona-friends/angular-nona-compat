@@ -1,0 +1,24 @@
+<form (submit)="submit()">
+  @if (exporting()) {
+    <h2>Export encrypted JSON</h2>
+    <p>Use a separate export password. The private test directory will receive all folders and items outside Trash.</p>
+  } @else {
+    <h2>{{ alias() ? 'Locked · ' + alias() : 'Create offline profile' }}</h2>
+    <p>Test data only. Use a unique test password. No network connection or recovery service.</p>
+  }
+  @if (!alias() && !exporting()) {
+    <label for="alias">Profile alias</label>
+    <input id="alias" placeholder="Lowercase letters, digits, - or _" [value]="name()" (input)="name.set($any($event.target).value)" />
+  }
+  <label for="master">Test password</label>
+  <input id="master" type="password" [value]="password()" (input)="password.set($any($event.target).value)" />
+  @if (!alias()) {
+    <label for="confirm">Confirm test password</label>
+    <input id="confirm" type="password" [value]="confirmation()" (input)="confirmation.set($any($event.target).value)" />
+    <p>Use at least 12 characters.</p>
+  }
+  <n-row [gap]="8">
+    <button type="submit" [disabled]="!valid()">{{ exporting() ? 'Save export' : alias() ? 'Unlock' : 'Create profile' }}</button>
+    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ exporting() ? 'Cancel' : 'Back to profiles' }}</button>
+  </n-row>
+</form>

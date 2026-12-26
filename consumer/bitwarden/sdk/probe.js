@@ -10,6 +10,14 @@ try {
   const client = new PasswordManagerClient({}, undefined, profile)
   console.log('SDK client constructed')
   try {
+    const fixture = 'Профиль ' + client.version()
+    if (client.echo(fixture) !== fixture) throw Error('SDK echo failed')
+    const old = fallback.memory.buffer
+    fallback.memory.grow(1)
+    if (old === fallback.memory.buffer || client.echo(fixture + '!') !== fixture + '!') {
+      throw Error('SDK failed after replacing its memory buffer')
+    }
+    console.log('SDK views refreshed after growth')
     const generator = client.generator()
     try {
       const result = generator.password({

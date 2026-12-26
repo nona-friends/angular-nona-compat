@@ -1,16 +1,32 @@
 <bit-page (click)="activity()" (input)="activity()" (change)="activity()">
   <n-column [padding]="16" [gap]="8">
+    @if (alert()) { <p>{{ alert() }}</p> }
     @if (screen() === 'start') {
       <bit-card-content>
         <h1>Vault workspace</h1>
         <p>Bitwarden Desktop port · Offline preview with sample data</p>
-        <p>Use test values only. Closing the window or ending this session discards all changes.</p>
+        <p>Use synthetic values only. The sample session is discarded on close.</p>
         <button (click)="start()">Start sample session</button>
+        @if (storage) {
+          <h2>Offline test profiles</h2>
+          <p>{{ storage.persistent ? 'Encrypted in the private test directory.' : 'In memory only. Closing discards all profiles.' }}</p>
+          <button (click)="choose('')">Create test profile</button>
+          @for (name of accounts(); track name) {
+            <button (click)="choose(name)">{{ name }}</button>
+          }
+        }
       </bit-card-content>
+    } @else if (screen() === 'account') {
+      <vault-account [alias]="alias()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
     } @else {
       <n-row [gap]="8">
-        <h1>Sample vault</h1>
-        <button (click)="end()">End session</button>
+        @if (alias()) {
+          <h1>{{ alias() }} · Offline vault</h1>
+          <button (click)="lock()">Lock vault</button>
+        } @else {
+          <h1>Sample vault</h1>
+          <button (click)="end()">End session</button>
+        }
       </n-row>
       @switch (screen()) {
         @case ('list') {
@@ -68,7 +84,20 @@
             <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
             <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
             <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
+            @if (alias() && storage?.persistent) {
+              <button (click)="exported.set(''); screen.set('export')">Export vault</button>
+            }
           </n-row>
+        }
+        @case ('export') {
+          @if (exported()) {
+            <h2>Encrypted export saved</h2>
+            <p>{{ exported() }}</p>
+            <button (click)="back()">Back to vault</button>
+          } @else {
+            <vault-account [alias]="''" [exporting]="true" [busy]="busy()"
+              (submitted)="exportBackup($event.password)" (cancelled)="back()" />
+          }
         }
         @case ('bulk') {
           <vault-bulk [results]="results()" [folders]="folders()" [trash]="scope() === 'Trash'"

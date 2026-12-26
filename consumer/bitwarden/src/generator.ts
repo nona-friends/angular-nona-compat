@@ -1,10 +1,11 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, output, signal } from '@angular/core';
+import { EFFLongWordList } from '@bitwarden/common/platform/misc/wordlist';
+import { DefaultPassphraseBoundaries } from '@bitwarden/generator/data/default-passphrase-boundaries';
 import { DefaultPasswordBoundaries } from '@bitwarden/generator/data/default-password-boundaries';
-import { Ascii } from '@bitwarden/generator/engine/data';
+import { SdkRandomNumberClient, type PassphraseGeneratorRequest, type PasswordGeneratorRequest } from '@bitwarden/sdk-internal';
+import { withGenerator } from './sdk.js';
 
-declare const process: {
-  getBuiltinModule(name: 'node:crypto'): { randomInt(limit: number): number };
-};
+type GeneratorMode = 'password' | 'passphrase' | 'username';
 
 function parseCount(text: string, range: { min: number; max: number }) {
   if (!/^\d+$/.test(text)) return null;
@@ -12,25 +13,20 @@ function parseCount(text: string, range: { min: number; max: number }) {
   return count >= range.min && count <= range.max ? count : null;
 }
 
-type CharacterGroup = { characters: readonly string[]; minimum: number };
-
-function generatePassword(length: number, groups: CharacterGroup[]): string {
-  const { randomInt } = process.getBuiltinModule('node:crypto');
-  const alphabet = groups.flatMap(group => group.characters);
-  const characters: string[] = [];
-  for (const group of groups) {
-    for (let i = 0; i < group.minimum; i++) {
-      characters.push(group.characters[randomInt(group.characters.length)]);
+// GeneratorClient has no username method. Match the desktop word option using
+// the pinned client's EFF list and the SDK's inclusive random range API.
+function generateUsername(capitalize: boolean, includeDigits: boolean): string {
+  const random = new SdkRandomNumberClient();
+  try {
+    let word = EFFLongWordList[random.gen_range(0, EFFLongWordList.length - 1)];
+    if (capitalize) word = word.charAt(0).toUpperCase() + word.slice(1);
+    if (includeDigits) {
+      for (let i = 0; i < 4; i++) word += random.gen_range(0, 9);
     }
+    return word;
+  } finally {
+    random.free();
   }
-  while (characters.length < length) characters.push(alphabet[randomInt(alphabet.length)]);
-
-  // Shuffle the required characters together with the unrestricted ones.
-  for (let i = length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [characters[i], characters[j]] = [characters[j], characters[i]];
-  }
-  return characters.join('');
 }
 
 @Component({
@@ -41,10 +37,12 @@ function generatePassword(length: number, groups: CharacterGroup[]): string {
 })
 export class GeneratorComponent {
   readonly generated = output<string>();
+  readonly usernameGenerated = output<string>();
   readonly cancelled = output<void>();
-  readonly password = signal('');
+  readonly value = signal('');
   readonly revealed = signal(false);
   readonly error = signal('');
+  mode: GeneratorMode = 'password';
   length = '20';
   minNumbers = '1';
   minSymbols = '1';
@@ -53,53 +51,90 @@ export class GeneratorComponent {
   numbers = true;
   symbols = true;
   avoidAmbiguous = true;
+  words = '6';
+  separator = '-';
+  capitalizeWords = false;
+  includeNumber = false;
+  capitalizeUsername = false;
+  includeDigits = true;
 
   ngOnInit() { this.regenerate(); }
 
-  regenerate() {
-    this.clear();
-    this.error.set('');
+  selectMode(mode: GeneratorMode) {
+    this.mode = mode;
+    this.regenerate();
+  }
+
+  private passwordRequest(): PasswordGeneratorRequest | string {
     const bounds = DefaultPasswordBoundaries;
     const length = parseCount(this.length, bounds.length);
     if (length === null) {
-      this.error.set(`Choose a length from ${bounds.length.min} to ${bounds.length.max}.`);
-      return;
+      return `Choose a length from ${bounds.length.min} to ${bounds.length.max}.`;
     }
     const digits = this.numbers ? parseCount(this.minNumbers, bounds.minDigits) : 0;
     const symbols = this.symbols ? parseCount(this.minSymbols, bounds.minSpecialCharacters) : 0;
     if (digits === null || symbols === null) {
-      this.error.set('Enter a whole number from 0 to 9 for each minimum.');
-      return;
+      return 'Enter a whole number from 0 to 9 for each minimum.';
     }
+    if (!this.uppercase && !this.lowercase && !this.numbers && !this.symbols) {
+      return 'Choose at least one character set.';
+    }
+    const minimum = Number(this.uppercase) + Number(this.lowercase) + digits + symbols;
+    if (minimum > length) return `These settings need at least ${minimum} characters.`;
 
-    const sets = this.avoidAmbiguous ? Ascii.Unmistakable : Ascii.Full;
-    const groups: CharacterGroup[] = [];
-    if (this.uppercase) groups.push({ characters: sets.Uppercase, minimum: 1 });
-    if (this.lowercase) groups.push({ characters: sets.Lowercase, minimum: 1 });
-    if (this.numbers) groups.push({ characters: sets.Digit, minimum: digits });
-    if (this.symbols) groups.push({ characters: sets.Special, minimum: symbols });
-    if (groups.length === 0) {
-      this.error.set('Choose at least one character set.');
-      return;
-    }
-    const minimum = groups.reduce((sum, group) => sum + group.minimum, 0);
-    if (minimum > length) {
-      this.error.set(`These settings need at least ${minimum} characters.`);
-      return;
-    }
+    return {
+      length,
+      uppercase: this.uppercase,
+      lowercase: this.lowercase,
+      numbers: this.numbers,
+      special: this.symbols,
+      avoidAmbiguous: this.avoidAmbiguous,
+      minUppercase: this.uppercase ? 1 : undefined,
+      minLowercase: this.lowercase ? 1 : undefined,
+      minNumber: digits || undefined,
+      minSpecial: symbols || undefined,
+    };
+  }
 
+  private passphraseRequest(): PassphraseGeneratorRequest | string {
+    const bounds = DefaultPassphraseBoundaries.numWords;
+    const numWords = parseCount(this.words, bounds);
+    if (numWords === null) return `Choose between ${bounds.min} and ${bounds.max} words.`;
+    if (Array.from(this.separator).length !== 1) return 'Enter a single separator character.';
+    return {
+      numWords,
+      wordSeparator: this.separator,
+      capitalize: this.capitalizeWords,
+      includeNumber: this.includeNumber,
+    };
+  }
+
+  regenerate() {
+    this.clear();
+    this.error.set('');
     try {
-      this.password.set(generatePassword(length, groups));
+      if (this.mode === 'username') {
+        this.value.set(generateUsername(this.capitalizeUsername, this.includeDigits));
+        return;
+      }
+      const request = this.mode === 'password' ? this.passwordRequest() : this.passphraseRequest();
+      if (typeof request === 'string') {
+        this.error.set(request);
+        return;
+      }
+      this.value.set(withGenerator(client =>
+        'numWords' in request ? client.passphrase(request) : client.password(request)));
     } catch {
-      this.error.set('Secure randomness is unavailable. Try again or cancel.');
+      this.error.set(`The SDK could not generate a ${this.mode}. Try again or cancel.`);
     }
   }
 
   apply() {
-    const password = this.password();
-    if (!password) return;
+    const value = this.value();
+    if (!value) return;
     this.clear();
-    this.generated.emit(password);
+    if (this.mode === 'username') this.usernameGenerated.emit(value);
+    else this.generated.emit(value);
   }
 
   cancel() {
@@ -109,7 +144,7 @@ export class GeneratorComponent {
 
   private clear() {
     this.revealed.set(false);
-    this.password.set('');
+    this.value.set('');
   }
 
   ngOnDestroy() { this.clear(); }

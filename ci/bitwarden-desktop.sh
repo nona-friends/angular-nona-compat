@@ -23,7 +23,7 @@ if [[ ${1:-} != --in-xvfb ]]; then
   ldd /native | tee /receipts/libraries.txt
   if grep -q 'not found' /receipts/libraries.txt; then exit 1; fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout --kill-after=5 150 dbus-run-session -- xvfb-run -a \
+  exec timeout --kill-after=5 480 dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb
 fi
 
@@ -36,29 +36,38 @@ cleanup() {
 trap cleanup EXIT
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 
+export NONA_BITWARDEN_TEST_DIR
+NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
+profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-x11fixture.enc"
+for phase in create reopen; do
 # Keep only lifecycle markers. Never capture the GUI, raw application output or field contents.
 events_dir=$(mktemp -d)
 mkfifo "$events_dir/stream"
-: >/receipts/events.log
+events=/receipts/events-"$phase".log
+: >"$events"
 while IFS= read -r event; do
   case "$event" in
     ready|closed) printf '%s\n' "$event" ;;
   esac
-done <"$events_dir/stream" >/receipts/events.log &
+done <"$events_dir/stream" >"$events" &
 filter=$!
 /native >"$events_dir/stream" 2>&1 &
 pid=$!
-timeout 20 bash -c 'until grep -Fxq ready /receipts/events.log; do kill -0 "$1" || exit 1; sleep .05; done' _ "$pid"
+timeout 40 bash -c 'until grep -Fxq ready "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$pid" "$events"
 window=$(timeout 10 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
 xdotool windowactivate "$window"
 timeout 10 bash -c 'until [[ $(xdotool getactivewindow) == "$1" ]]; do sleep .05; done' _ "$window"
-python3 -u /ci/bitwarden-desktop.py "$pid" "$window" | tee /receipts/x11.log
+python3 -u /ci/bitwarden-desktop.py "$pid" "$window" "$phase" | tee -a /receipts/x11.log
 status=0
 wait "$pid" || status=$?
-printf 'ELF exit=%s\n' "$status" | tee /receipts/exit.txt
+printf '%s ELF exit=%s\n' "$phase" "$status" | tee -a /receipts/exit.txt
 test ! -d "/proc/$pid"
 unset pid
 wait "$filter"
 test "$status" -eq 0
-[[ $(cat /receipts/events.log) == $'ready\nclosed' ]]
-echo 'PASS Bitwarden sample session on GTK X11 with normal shutdown' | tee -a /receipts/x11.log
+[[ $(cat "$events") == $'ready\nclosed' ]]
+test -s "$profile"
+test "$(stat -c %a "$profile")" = 600
+if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid' "$profile"; then exit 1; fi
+done
+echo 'PASS Bitwarden profile on GTK X11 with two normal shutdowns' | tee -a /receipts/x11.log

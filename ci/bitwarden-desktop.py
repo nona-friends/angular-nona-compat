@@ -10,6 +10,7 @@ from gi.repository import GLib
 pid = int(sys.argv[1])
 window = sys.argv[2]
 desktop = pyatspi.Registry.getDesktop(0)
+phase = sys.argv[3]
 
 
 def walk(node):
@@ -19,8 +20,8 @@ def walk(node):
             yield from walk(child)
 
 
-def wait_for(description, condition):
-    deadline = time.monotonic() + 12
+def wait_for(description, condition, timeout=15):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             result = condition()
@@ -48,12 +49,12 @@ def visible(name, role, *, sensitive=True):
                 yield node
 
 
-def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True):
+def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True, timeout=15):
     def unique():
         matches = list(visible(name, role, sensitive=sensitive))
         return matches[0] if len(matches) == 1 else None
 
-    return wait_for(f"unique enabled control {name}", unique)
+    return wait_for(f"unique enabled control {name}", unique, timeout)
 
 
 def xdo(*args):
@@ -71,7 +72,7 @@ def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
 
 
 def wait_text(name, value):
-    if name not in ("Name", "Search vault"):
+    if name not in ("Name", "Search vault", "Profile alias"):
         raise AssertionError("Only synthetic name and search fields may be read")
 
     def matches():
@@ -105,6 +106,32 @@ def check_filtered(name):
     print("Verified filtered result", name)
 
 
+def test_password(name):
+    click(name, pyatspi.ROLE_PASSWORD_TEXT)
+    wait_for("password focus", lambda: any(
+        node.getState().contains(pyatspi.STATE_FOCUSED)
+        for node in visible(name, pyatspi.ROLE_PASSWORD_TEXT)
+    ))
+    # Synthetic input via stdin, never read a password control or put it on the clipboard.
+    subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
+                   input=b"desktopFixtureOnly773", check=True, timeout=8)
+
+
+if phase == "reopen":
+    click("x11fixture")
+    test_password("Test password")
+    click("Unlock")
+    find("Lock vault", timeout=120)
+    paste("Search vault", "Private native note")
+    check_filtered("Private native note")
+    click("Lock vault")
+    find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
+    click("Back to profiles")
+    find("x11fixture")
+    print("Verified encrypted profile after ELF restart")
+    xdo("key", "alt+F4")
+    sys.exit(0)
+
 click("Start sample session")
 click("Mail")
 find("Password", pyatspi.ROLE_PASSWORD_TEXT)
@@ -128,4 +155,19 @@ check_filtered("Test native note")
 click("End session")
 find("Start sample session")
 print("Verified return to session start")
+click("Create test profile")
+paste("Profile alias", "x11fixture")
+test_password("Test password")
+test_password("Confirm test password")
+click("Create profile")
+find("Lock vault", timeout=180)
+click("New item")
+click("Secure note")
+paste("Name", "Private native note")
+click("Save")
+paste("Search vault", "Private native note")
+check_filtered("Private native note")
+click("Lock vault")
+find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
+print("Verified lock after saving a private note")
 xdo("key", "alt+F4")

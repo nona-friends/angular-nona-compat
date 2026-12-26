@@ -8,10 +8,10 @@ let randomAvailable = true
 const context = {
   testGui: gui, performance, queueMicrotask, setTimeout, clearTimeout,
   console: { log(line) { assert.equal(line, 'closed') }, error() { throw Error('Angular error') } },
-  process: { getBuiltinModule(name) {
-    assert.equal(name, 'node:crypto')
+  WebAssembly: undefined, TextEncoder, TextDecoder,
+  crypto: { getRandomValues(array) {
     if (!randomAvailable) throw Error('No random source')
-    return process.getBuiltinModule(name)
+    return globalThis.crypto.getRandomValues(array)
   } },
 }
 const witness = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
@@ -63,6 +63,24 @@ try {
   assert.ok(hasText('Favorites · 1 item'))
   await click('Mail')
   assert.ok(find('password', 'Password'))
+  await input('Authenticator key', 'JBSWY3DPEHPK3PXP', 'password')
+  await click('Show code')
+  assert.ok(/^\d{6}$/.test(find('entry', 'Verification code').props.text))
+  await input('Authenticator key', '', 'password')
+  assert.ok(!all('entry').find(widget => widget.props.accessibleName === 'Verification code'))
+  await click('Generate password')
+  await click('Username')
+  assert.ok(/^[a-z-]+[0-9]{4}$/.test(find('password', 'Generated username').props.text))
+  await click('Use username')
+  assert.ok(/[0-9]{4}$/.test(find('entry', 'Username').props.text))
+  await click('Generate password')
+  await click('Passphrase')
+  await input('Number of words', '2')
+  assert.equal(buttons('Use passphrase')[0].props.enabled, false)
+  await input('Number of words', '6')
+  await input('Word separator', '.')
+  await click('Use passphrase')
+  assert.ok(find('password', 'Password').props.text.split('.').length === 6)
   await input('Name', 'Cancelled edit')
   await click('Cancel')
   assert.equal(buttons('Mail').length, 1)
@@ -256,4 +274,4 @@ try {
   close()
 }
 assert.ok(client.app.destroyed)
-console.log('PASS Angular AOT vault, filters, folders, bulk actions, archive, trash, eight editors, custom fields, generator, settings, close')
+console.log('PASS Angular AOT vault, filters, folders, bulk actions, archive, trash, eight editors, custom fields, SDK generators and TOTP, settings, close')

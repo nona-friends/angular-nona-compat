@@ -20,8 +20,8 @@ const settings: readonly SettingsSearchEntry[] = [
     keywords: ['display', 'email', 'login', 'vault list'],
   },
   {
-    id: 'lockMinutes', page: 'security', labelKey: 'End session after inactivity (minutes)',
-    descriptionKey: 'Enter 0 to disable the timeout or 1 to 1440 minutes to end an idle session.',
+    id: 'lockMinutes', page: 'security', labelKey: 'Inactivity timeout (minutes)',
+    descriptionKey: 'Lock a profile or end a sample session after 1 to 1440 minutes. Set 0 to disable.',
     keywords: ['lock', 'timeout', 'sign out', 'security'],
   },
   {

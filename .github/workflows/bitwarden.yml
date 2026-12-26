@@ -41,6 +41,7 @@ jobs:
             bash -ec '! command -v node && timeout 60 /probe' | tee sdk.log
           grep -Fxq 'SDK initialized' sdk.log
           grep -Fxq 'SDK client constructed' sdk.log
+          grep -Fxq 'SDK views refreshed after growth' sdk.log
           grep -Fxq 'SDK generator returned a valid length' sdk.log
           grep -Fxq 'SDK closed' sdk.log
         shell: bash
@@ -73,11 +74,19 @@ jobs:
         run: |
           mkdir -p out/bitwarden/receipts
           node consumer/bitwarden/inventory.mjs out/upstream > out/bitwarden/receipts/inventory.json
-      - name: Compile external consumer from the packed CLI
+      - name: Compile and test the installed consumer before ELF compilation
+        shell: bash
         run: |
           npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
-          npm run build:bitwarden -- out/upstream --elf
-          npm run test:bitwarden
+          npm run build:bitwarden -- out/upstream
+          npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
+          npm run test:profiles | tee out/bitwarden/receipts/profile.log
+      - name: Compile the tested application bundle with Nona v0.38.0
+        run: |
+          mkdir -p out/21
+          cp out/bitwarden/desktop.js out/21/probe.js
+          bash ci/build-elf.sh 21
+          cp out/21/probe out/bitwarden/desktop
       - name: Exercise GTK with native input on X11
         run: |
           docker run --rm -v "$PWD/out/bitwarden/desktop:/native:ro" \
@@ -91,15 +100,26 @@ jobs:
             out/bitwarden/receipts/
             out/bitwarden/upstream.json
             out/bitwarden/consumer-lock.json
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/sdk-internal
+          ref: e5d44db24d3a9f49ada86a60b374036a38903b76
+          path: out/sdk-source
+          persist-credentials: false
       - name: Include corresponding source and notices
         run: |
           git archive --prefix=compat/ HEAD > out/bitwarden/source.tar
           mapfile -t sources < <(jq -r '.modules | keys[]' out/bitwarden/upstream.json)
           test "${#sources[@]}" -gt 0
-          git -C out/upstream archive --prefix=clients/ HEAD -- LICENSE.txt LICENSE_GPL.txt "${sources[@]}" > out/bitwarden/clients.tar
+          git -C out/upstream archive --prefix=clients/ HEAD -- LICENSE.txt LICENSE_GPL.txt package-lock.json "${sources[@]}" > out/bitwarden/clients.tar
+          test "$(git -C out/sdk-source rev-parse HEAD)" = "$(cat out/bitwarden/sdk-revision.txt)"
+          git -C out/sdk-source archive --prefix=sdk/ HEAD -- . ':(exclude,glob)**/bitwarden_license/**' > out/bitwarden/sdk.tar
+          tar -tf out/bitwarden/sdk.tar > out/sdk-files
+          grep -qx 'sdk/crates/bitwarden-wasm-internal/Cargo.toml' out/sdk-files
+          if grep -q '/bitwarden_license/' out/sdk-files; then exit 1; fi
           gzip out/bitwarden/*.tar
           cd out/bitwarden
-          sha256sum desktop *.tar.gz LICENSE*.txt > SHA256SUMS
+          sha256sum desktop *.tar.gz LICENSE*.txt sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-vault-ubuntu-x64
@@ -107,4 +127,7 @@ jobs:
             out/bitwarden/desktop
             out/bitwarden/*.tar.gz
             out/bitwarden/LICENSE*.txt
+            out/bitwarden/sdk-revision.txt
+            out/bitwarden/consumer-lock.json
+            out/bitwarden/upstream.json
             out/bitwarden/SHA256SUMS

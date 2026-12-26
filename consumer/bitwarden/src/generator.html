@@ -1,49 +1,78 @@
 <n-column [gap]="8">
-  <h2>Password generator</h2>
+  <h2>Generator</h2>
+  <n-row [gap]="8">
+    <button type="button" [disabled]="mode === 'password'" (click)="selectMode('password')">Password</button>
+    <button type="button" [disabled]="mode === 'passphrase'" (click)="selectMode('passphrase')">Passphrase</button>
+    <button type="button" [disabled]="mode === 'username'" (click)="selectMode('username')">Username</button>
+  </n-row>
   <n-row [gap]="8">
     @if (revealed()) {
-      <input type="text" aria-label="Generated password" [readOnly]="true" [value]="password()" />
+      <input type="text" [attr.aria-label]="'Generated ' + mode" [readOnly]="true" [value]="value()" />
     } @else {
-      <input type="password" aria-label="Generated password" [readOnly]="true" [value]="password()" />
+      <input type="password" [attr.aria-label]="'Generated ' + mode" [readOnly]="true" [value]="value()" />
     }
-    <button type="button" [disabled]="!password()" (click)="revealed.set(!revealed())">
-      {{ revealed() ? 'Hide password' : 'Show password' }}
+    <button type="button" [disabled]="!value()" (click)="revealed.set(!revealed())">
+      {{ (revealed() ? 'Hide ' : 'Show ') + mode }}
     </button>
     <button type="button" (click)="regenerate()">Regenerate</button>
   </n-row>
 
-  <n-row [gap]="8">
-    <p>Length</p>
-    <input type="text" aria-label="Length" [value]="length"
-      (input)="length = $any($event.target).value; regenerate()" />
-  </n-row>
-  <n-row [gap]="8">
-    <input type="checkbox" aria-label="Uppercase" [checked]="uppercase"
-      (change)="uppercase = $any($event.target).checked; regenerate()" />
-    <input type="checkbox" aria-label="Lowercase" [checked]="lowercase"
-      (change)="lowercase = $any($event.target).checked; regenerate()" />
-    <input type="checkbox" aria-label="Avoid ambiguous characters" [checked]="avoidAmbiguous"
-      (change)="avoidAmbiguous = $any($event.target).checked; regenerate()" />
-  </n-row>
-  <n-row [gap]="8">
-    <input type="checkbox" aria-label="Numbers" [checked]="numbers"
-      (change)="numbers = $any($event.target).checked; regenerate()" />
-    <p>Minimum numbers</p>
-    <input type="text" aria-label="Minimum numbers" [disabled]="!numbers" [value]="minNumbers"
-      (input)="minNumbers = $any($event.target).value; regenerate()" />
-  </n-row>
-  <n-row [gap]="8">
-    <input type="checkbox" aria-label="Symbols" [checked]="symbols"
-      (change)="symbols = $any($event.target).checked; regenerate()" />
-    <p>Minimum symbols</p>
-    <input type="text" aria-label="Minimum symbols" [disabled]="!symbols" [value]="minSymbols"
-      (input)="minSymbols = $any($event.target).value; regenerate()" />
-  </n-row>
+  @if (mode === 'password') {
+    <n-row [gap]="8">
+      <p>Length</p>
+      <input type="text" aria-label="Length" [value]="length"
+        (input)="length = $any($event.target).value; regenerate()" />
+    </n-row>
+    <n-row [gap]="8">
+      <input type="checkbox" aria-label="Uppercase" [checked]="uppercase"
+        (change)="uppercase = $any($event.target).checked; regenerate()" />
+      <input type="checkbox" aria-label="Lowercase" [checked]="lowercase"
+        (change)="lowercase = $any($event.target).checked; regenerate()" />
+      <input type="checkbox" aria-label="Avoid ambiguous characters" [checked]="avoidAmbiguous"
+        (change)="avoidAmbiguous = $any($event.target).checked; regenerate()" />
+    </n-row>
+    <n-row [gap]="8">
+      <input type="checkbox" aria-label="Numbers" [checked]="numbers"
+        (change)="numbers = $any($event.target).checked; regenerate()" />
+      <p>Minimum numbers</p>
+      <input type="text" aria-label="Minimum numbers" [disabled]="!numbers" [value]="minNumbers"
+        (input)="minNumbers = $any($event.target).value; regenerate()" />
+    </n-row>
+    <n-row [gap]="8">
+      <input type="checkbox" aria-label="Symbols" [checked]="symbols"
+        (change)="symbols = $any($event.target).checked; regenerate()" />
+      <p>Minimum symbols</p>
+      <input type="text" aria-label="Minimum symbols" [disabled]="!symbols" [value]="minSymbols"
+        (input)="minSymbols = $any($event.target).value; regenerate()" />
+    </n-row>
+  } @else if (mode === 'passphrase') {
+    <n-row [gap]="8">
+      <p>Number of words</p>
+      <input type="text" aria-label="Number of words" [value]="words"
+        (input)="words = $any($event.target).value; regenerate()" />
+      <p>Word separator</p>
+      <input type="text" aria-label="Word separator" [value]="separator"
+        (input)="separator = $any($event.target).value; regenerate()" />
+    </n-row>
+    <n-row [gap]="8">
+      <input type="checkbox" aria-label="Capitalize words" [checked]="capitalizeWords"
+        (change)="capitalizeWords = $any($event.target).checked; regenerate()" />
+      <input type="checkbox" aria-label="Include a number" [checked]="includeNumber"
+        (change)="includeNumber = $any($event.target).checked; regenerate()" />
+    </n-row>
+  } @else {
+    <n-row [gap]="8">
+      <input type="checkbox" aria-label="Capitalize username" [checked]="capitalizeUsername"
+        (change)="capitalizeUsername = $any($event.target).checked; regenerate()" />
+      <input type="checkbox" aria-label="Include four digits" [checked]="includeDigits"
+        (change)="includeDigits = $any($event.target).checked; regenerate()" />
+    </n-row>
+  }
   @if (error()) {
     <p>{{ error() }}</p>
   }
   <n-row [gap]="8">
-    <button type="button" [disabled]="!password()" (click)="apply()">Use password</button>
+    <button type="button" [disabled]="!value()" (click)="apply()">Use {{ mode }}</button>
     <button type="button" (click)="cancel()">Cancel</button>
   </n-row>
 </n-column>

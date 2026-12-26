@@ -1,8 +1,11 @@
 # Desktop vault port
 
 This is an experimental, independently developed Angular consumer for the Nona
-renderer. It uses a synthetic, disposable session. Enter test values only. All
-changes are lost on close, session timeout or **End session**.
+renderer. Use synthetic values only. It has no connection to a Bitwarden
+server. **Start sample session** opens disposable examples. **Create test
+profile** creates an isolated, encrypted offline vault with example items.
+The profile password is local to this experiment. Never use a real password,
+personal vault, authenticator key or account credentials.
 
 ## Build
 
@@ -18,6 +21,7 @@ node consumer/bitwarden/inventory.mjs out/upstream > out/desktop-inventory.json
 npm ci --prefix matrix/21 --ignore-scripts
 npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
+npm run test:profiles
 ```
 
 On Ubuntu 24.04 x86-64 with GTK 4.14+, curl, tar and file, use the ELF option.
@@ -27,10 +31,44 @@ npm run build:bitwarden -- out/upstream --elf
 ./out/bitwarden/desktop
 ```
 
+### Local profiles
+
+The default store is an in-memory map of sealed profiles. Locking preserves
+the encrypted state. Closing the process discards it. On Linux, set an
+explicit private directory to exercise persistence and encrypted export.
+
+```sh
+export NONA_BITWARDEN_TEST_DIR="$(mktemp -d)"
+./out/bitwarden/desktop
+# After creating and locking a synthetic profile, reopen it in the same shell.
+./out/bitwarden/desktop
+```
+
+Use a directory owned by the current user with mode 0700, a canonical
+absolute path and trusted ancestors. An invalid directory disables profile
+access. Profile names are visible in the filenames. Files have mode 0600.
+An exclusive staging file and an expected-version check protect cooperating
+writers. A crash can leave an `.enc.lock` file, which blocks further writes.
+There is no fsync guarantee or protection against an attacker running under
+the same UID. Each payload is limited to 8 MiB. Export writes a separate
+password-protected JSON file to the same directory. Keep test credentials
+separate. The SDK's export format differs from the local profile format.
+
+The offline profile uses the pinned SDK's default KDF, wrapped user key,
+V1 account state and client-managed local data key repository. The SDK
+encrypts ciphers and folders. The local data key seals their combined
+payload and preferences. The public header includes an ID, KDF parameters
+and wrapped keys. The local file format has no migration or recovery
+support. It is specific to this build. No sync or server login occurs.
+Locking discards unsaved edits and releases the SDK client, application
+references and renderer state. Immutable JS strings cannot be reliably
+zeroed. Do not rely on this preview for production secrets.
+
 The build installs a fresh local package archive with the row's lockfile.
 It reads an explicit set of source files from Git objects at the pinned commit.
-The generated consumer, source map of upstream paths (`upstream.json`),
-consumer lockfile, notices and bundles are under `out/bitwarden`.
+The build writes the source map of upstream paths (`upstream.json`),
+consumer lockfile, notices and bundles to `out/bitwarden`. The temporary
+installed project is removed after compilation.
 A separate test entry opens the same component with a controlled GUI adapter.
 The GTK job uses the production entry and observes live controls through
 AT-SPI with X11 input. A successful logical test covers only the adapter.
@@ -40,20 +78,34 @@ AT-SPI with X11 input. A successful logical test covers only the adapter.
 [Bitwarden clients at the pinned revision](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296)
 provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
-ellipsis and card formatting pipes, custom field types and link IDs, generator alphabets and limits, and
+ellipsis and card formatting pipes, custom field types and link IDs, the
+EFF word list, generator limits and
 Desktop settings search. The adapter supplies an individual-vault view
 with numeric cipher types and the settings search entry interface.
-The preview implements its own session state, editor, generator sampling,
-layout and event handlers. It has no login or connection to a personal vault.
+The native adapter supplies the profile UI, item editor and event handlers.
+It rejects restricted, shared or partial cipher views, multiple URI entries,
+attachments and passkeys before editing them.
 
-Two type-only declarations in `sdk-types.d.ts` describe the numeric return
-types in the field enums. The preview does not load or emulate the SDK.
+The application uses `@bitwarden/sdk-internal@0.2.0-main.1389` from the
+clients lockfile. This is an unstable internal API. The application loads
+the official JS fallback directly. `sdk-types.d.ts` declares its untyped
+memory export. The build checks the generated binding's SHA-256 and adds
+two buffer identity checks to the temporary installation. The JS fallback
+can replace its memory buffer during growth while older views still have
+nonzero length. The original binding read stale data after the first
+profile key derivation. See `sdk/memory.mjs` and the regression in
+`sdk/probe.js`. The cryptographic implementation and parameters are unchanged.
 
-The selected upstream source is under GPLv3. The build includes the upstream
-license notices and the licenses of Angular, RxJS and tslib. The native artifact workflow includes the corresponding
-source alongside the binary. This consumer excludes the separately licensed
-directory and uses its own layout and window title. Bitwarden is a trademark
-of its respective owner.
+The build uses the open-source SDK package and the selected GPLv3 client
+sources. It includes their notices and the licenses of Angular, RxJS and
+tslib. The EFF long word list comes from the
+[Electronic Frontier Foundation](https://www.eff.org/dice) via the clients
+repository, reformatted as a TypeScript array under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The artifact workflow packages compat, the selected client files and the
+pinned open-source SDK source alongside the ELF. Separately licensed
+directories are excluded. The adapter uses its own layout and window title.
+Bitwarden is a trademark of its respective owner.
 
 ## Coverage
 
@@ -74,7 +126,7 @@ docker run --rm --network none -v "$PWD/out/sdk-probe/probe:/probe:ro" ubuntu:24
 ```
 
 The probe is independent of the GUI. Only a completed ELF run verifies SDK
-compatibility with Nona. No SDK binary is distributed by this job.
+compatibility with Nona. The probe job distributes only receipts.
 
 The static inventory lists 47 Desktop components and 79 route entries,
 including wrapper, outlet and settings declarations. These counts are a
@@ -82,15 +134,21 @@ baseline for porting, separate from the executable checks.
 
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
-| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folder creation and paging, archive, trash, restore, permanent delete, bulk selection, move, trash and restore, last five changes to passwords and hidden fields | Full-text search, attachments, encrypted persistence |
-| Items | Creation and filtering of all eight types, login edit and cancellation, note editing, card display, text, hidden, Boolean and linked custom fields | Full validation and field parity, SSH agent, passkeys, TOTP, reprompt |
-| Generator | Password options, masking, apply, fail closed without randomness | Passphrases, usernames, policies and history |
+| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full-text search, attachments |
+| Items | Encryption and recovery of all eight types, login edit and cancellation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys, reprompt |
+| Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
-| Authentication | Disposable test input only | Accounts, login, SSO, MFA, secure key storage, unlock, recovery, registration |
-| Connected functionality | Pending | Sync, organizations, collections, Send, import/export, IPC and OS integrations |
+| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection | Server account login and registration, SSO, MFA, device keys, recovery |
+| Data exchange | SDK password-protected export envelope | Reimport, format and field parity, sync, organizations, collections, Send, IPC and OS integrations |
+
+On Linux the profile test also exercises actual files, symlink rejection and
+reopening in a fresh Angular instance. GTK acceptance requires the X11 job
+to create, lock, close and reopen the same file in a second ELF process.
+The Windows memory test provides no evidence for those Linux checks.
 
 The underlying compat platform exposes a limited in-process event target and
 logical tree for native controls. The app uses the native renderer factory
-and Angular's zoneless scheduler. The runtime entry requests `nona:gui` and
-the generator requests `node:crypto` from Nona. No browser bootstrapping,
-external CLI, credential store, telemetry or server is used by the preview.
+and Angular's zoneless scheduler. The entry requests `nona:gui`. The SDK
+uses the runtime's `crypto.getRandomValues` and text codecs. File storage
+uses Nona's `node:fs` host API. No browser bootstrap, external CLI, system
+credential store, telemetry or server is configured.

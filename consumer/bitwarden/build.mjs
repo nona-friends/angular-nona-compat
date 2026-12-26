@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { adaptViews } from './sdk/memory.mjs'
 
 const revision = '6fdd01bf2bdcee11012e77942ebdff66062b3296'
 const consumer = fileURLToPath(new URL('./', import.meta.url))
@@ -9,13 +10,14 @@ const root = resolve(consumer, '../..')
 const checkout = resolve(process.argv[2] ?? '../bitwarden-upstream')
 const npm = process.env.npm_execpath
 if (!npm) throw Error('Use npm run build:bitwarden -- <checkout> [--elf]')
-const git = (...args) => execFileSync('git', ['-C', checkout, ...args])
+const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { maxBuffer: 16 * 1024 * 1024 })
 if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
   throw Error('Expected bitwarden/clients at ' + revision)
 }
 
 const modules = {
   'libs/common/src/vault/enums/cipher-type.ts': 'upstream/common/cipher-type.ts',
+  'libs/common/src/platform/misc/wordlist.ts': 'upstream/common/wordlist.ts',
   'libs/common/src/vault/enums/field-type.enum.ts': 'upstream/common/enums/field-type.enum.ts',
   'libs/common/src/vault/enums/linked-id-type.enum.ts': 'upstream/common/enums/linked-id-type.enum.ts',
   'libs/common/src/vault/types/union-of-values.ts': 'upstream/common/types/union-of-values.ts',
@@ -26,7 +28,7 @@ const modules = {
   'libs/angular/src/pipes/pluralize.pipe.ts': 'upstream/angular/pluralize.pipe.ts',
   'apps/desktop/src/app/accounts/settings/search/search-settings.ts': 'search-settings.ts',
 }
-for (const file of ['engine/types.ts', 'engine/data.ts', 'data/default-password-boundaries.ts']) {
+for (const file of ['data/default-passphrase-boundaries.ts', 'data/default-password-boundaries.ts']) {
   modules['libs/tools/generator/core/src/' + file] = 'upstream/generator/' + file
 }
 for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'item/item-group.component.ts',
@@ -43,7 +45,7 @@ const project = await mkdtemp(resolve(output, 'consumer-'))
 try {
   await compile()
 } finally {
-  await rm(project, { recursive: true, force: true })
+  await rm(project, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
 }
 
 async function compile() {
@@ -51,11 +53,26 @@ async function compile() {
   const [archive] = JSON.parse(runNpm(['pack', '--json', '--pack-destination', project], root))
   const matrix = resolve(root, 'matrix/21')
   const manifest = JSON.parse(await readFile(resolve(matrix, 'package.json'), 'utf8'))
+  // Take exact versions, tarball URLs and integrity hashes from both pinned projects.
+  const lock = JSON.parse(await readFile(resolve(matrix, 'package-lock.json'), 'utf8'))
+  const upstream = JSON.parse(git('show', revision + ':package-lock.json')).packages
+  const sdk = 'node_modules/@bitwarden/sdk-internal'
+  if (upstream[sdk].version !== '0.2.0-main.1389') throw Error('Unexpected SDK version')
+  for (const name of [sdk, sdk + '/node_modules/type-fest', 'node_modules/tagged-tag']) {
+    if (!upstream[name].integrity || lock.packages[name]) throw Error('Cannot pin ' + name)
+    lock.packages[name] = upstream[name]
+  }
+  manifest.dependencies['@bitwarden/sdk-internal'] = upstream[sdk].version
+  lock.packages[''].dependencies['@bitwarden/sdk-internal'] = upstream[sdk].version
   manifest.dependencies['angular-nona-compat'] = 'file:./' + archive.filename
   await writeFile(resolve(project, 'package.json'), JSON.stringify(manifest))
-  await copyFile(resolve(matrix, 'package-lock.json'), resolve(project, 'package-lock.json'))
+  await writeFile(resolve(project, 'package-lock.json'), JSON.stringify(lock))
   runNpm(['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', '--offline'], project)
   runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], project)
+  const installed = resolve(project, sdk)
+  await adaptViews(installed)
+  await copyFile(resolve(installed, 'LICENSE'), resolve(output, 'LICENSE_sdk.txt'))
+  await copyFile(resolve(installed, 'VERSION'), resolve(output, 'sdk-revision.txt'))
   await cp(resolve(consumer, 'src'), resolve(project, 'src'), {
     recursive: true,
     async filter(path) {
@@ -78,7 +95,7 @@ async function compile() {
   }
   const build = (entry, name, flags = []) => {
     execFileSync(process.execPath, ['node_modules/angular-nona-compat/consumer-cli.mjs',
-      '21', 'src', entry, resolve(output, name), '--workspace', ...flags], { cwd: project, stdio: 'inherit' })
+      '21', 'src', entry, resolve(output, name), '--workspace', '--compact', ...flags], { cwd: project, stdio: 'inherit' })
   }
   build('witness.ts', 'witness.js')
   build('main.ts', 'desktop.js')
