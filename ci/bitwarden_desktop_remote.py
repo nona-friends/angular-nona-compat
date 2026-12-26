@@ -13,6 +13,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     imported_note = "Imported test note"
     send_name = "GTK test Send"
     # Keep the fixture off the call site so even a traceback omits the input.
+    device_code = b"369258"
+    replacement_code = b"147258"
     authenticator_code = b"246810"
     # Only these synthetic, non-password controls may be read for equality.
     fixtures = {
@@ -132,12 +134,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
             for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
         ))
 
-    def authenticate(*, enter):
-        find("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
-        find("Verify your identity", pyatspi.ROLE_HEADING, sensitive=False)
-        find("Back to sign in")
-        if find("Continue sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-            raise AssertionError("An empty authenticator challenge must not allow sign-in")
+    def check_vault_hidden():
         # Include insensitive and off-screen controls. Merely disabling the
         # underlying vault while showing a challenge would expose its contents.
         protected = [("Search vault", pyatspi.ROLE_TEXT)] + [
@@ -146,7 +143,38 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         ]
         if any(next(visible(name, role, sensitive=False, include_clipped=True), None) is not None
                for name, role in protected):
-            raise AssertionError("Vault controls exposed before authenticator confirmation")
+            raise AssertionError("Vault controls exposed before login completed")
+
+    def authenticate(*, enter):
+        find("Verification code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+        check_vault_hidden()
+        if next(visible("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False,
+                        include_clipped=True), None) is not None:
+            raise AssertionError("Authenticator visible before device verification")
+        if find("Continue logging in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+            raise AssertionError("An empty device challenge must not allow sign-in")
+        find("Resend code")
+        if enter:
+            click("Resend code")
+            find("A replacement code is ready in the test fixture.", pyatspi.ROLE_LABEL,
+                 sensitive=False, timeout=timeout)
+            if find("Resend code", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+                raise AssertionError("A second resend must not be available")
+            type_masked("Verification code", replacement_code, enter_after="Continue logging in")
+        else:
+            type_masked("Verification code", device_code)
+            click("Continue logging in")
+
+        find("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+        wait_for("device verification removed", lambda: next(
+            visible("Verification code", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False, include_clipped=True), None
+        ) is None)
+        check_vault_hidden()
+        print("Verified isolated device challenge via", "resend and Enter" if enter else "button")
+        find("Verify your identity", pyatspi.ROLE_HEADING, sensitive=False)
+        find("Back to sign in")
+        if find("Continue sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+            raise AssertionError("An empty authenticator challenge must not allow sign-in")
         type_masked("Authenticator code", authenticator_code, enter_after="Continue sign in" if enter else None)
         if not enter:
             click("Continue sign in")

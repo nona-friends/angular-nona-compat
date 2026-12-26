@@ -91,9 +91,9 @@ async function receive(response) {
   return bytes
 }
 
-// This SDK revision has no two-factor field on PasswordLoginRequest. Keep
-// its one password operation open and let Desktop answer at the transport
-// boundary. This map never contains the original form or the entered code.
+// The pinned PasswordLoginRequest has no fields for these verification
+// steps. Keep the original SDK operation open. No login form or entered
+// code is stored in the device lookup table.
 const challenges = new Map()
 export async function passwordLogin(origin, device, signal, challenge, login) {
   if (!origin || origin !== testOrigin() || !device || challenges.has(device) || signal.aborted) {
@@ -105,13 +105,35 @@ export async function passwordLogin(origin, device, signal, challenge, login) {
   finally { challenges.delete(device) }
 }
 
+async function resendDeviceCode(origin, form, device, signal) {
+  const pairs = form.split('&')
+  // SDK field names are literal. Reject encoded aliases of username or password.
+  if (pairs.some(pair => !/^[A-Za-z0-9_-]+=/.test(pair))) throw Error('Invalid login form')
+  const field = name => {
+    const parts = pairs.filter(pair => pair.startsWith(name + '='))
+    if (parts.length !== 1) throw Error('Invalid login form')
+    return decodeURIComponent(parts[0].slice(name.length + 1).replace(/\+/g, ' '))
+  }
+  // The original SDK verifier stays in the transport. The view only
+  // receives a cancellable action for this particular pending request.
+  const email = field('username'), masterPasswordHash = field('password')
+  if (!/^[a-z0-9_-]{1,32}@example\.invalid$/.test(email) ||
+      !/^[a-zA-Z0-9+/]{43}=$/.test(masterPasswordHash)) throw Error('Invalid test identity')
+  // This fixture-only header binds delayed requests to their own attempt.
+  const result = await sendRequest(new SdkRequest(origin + '/api/accounts/resend-new-device-otp', {
+    method: 'POST', headers: [['content-type', 'application/json'], ['x-test-device', device]],
+    body: JSON.stringify({email, masterPasswordHash}), signal,
+  }), true)
+  if (result.status !== 200 || signal.aborted) throw Error('Device code unavailable')
+}
+
 export async function sdkFetch(request) {
   const { url, init } = request
   const form = init.body
   if (!challenges.size || init.method !== 'POST' ||
       url !== testOrigin() + '/identity/connect/token' || typeof form !== 'string' || form.length > 8192 ||
       !/(?:^|&)grant_type=password(?:&|$)/.test(form) || !/(?:^|&)client_id=desktop(?:&|$)/.test(form) ||
-      /(?:^|&)twoFactor/i.test(form)) return sendRequest(request)
+      /(?:^|&)(?:twoFactor|newDeviceOtp)/i.test(form)) return sendRequest(request)
   const device = /(?:^|&)deviceIdentifier=([a-f0-9-]{36})(?:&|$)/.exec(form)?.[1]
   const entry = challenges.get(device)
   if (!entry || entry.used || entry.origin !== testOrigin()) return sendRequest(request)
@@ -119,24 +141,48 @@ export async function sdkFetch(request) {
     !init.signal?.aborted && entry.origin === testOrigin()
   if (!active()) throw Error('Cancelled sign-in')
   entry.used = true
-  const response = await sendRequest(request)
-  if (response.status !== 400 || response.bytes.length > 4096 || !active()) return response
-  let payload
-  try { payload = JSON.parse(await response.text()) } catch { return response }
-  if (!active()) return response
-  // The first request deadline is already cleared. Waiting for input has
-  // its own lifetime, separate from both HTTP request deadlines.
-  const fields = await entry.challenge(payload)
-  if (!fields || !/^twoFactorToken=[0-9]{6}&twoFactorProvider=0&twoFactorRemember=0$/.test(fields) || !active()) return response
-  // Bypass the challenge handler on the second POST, even on another 400.
-  return sendRequest(new SdkRequest(url, { ...init, body: form + '&' + fields }))
+  let response = await sendRequest(request)
+  let body = form
+  // Only device -> Authenticator can take two steps. The same challenge
+  // cannot repeat, and an Authenticator reply always finishes this call.
+  for (let step = 0; step < 2; step++) {
+    if (response.status !== 400 || response.bytes.length > 4096 || !active()) return response
+    let payload
+    try { payload = JSON.parse(await response.text()) } catch { return response }
+    if (!active() || (step === 1 && !payload?.TwoFactorProviders2)) return response
+    const deviceStep = step === 0 && payload?.ErrorModel?.Message === 'new device verification required'
+    let open = true, sending = false, sent = false
+    const resend = async signal => {
+      if (!open || !active() || signal.aborted || sending || sent) throw Error('No pending device code')
+      sending = true
+      try {
+        await resendDeviceCode(entry.origin, form, device, signal)
+        if (!open || !active()) throw Error('Expired device login')
+        sent = true
+      } finally { sending = false }
+    }
+    let fields
+    try { fields = await entry.challenge(payload, deviceStep ? resend : undefined) }
+    finally { open = false }
+    if (typeof fields !== 'string' || !active() || sending) return response
+    if (!deviceStep) {
+      if (!/^twoFactorToken=[0-9]{6}&twoFactorProvider=0&twoFactorRemember=0$/.test(fields)) return response
+      return sendRequest(new SdkRequest(url, { ...init, body: body + '&' + fields }))
+    }
+    if (!/^newDeviceOtp=[0-9]{6}$/.test(fields)) return response
+    body += '&' + fields
+    response = await sendRequest(new SdkRequest(url, { ...init, body }))
+  }
+  return response
 }
 
-async function sendRequest(request) {
+async function sendRequest(request, resend = false) {
   const origin = testOrigin()
   const { url, init } = request
-  if (!origin || !url.startsWith(origin + '/') ||
-      !allowed.some(pattern => pattern.test(init.method + ' ' + url.slice(origin.length)))) {
+  const permitted = origin && url.startsWith(origin + '/') && (resend
+    ? init.method === 'POST' && url === origin + '/api/accounts/resend-new-device-otp'
+    : allowed.some(pattern => pattern.test(init.method + ' ' + url.slice(origin.length))))
+  if (!permitted) {
     throw Error('Expected an isolated test endpoint')
   }
   const headers = Object.fromEntries(init.headers ?? [])

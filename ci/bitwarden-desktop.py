@@ -231,7 +231,7 @@ def check_filtered(name):
     print("Verified filtered result", name)
 
 
-def type_masked(name, value, *, enter_after=None):
+def type_masked(name, value, *, enter_after=None, append=False):
     def x11_id(*args):
         return int(subprocess.check_output(["xdotool", *args], timeout=5))
 
@@ -245,7 +245,8 @@ def type_masked(name, value, *, enter_after=None):
                 and x11_id("getactivewindow") == int(window)
                 and x11_id("getwindowfocus") == int(window))
 
-    click(name, pyatspi.ROLE_PASSWORD_TEXT)
+    if not append:
+        click(name, pyatspi.ROLE_PASSWORD_TEXT)
     wait_for("focused masked field in the test window", focused)
     # Synthetic input via stdin, never read a password control or put it on the clipboard.
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
@@ -255,6 +256,67 @@ def type_masked(name, value, *, enter_after=None):
         find(enter_after)
         wait_for("masked field focus before Enter", focused)
         xdo("key", "Return")
+
+
+def check_forms():
+    # Only this SDK-free probe checks the length of a synthetic masked entry.
+    # Never read the text, expose it on argv or include it in an assertion.
+    partial, extra = b"12345", b"6"
+    replacement, factor = b"147258", b"246810"
+    field = "Verification code"
+    submit = "Continue logging in"
+
+    def length():
+        node = find(field, pyatspi.ROLE_PASSWORD_TEXT)
+        try:
+            count = node.queryText().characterCount
+        except (AttributeError, NotImplementedError, GLib.Error):
+            return None
+        return count if isinstance(count, int) and count >= 0 else None
+
+    def disabled(name):
+        wait_for("disabled " + name, lambda: any(
+            not button.getState().contains(pyatspi.STATE_SENSITIVE)
+            for button in visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False)
+        ))
+
+    def removed(*names):
+        wait_for("previous verification fields removed", lambda: all(
+            next(visible(name, role, sensitive=False, include_clipped=True), None) is None
+            for name in names for role in (pyatspi.ROLE_PASSWORD_TEXT, pyatspi.ROLE_TEXT)
+        ))
+
+    find("Verify your identity", pyatspi.ROLE_HEADING, sensitive=False)
+    if length() not in (None, 0):
+        raise AssertionError("Device verification must start empty")
+    disabled(submit)
+    type_masked(field, partial)
+    if length() in (None, 0):
+        # Some protected GTK entries suppress Text or always report zero.
+        # Observe the validation boundary in both directions without submitting.
+        type_masked(field, extra, append=True)
+        find(submit)
+        xdo("key", "BackSpace")
+    else:
+        wait_for("five synthetic characters committed", lambda: length() == 5)
+    disabled(submit)
+    print("Verified incomplete device input cannot submit")
+    click("Resend code")
+    find("Replacement ready", pyatspi.ROLE_LABEL, sensitive=False)
+    disabled("Resend code")
+    disabled(submit)
+    wait_for("device entry cleared on resend", lambda: length() in (None, 0))
+    # Do not select or delete existing text. The six-digit submission also
+    # verifies the reset on platforms without accessible length information.
+    type_masked(field, replacement, enter_after=submit)
+    find("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT)
+    removed(field)
+    disabled("Continue sign in")
+    type_masked("Authenticator code", factor)
+    click("Continue sign in")
+    find("Both forms submitted", pyatspi.ROLE_LABEL, sensitive=False)
+    removed(field, "Authenticator code")
+    print("Verified GTK resend, device form via Enter and Authenticator via button")
 
 
 def test_password(name, *, for_export=False, second=False, pin=None):
@@ -275,6 +337,11 @@ def lock_to_pin():
         visible("Search vault", pyatspi.ROLE_TEXT, sensitive=False), None
     ) is None)
 
+
+if phase == "form":
+    check_forms()
+    xdo("key", "alt+F4")
+    sys.exit(0)
 
 if phase == "remote":
     from bitwarden_desktop_remote import exercise

@@ -147,8 +147,8 @@ temporary consumer directories.
 
 On Windows the unmodified Nona 0.38.0 source compiler at
 `3a785121c27273241c9b92d2efe42c8dbde96958`, hosted by Node 26.9.0,
-compiled [the small transport input](consumer/bitwarden/sdk/transport-probe.js)
-with the same [HTTP adapter](consumer/bitwarden/sdk/http.js) as Desktop.
+compiled the [earlier transport input](https://github.com/nona-friends/angular-nona-compat/blob/7ff43a06e5f4f8ce75eac404ec08b0bb56e3ab1a/consumer/bitwarden/sdk/transport-probe.js)
+with the same HTTP adapter as Desktop at that revision.
 The Node 22.22.3 control and the native Windows executable each returned
 0. The external Python fixture accepted the expected eight markers,
 three loopback requests (configuration, challenge, one reply) and clean
@@ -161,15 +161,53 @@ component runs in this check.
 | Windows x86-64 PE | `5e1ddf7e48f1c3f222b7b395edfae9dbe679038dd8c11323d1d9f139fa38824d` | Windows exit 0 |
 | Linux x86-64 ELF | `fbd39d52a9606c85e39265681aac6921beb14463d234592bca13ed4547ef641b` | Header checked on Windows, Linux run pending |
 
+With [device verification](consumer/bitwarden/sdk/transport-probe.js)
+added, the Node control and native Windows executable passed ten markers
+and seven exact loopback requests. The additional four requests exercise
+an initial grant, one anonymous resend, the replacement device code and
+an Authenticator reply. Duplicate and stale resends issued no requests.
+The process and the fixture exited successfully. This probe has no SDK or UI.
+
+| Windows build or input | SHA-256 | Check |
+| --- | --- | --- |
+| Entry module | `5dd9d22892239c940c7495278b2888d8dcc242f541d63b95ffd741784e55891b` | Node 22.22.3 exit 0 |
+| HTTP module | `48041b240169ede899fa8ab7fe761f60b1899978977efd4553b9fac03cf0033c` | Same file in both builds |
+| Windows x86-64 PE | `835889870b3fe1ff8567dcf5cc850f5a5ddd26346ca46ea8de245451962891a9` | Nona 0.38.0 exit 0 |
+| Linux x86-64 ELF | `cef8c687c4f1e7f326a4f0253dd059d9c5ab3e94a3a1e3e2562bba984850d8fa` | Header only |
+
 The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Isolated Desktop forms
+
+The [form-only build](consumer/bitwarden/README.md#checking-just-the-sign-in-forms)
+used the installed Angular 21.2.27 consumer on Windows without installing
+the SDK. Its [VM check](consumer/bitwarden/form.test.mjs) passed without
+DOM, network or WebAssembly globals. It observed widget creation and
+updates, rejected unmasked controls and visible code text, validated
+the replacement and both submissions, then checked listener disposal.
+The lockfile includes the Forms peer for npm. The runtime bundle check
+reported `platform-browser: absent`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| AOT input to Nona | 760673 | `dddd10d9886921da632dd2e02ccee1b6ce79e38c695009584e7923ca85ba64cb` |
+| Linux x86-64 ELF | 36642816 | `1f556067642dd113c0e8a399f71b78ad1e7feeda2779f8f0cff02e6c585610a9` |
+
+The same Nona 0.38.0 source compiler cross-built the ELF. Only the
+header has been checked on Windows. A separate Windows check wrapped
+the AOT input with the [test window](test-gui.mjs) in place of
+`process.getBuiltinModule('nona:gui')`. The PE and its Node control
+both passed validation, replacement, Enter, button submission, listener
+cleanup and shutdown. This local wrapper is separate from the committed
+GTK entry point. Linux GTK execution remains pending.
+
 ## Desktop account checks on Windows
 
 The original anonymous layout HTML and `AuthRoute` constants from the
-clients pin compiled with Angular Common 21.2.27. The installed lockfile
-contains neither Router nor platform-browser. The AOT tests exercised the
+clients pin compiled with Angular Common 21.2.27. Before the Forms change,
+the installed lockfile contained neither Router nor platform-browser. The AOT tests exercised the
 primary form, the fixed environment label, header account actions, the
 secondary links and the locked hostname. Switching away cleared password
 fields. A forced signup deadline closed the menu and invalidated its
@@ -184,6 +222,23 @@ points linked the shared template in this mode and reported
 bundle inputs. The separate AOT tests exercise the app without browser
 globals. A library can access a browser global without importing Angular's
 browser package, so both checks are necessary.
+
+The [new device route](consumer/bitwarden/src/device-verification.ts)
+compiles the original Bitwarden HTML with Angular Reactive Forms 21.2.27.
+This adds a platform-browser development dependency to satisfy npm.
+Both application and test entry points still passed the strict bundle
+check. The Windows AOT runs with the SDK and the loopback service passed
+device verification alone, device followed by Authenticator, and teardown
+between submitting a code and making the next request. They also exercised
+invalid input, a mixed challenge, Back, a wrong code, an HTTP 503 on
+resend, a successful replacement, stale callbacks, expiry and cancellation
+during resend. No profile or sync request preceded successful verification.
+Each successful login read the profile and synced exactly once.
+The fixture passed ten device tests and the existing 30 HTTP tests.
+A stale resend previously returned HTTP 200 after a second device began
+sign-in. With the fixture-only device header, the regression observed
+HTTP 400 and successfully completed the second attempt with its original code.
+These results use synthetic accounts. GTK and Linux SDK execution remain open.
 
 With Node 22.22.3, Angular 21.2.27 AOT and the installed compat package,
 the logical GUI adapter exercised the official SDK JavaScript fallback

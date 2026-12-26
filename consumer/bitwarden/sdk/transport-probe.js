@@ -20,6 +20,28 @@ async function readStream(stream, expected) {
   check(offset === expected.length && !stream.locked)
 }
 
+function factorFields(payload, resend) {
+  check(resend === undefined && payload.error === 'invalid_grant' &&
+    payload.TwoFactorProviders?.length === 1 && payload.TwoFactorProviders[0] === '0' &&
+    Object.keys(payload.TwoFactorProviders2).length === 1 && payload.TwoFactorProviders2['0'] === null)
+  return 'twoFactorToken=246810&twoFactorProvider=0&twoFactorRemember=0'
+}
+
+async function checkSession(response, url) {
+  check(response.ok && response.status === 200 && response.url === url)
+  check(response.headers.get('content-type') === 'application/json' &&
+    Object.fromEntries(response.headers.entries())['cache-control'] === 'no-store')
+  await readStream(response.body, response.bytes)
+  const session = JSON.parse(await response.text())
+  check(session.token_type === 'Bearer' && typeof session.access_token === 'string' && session.access_token.length > 0)
+}
+
+async function expectResendRejected(resend, signal) {
+  let rejected = false
+  try { await resend(signal) } catch { rejected = true }
+  check(rejected)
+}
+
 async function run() {
   const origin = testOrigin()
   check(origin && typeof document === 'undefined' && typeof window === 'undefined')
@@ -55,25 +77,46 @@ async function run() {
   const headers = new SdkHeaders()
   headers.append('Content-Type', 'application/x-www-form-urlencoded; charset=utf-8')
   const url = origin + '/identity/connect/token'
-  const body = 'grant_type=password&client_id=desktop&scope=api%20offline_access' +
-    '&username=hint_test-1%40example.invalid&password=fixture&deviceIdentifier=' + device +
-    '&deviceType=8&deviceName=Transport%20fixture'
+  const form = identity => 'grant_type=password&client_id=desktop&scope=api%20offline_access' +
+    '&' + identity + '&deviceIdentifier=' + device + '&deviceType=8&deviceName=Transport%20fixture'
+  const body = form('username=hint_test-1%40example.invalid&password=fixture')
   const request = new SdkRequest(url, { method: 'POST', headers, body, signal: controller.signal })
   let attempts = 0
-  const response = await passwordLogin(origin, device, controller.signal, async payload => {
-    check(++attempts === 1 && payload.error === 'invalid_grant' &&
-      payload.TwoFactorProviders?.length === 1 && payload.TwoFactorProviders[0] === '0' &&
-      Object.keys(payload.TwoFactorProviders2).length === 1 && payload.TwoFactorProviders2['0'] === null)
+  const response = await passwordLogin(origin, device, controller.signal, async (payload, resend) => {
+    check(++attempts === 1)
+    const fields = factorFields(payload, resend)
     console.log('Transport challenge checked')
-    return 'twoFactorToken=246810&twoFactorProvider=0&twoFactorRemember=0'
+    return fields
   }, () => sdkFetch(request))
-  check(attempts === 1 && response.ok && response.status === 200 && response.url === url)
-  check(response.headers.get('content-type') === 'application/json' &&
-    Object.fromEntries(response.headers.entries())['cache-control'] === 'no-store')
-  await readStream(response.body, response.bytes)
-  const session = JSON.parse(await response.text())
-  check(session.token_type === 'Bearer' && typeof session.access_token === 'string' && session.access_token.length > 0)
+  check(attempts === 1)
+  await checkSession(response, url)
   console.log('Transport retry checked')
+
+  // Structural fixture only. The Python side checks the exact decoded JSON,
+  // including literal +, / and = characters from the form-encoded placeholder.
+  const encoded = form('username=hint_test%2D1%40example.invalid&password=' + 'A'.repeat(40) + '%2B%2FA%3D')
+  const second = new SdkRequest(url, { method: 'POST', headers, body: encoded, signal: controller.signal })
+  let steps = 0
+  let previousResend
+  const resultAfterDevice = await passwordLogin(origin, device, controller.signal, async (payload, resend) => {
+    if (++steps === 1) {
+      check(payload.error === 'invalid_grant' && payload.DeviceVerified === false &&
+        payload.ErrorModel?.Message === 'new device verification required' &&
+        !payload.TwoFactorProviders2 && typeof resend === 'function')
+      previousResend = resend
+      await resend(controller.signal)
+      await expectResendRejected(resend, controller.signal)
+      console.log('Transport device resend checked')
+      return 'newDeviceOtp=147258'
+    }
+    check(steps === 2)
+    return factorFields(payload, resend)
+  }, () => sdkFetch(second))
+  check(steps === 2 && second.init.body === encoded)
+  await checkSession(resultAfterDevice, url)
+  await expectResendRejected(previousResend, controller.signal)
+  previousResend = undefined
+  console.log('Transport device and authenticator checked')
 
   // Reuse the same device without issuing another request. The previous
   // passwordLogin must have released its pending challenge in finally.

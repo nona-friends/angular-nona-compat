@@ -10,6 +10,7 @@ on:
       - 'ci/bitwarden-desktop.*'
       - 'ci/bitwarden-hint.test.py'
       - 'ci/bitwarden-authenticator.test.py'
+      - 'ci/bitwarden-device.test.py'
       - 'ci/bitwarden-transport.*'
       - 'ci/bitwarden-revision.test.py'
       - 'ci/bitwarden-send.test.py'
@@ -47,6 +48,47 @@ jobs:
         with:
           name: transport-receipts
           path: out/transport/receipts/
+  forms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/clients
+          ref: 6fdd01bf2bdcee11012e77942ebdff66062b3296
+          path: out/upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Check installed AOT forms without the SDK
+        shell: bash
+        run: |
+          out=out/bitwarden-form
+          mkdir -p "$out/receipts"
+          npm run build:bitwarden -- out/upstream --form-only
+          jq -e '.packages | has("node_modules/@bitwarden/sdk-internal") | not' "$out/consumer-lock.json"
+          node consumer/bitwarden/form.test.mjs | tee "$out/receipts/control.log"
+          cp "$out/form.js" "$out/probe.js"
+          sha256sum "$out/probe.js" > "$out/receipts/input.sha256"
+      - name: Exercise the same two forms on GTK X11
+        shell: bash
+        run: |
+          bash ci/build-elf.sh bitwarden-form
+          docker run --rm -v "$PWD/out/bitwarden-form/probe:/native:ro" \
+            -v "$PWD/ci:/ci:ro" -v "$PWD/out/bitwarden-form/receipts:/receipts" \
+            ubuntu:24.04 bash /ci/bitwarden-desktop.sh --check-form
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-form-receipts
+          path: |
+            out/bitwarden-form/consumer-lock.json
+            out/bitwarden-form/upstream.json
+            out/bitwarden-form/receipts/
   sdk:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
@@ -124,12 +166,16 @@ jobs:
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
           python3 ci/bitwarden-authenticator.test.py 2>&1 | tee out/bitwarden/receipts/authenticator-fixture.log
+          python3 ci/bitwarden-device.test.py 2>&1 | tee out/bitwarden/receipts/device-fixture.log
           python3 ci/bitwarden-revision.test.py 2>&1 | tee out/bitwarden/receipts/revision.log
           python3 ci/bitwarden-send.test.py 2>&1 | tee out/bitwarden/receipts/send-access.log
           npm run test:server -- --registration-recovery | tee out/bitwarden/receipts/registration-recovery.log
           node consumer/bitwarden/sdk/http.test.mjs | tee out/bitwarden/receipts/http.log
           npm run test:server -- --authenticator | tee out/bitwarden/receipts/authenticator.log
           npm run test:server -- --authenticator --close-after-submit | tee out/bitwarden/receipts/authenticator-close.log
+          npm run test:server -- --new-device | tee out/bitwarden/receipts/device.log
+          npm run test:server -- --new-device --authenticator | tee out/bitwarden/receipts/device-authenticator.log
+          npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
           npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log
           npm run test:server -- --send-link | tee out/bitwarden/receipts/send-link.log

@@ -18,32 +18,59 @@ MARKERS = (
     "Transport config checked",
     "Transport challenge checked",
     "Transport retry checked",
+    "Transport device resend checked",
+    "Transport device and authenticator checked",
     "Transport closed",
 )
-EXPECTED = [
-    ("GET", "/api/config", 200),
-    ("POST", "/identity/connect/token", 400),
-    ("POST", "/identity/connect/token", 200),
-]
+TOKEN = "/identity/connect/token"
+RESEND = "/api/accounts/resend-new-device-otp"
 FORM = {
     "grant_type": "password", "client_id": "desktop", "scope": "api offline_access",
     "username": helpers["EMAIL"], "password": "fixture", "deviceType": "8",
     "deviceIdentifier": "00000000-0000-4000-8000-000000000001", "deviceName": "Transport fixture",
 }
 FACTOR = {"twoFactorToken": "246810", "twoFactorProvider": "0", "twoFactorRemember": "0"}
+DEVICE_FORM = {**FORM, "password": "A" * 40 + "+/A="}
+RESEND_JSON = {"email": FORM["username"], "masterPasswordHash": DEVICE_FORM["password"]}
+VERIFIED = {**DEVICE_FORM, "newDeviceOtp": "147258"}
+STEPS = [
+    ("GET", "/api/config", 200, None),
+    ("POST", TOKEN, 400, FORM),
+    ("POST", TOKEN, 200, {**FORM, **FACTOR}),
+    ("POST", TOKEN, 400, DEVICE_FORM),
+    ("POST", RESEND, 200, RESEND_JSON),
+    ("POST", TOKEN, 400, VERIFIED),
+    ("POST", TOKEN, 200, {**VERIFIED, **FACTOR}),
+]
+EXPECTED = [step[:3] for step in STEPS]
 
 
 class ProbeHandler(fixture["Handler"]):
     def body(self, form=False):
         data = super().body(form)
-        expected = FORM if len(self.server.seen) == 1 else {**FORM, **FACTOR}
-        if not form or data != expected:
+        # The fixture rejects duplicate form fields and duplicate JSON keys.
+        # Exact object equality also rejects unexpected fields or encoded values.
+        index = len(self.server.seen)
+        if (index >= len(STEPS) or self.path != STEPS[index][1]
+                or form != (self.path == TOKEN) or data != STEPS[index][3]):
             self.server.failed = True
             raise ValueError()
         return data
 
     def reply(self, status, payload):
         self.server.seen.append((self.command, self.path, status))
+        if len(self.server.seen) == 3:
+            # Keep the original Authenticator-only exchange independent. The
+            # next login reuses the device identifier with a fresh test account.
+            if self.server._challenge is not None or not self.server.account["token"]:
+                self.server.failed = True
+            account = helpers["registration"]()
+            account["masterPasswordAuthentication"]["masterPasswordAuthenticationHash"] = DEVICE_FORM["password"]
+            self.server.account = fixture["registration"](account)
+            self.server.new_device = True
+        elif 1 < len(self.server.seen) < len(STEPS):
+            if self.server._challenge is None or self.server.account["token"] is not None:
+                self.server.failed = True
         super().reply(status, payload)
 
 

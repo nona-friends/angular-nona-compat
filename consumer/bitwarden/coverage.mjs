@@ -118,20 +118,26 @@ function scenarioMap() {
       [gtk('click("Preview import")'), gtk('click("Confirm import")'), gtk('click("Confirm restore")')]),
     'routing.guard': missing('Angular route guards, redirects and wrapper routes.'),
     'routing.layout': partial(
-      'Use the pinned anonymous layout template for login, signup, hint, lock, Authenticator and timeout.',
+      'Use the pinned anonymous layout template for login, signup, hint, lock, new device, Authenticator and timeout.',
       'Native slot projection with a fixed test service. Router, browser navigation, artwork and responsive CSS are absent.',
       [source('auth-layout.ts', "templateUrl: './upstream/components/anon-layout/anon-layout.component.html'"),
         vault('  readonly authPage = computed<'), source('vault.html', 'slot="environment-selector"')],
       [link('consumer/bitwarden/auth-layout.test.mjs', 'export function authLayout('),
         server("layout.check('lock', 'Your vault is locked')")],
       [remoteGtk('find("Log in to Bitwarden", pyatspi.ROLE_HEADING'), remoteGtk('find("Your vault is locked", pyatspi.ROLE_HEADING')]),
-    'routing.unportedLayout': missing('Anonymous wrapper for the new-device verification flow.'),
     'auth.timeout': partial(
       'Clear the isolated account at token expiry, explain the expired session and return to sign-in.',
       'Router, refresh tokens and other authentication methods.',
       [source('auth-help.ts', 'export class AuthenticationTimeout'), vault('this.sessionDeadline = setTimeout(')],
       [server("await click('Return to sign in')")]),
-    'auth.deviceVerification': missing('Verification of a new device.'),
+    'auth.deviceVerification': partial(
+      'Use the upstream Reactive Forms template to verify a test device, resend a code and continue to optional Authenticator.',
+      'No mail delivery, automatic submission on paste, long-lived trust or production device verification.',
+      [source('device-verification.ts', 'export class NewDeviceVerificationComponent'),
+        source('two-factor.ts', 'new IdentityDeviceVerificationResponse('), vault('  resendDeviceCode()')],
+      [link('consumer/bitwarden/device-verification.test.mjs', 'export function deviceVerificationTest('),
+        link('ci/bitwarden-device.test.py', 'class NewDeviceTest(')],
+      [remoteGtk('click("Resend code")'), remoteGtk('click("Continue logging in")'), gtk('def check_forms():')]),
     'auth.signup': partial(
       'Complete a synthetic password registration on the isolated server with SDK V2 account keys.',
       'Email verification, invites, policy checks and production sign-in.',
@@ -350,7 +356,7 @@ function routeRules(byComponent) {
     rules.set(key, scenario ?? byComponent.get(component));
   }
   function account(path, name, secondary, environment = false, wrapper = false) {
-    if (wrapper) add(path, 'AnonLayoutWrapper', path === '/device-verification' ? 'routing.unportedLayout' : 'routing.layout');
+    if (wrapper) add(path, 'AnonLayoutWrapper', 'routing.layout');
     else add(path, null, 'routing.guard');
     add(path, name);
     if (secondary) add(path, secondary, undefined, 'secondary');

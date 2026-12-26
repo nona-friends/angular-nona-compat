@@ -58,7 +58,7 @@
     } @else if (authPage(); as page) {
       <vault-auth-layout [page]="page">
         <ng-container slot="header-actions">
-          @if (recent().length && page.route !== routes.TwoFactor) {
+          @if (recent().length && page.route !== routes.TwoFactor && page.route !== routes.NewDeviceVerification) {
             <button [disabled]="busy()" (click)="openSwitcher()">Switch account</button>
           }
         </ng-container>
@@ -72,6 +72,10 @@
           }
           @case (routes.AuthenticationTimeout) {
             <vault-timeout [busy]="busy()" (login)="returnToLogin()" />
+          }
+          @case (routes.NewDeviceVerification) {
+            <vault-device [sending]="deviceSending()" [sent]="deviceSent()" (submitted)="completeChallenge($event)"
+              (cancelled)="completeChallenge(null)" (resendRequested)="resendDeviceCode()" />
           }
           @case (routes.TwoFactor) {
             <vault-authenticator [alias]="initialAlias()" (submitted)="completeChallenge($event)"

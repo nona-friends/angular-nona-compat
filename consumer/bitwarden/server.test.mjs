@@ -13,6 +13,7 @@ import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { exerciseBackgroundSync } from './background-sync.test.mjs'
 import { authenticatorTest } from './authenticator.test.mjs'
+import { deviceVerificationTest } from './device-verification.test.mjs'
 import { authLayout } from './auth-layout.test.mjs'
 import { SdkRequest, sdkFetch, testOrigin } from './sdk/http.js'
 
@@ -24,7 +25,8 @@ const login = 'ONLY_SYNTHETIC_user'
 const restored = 'Восстановлено'
 const alias = 'desk-test'
 const marker = 'ONLY_SYNTHETIC_'
-const withAuthenticator = process.argv[2] === '--authenticator'
+const withDevice = process.argv[2] === '--new-device'
+const withAuthenticator = process.argv.includes('--authenticator')
 
 // Refuse invalid destinations before fetch. The test runner never selects a
 // remote service from caller-provided environment variables.
@@ -50,7 +52,7 @@ async function exercise(port) {
   const recovery = process.argv[2] === '--registration-recovery'
   const background = process.argv[2] === '--background'
   const fiveMinutes = new Map()
-  const secondFactor = withAuthenticator ? authenticatorTest() : null
+  const secondFactor = withDevice ? deviceVerificationTest() : withAuthenticator ? authenticatorTest() : null
   let revisionHandler
   const issued = []
   let signupAlias = 'first-test', signupReply, configReply, denyLogin = recovery
@@ -109,6 +111,10 @@ async function exercise(port) {
         if (path !== finishPath) checkWire(!body.includes(token))
       }
       checkWire(!body.includes(marker) && !body.includes(password))
+      if (withDevice && path === '/api/accounts/resend-new-device-otp') {
+        const reply = secondFactor.inspectResend(body, headers, checkWire, init)
+        if (reply) return reply
+      }
       if (secondFactor && path === '/identity/connect/token') {
         const reply = secondFactor.inspect(body, headers, checkWire)
         if (reply) return reply
@@ -662,7 +668,8 @@ async function exercise(port) {
   }
 }
 
-const server = spawn(process.platform === 'win32' ? 'python.exe' : 'python3', ['-u', script, ...(withAuthenticator ? ['--authenticator'] : [])],
+const server = spawn(process.platform === 'win32' ? 'python.exe' : 'python3', ['-u', script,
+  ...(withDevice ? ['--new-device'] : []), ...(withAuthenticator ? ['--authenticator'] : [])],
   { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
 const exit = once(server, 'exit')
 try {

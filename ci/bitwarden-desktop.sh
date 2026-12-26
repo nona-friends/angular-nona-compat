@@ -24,9 +24,11 @@ if [[ ${1:-} != --in-xvfb ]]; then
   if grep -q 'not found' /receipts/libraries.txt; then exit 1; fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
   exec timeout --kill-after=5 1200 dbus-run-session -- xvfb-run -a \
-    -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb
+    -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb "$@"
 fi
 
+shift
+[[ $# == 0 || ( $# == 1 && ${1:-} == --check-form ) ]]
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 wm=$!
@@ -43,20 +45,26 @@ cleanup() {
 trap cleanup EXIT
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 
-export NONA_BITWARDEN_TEST_DIR
-NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
-(
-  umask 077
-  printf '%s\n' 'folder,type,name,notes' 'Work/Test,note,Imported test note,Synthetic CSV entry' \
-    > "$NONA_BITWARDEN_TEST_DIR/bitwarden-import-x11.csv"
-)
-profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-x11fixture.enc"
 unset NONA_BITWARDEN_TEST_PORT
-for phase in create reopen remote; do
+if [[ ${1:-} == --check-form ]]; then
+  unset NONA_BITWARDEN_TEST_DIR
+  phases=(form)
+else
+  phases=(create reopen remote)
+  export NONA_BITWARDEN_TEST_DIR
+  NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
+  (
+    umask 077
+    printf '%s\n' 'folder,type,name,notes' 'Work/Test,note,Imported test note,Synthetic CSV entry' \
+      > "$NONA_BITWARDEN_TEST_DIR/bitwarden-import-x11.csv"
+  )
+  profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-x11fixture.enc"
+fi
+for phase in "${phases[@]}"; do
 if [[ $phase == remote ]]; then
   # CI owns this isolated fixture. The application never spawns a server.
   port_file=$(mktemp)
-  python3 -u /ci/bitwarden-desktop.server.py --authenticator > "$port_file" &
+  python3 -u /ci/bitwarden-desktop.server.py --authenticator --new-device > "$port_file" &
   fixture=$!
   timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"
   export NONA_BITWARDEN_TEST_PORT
@@ -91,6 +99,10 @@ unset pid
 wait "$filter"
 test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
+if [[ $phase == form ]]; then
+  echo 'PASS Bitwarden device and Authenticator forms on GTK X11 with normal shutdown' | tee -a /receipts/x11.log
+  exit 0
+fi
 test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
 if grep -qE 'Private native note|Saved with PIN|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi

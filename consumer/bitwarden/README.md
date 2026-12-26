@@ -13,8 +13,11 @@ Use Node 22.22.3 with npm and Git. Run from the compat repository root. The
 pinned client uses Angular 21.2.20. This port compiles its selected sources
 with the compat row for Angular 21.2.27, TypeScript 5.9.3 and RxJS 7.8.2.
 
-The installed consumer pins Angular Common to the same 21.2.27 patch in
-`build.mjs`. Its integrity hash is checked by npm. The resulting
+The installed consumer pins Angular Common and Forms to 21.2.27 in
+`build.mjs`. npm checks their integrity and installs the matching
+`@angular/platform-browser` development dependency for Forms' peer
+requirement. The bundle checks reject any runtime import of that package.
+The resulting
 `consumer-lock.json` records the installation. This pin belongs to the
 Desktop consumer and leaves the shared package's peer requirements unchanged.
 
@@ -29,12 +32,16 @@ npm run test:bitwarden
 npm run test:profiles
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
+python3 ci/bitwarden-device.test.py
 python3 ci/bitwarden-revision.test.py
 python3 ci/bitwarden-send.test.py
 npm run test:server
 node consumer/bitwarden/sdk/http.test.mjs
 npm run test:server -- --authenticator
 npm run test:server -- --authenticator --close-after-submit
+npm run test:server -- --new-device
+npm run test:server -- --new-device --authenticator
+npm run test:server -- --new-device --close-after-submit
 npm run test:server -- --background
 npm run test:server -- --team-code
 npm run test:server -- --send-link
@@ -60,6 +67,30 @@ The one-step `npm run build:bitwarden -- out/upstream --elf` path uses
 the published self-hosted compiler with a 900 second timeout. The
 [standalone SDK check](sdk/COMPILER.md) timed out on that path. Neither
 build path is verified for a complete Desktop ELF with the SDK yet.
+
+### Checking just the sign-in forms
+
+The separate `forms` job builds the [input test](form-host.ts) with the
+same installed package, original anonymous layout, device verification
+template and Authenticator component. Its lockfile excludes the SDK.
+Run these commands from the repository root with the pinned client checkout
+above. Use Node 22.22.3 for the AOT step and a Linux x86-64 host for GTK.
+
+```sh
+npm run build:bitwarden -- out/upstream --form-only
+node consumer/bitwarden/form.test.mjs
+mkdir -p out/bitwarden-form/receipts
+cp out/bitwarden-form/form.js out/bitwarden-form/probe.js
+bash ci/build-elf.sh bitwarden-form
+docker run --rm -v "$PWD/out/bitwarden-form/probe:/native:ro" \
+  -v "$PWD/ci:/ci:ro" -v "$PWD/out/bitwarden-form/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/bitwarden-desktop.sh --check-form
+```
+
+This checks masked GTK input, validation, replacement, Enter, a button
+submission and normal shutdown on X11. The test host accepts two fixed
+synthetic values without starting a session. Only the full Desktop
+scenario exercises the SDK, HTTP requests, unlock and sync together.
 
 ### Isolated server
 
@@ -103,15 +134,38 @@ minutes. A new sign-in, including after lock, needs a fresh challenge.
 The fixed code exercises the screen and protocol only. No authenticator
 seed, trusted device, recovery code or real second factor is involved.
 
-The pinned SDK's `PasswordLoginRequest` cannot carry a second factor.
-The [transport](sdk/http.js) waits inside the SDK's password request on
-the fixture's specific HTTP 400 response. It accepts only the Authenticator
-provider through the pinned [Bitwarden response and request models](src/two-factor.ts).
-It repeats the original SDK form once with three fields following
-[Desktop's token request](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/auth/models/request/identity-token/token.request.ts).
-The SDK processes the response and opens the account. The adapter never
-retries registration, other grants or a failed code. Cancel and close
-release the pending request. This mechanism is restricted to the fixture.
+Add `--new-device` to the fixture command to exercise device verification.
+Enter `369258` in **Verification code** or select **Resend code** once and
+enter the replacement `147258`. Press Enter or **Continue logging in**.
+The two-minute deadline stays in effect after a resend. Back, Escape,
+expiry or a wrong reply requires signing in again. With both flags, a
+separate Authenticator prompt follows device verification. The fixture
+sends no email and never remembers devices.
+
+The [device component](src/device-verification.ts) uses the original
+[verification HTML](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/auth/src/angular/new-device-verification/new-device-verification.component.html)
+and back-button service. Angular Reactive Forms validates six ASCII digits
+and dispatches `ngSubmit`. Native directives bind the submit handler and
+mask the field before widget creation. GTK supplies committed input, so
+the component sets `COMPOSITION_BUFFER_MODE` to `false` to skip browser
+user-agent detection. Pasting text still requires explicit submission.
+The web component's router and five-minute session service are absent.
+
+The pinned SDK's `PasswordLoginRequest` lacks these verification fields.
+The [transport](sdk/http.js) holds the original SDK login open while
+[Bitwarden's response and request models](src/two-factor.ts) handle
+specific HTTP 400 replies. It can append
+[`newDeviceOtp`](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/auth/models/request/identity-token/password-token.request.ts)
+once, followed by at most one
+[Authenticator reply](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/auth/models/request/identity-token/token.request.ts).
+Only a pending device prompt gets a resend action. The transport takes
+the synthetic email and opaque verifier from the original form and sends
+them to the fixture without exposing the verifier to the component.
+The fixture requires the additional `X-Test-Device` header with the
+attempt's temporary device ID. This keeps an old HTTP request from
+changing the next login's code. The header is specific to this test service.
+The SDK processes the final response. Registration, other grants and
+failed codes are never retried automatically.
 
 Only the explicit loopback mode reads `GET /api/config` on startup.
 The pinned `ConfigApiService`, `ServerConfigResponse`, `ServerSettings`
@@ -131,7 +185,7 @@ It projects the primary form, account menu, secondary actions and footer.
 The title, actions and read-only hostname follow the active screen. A
 local account menu is available on login, signup, password setup, hint,
 lock and timeout when a recent offline alias exists. Returning from the
-menu keeps the current valid alias and clears password drafts. While a second factor is pending, cancel
+menu keeps the current valid alias and clears password drafts. While a device or Authenticator challenge is pending, cancel
 the challenge before changing accounts.
 
 The build uses `--no-platform-browser` for both the test and application
@@ -554,7 +608,7 @@ hint. The field container directive, error component and translation
 pipe also come from the pinned sources. The package aliases expose a
 small native control card, single select and form field module. The
 scope is a string-valued preset with an English error message. This
-does not provide the full web component library, Angular Forms, a
+does not provide the full web component library, a
 translation catalogue, CSS or required-field presentation. The label
 becomes the dropdown's accessible name. Description IDs are present in
 the logical tree. Nona 0.38.0 has no separate description property for
@@ -664,15 +718,15 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 32 | 47 |
+| Route entries | 34 | 45 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 31 | 16 |
-| External route components | 10 | 9 |
+| External route components | 11 | 8 |
 
 The map describes functional overlap. The account switcher appears in
 sixteen original route declarations. Only lock, login, registration start
 and finish, hint and timeout count toward its header coverage. The new-device
-wrapper remains missing. Even the original select card counts as partial
+page uses the anonymous wrapper without the account menu. Even the original select card counts as partial
 because its host controls differ. The map alone establishes no passing
 tests or complete routes. For the first native sample
 session and its limitations see the [verification report](../../REPORT.md).
@@ -685,7 +739,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Settings | Section navigation, cross-section search, validation, quick copy, switches, timeout presets, custom minutes and page size | Persistent global display settings, routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
-| Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic Authenticator challenge, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |
+| Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic device verification, code replacement, Authenticator, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email delivery, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, limits, expiry, local link and anonymous SDK recipient | Authenticated recipients, files, external links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |

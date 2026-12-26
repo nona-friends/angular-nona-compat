@@ -22,6 +22,8 @@ import { PinGate } from './pin-gate.js';
 import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { AccountGate, type Credentials } from './account.js';
 import { AuthenticatorComponent } from './authenticator.js';
+import { NewDeviceVerificationComponent } from './device-verification.js';
+import type { LoginStep, ResendCode } from './two-factor.js';
 import { AuthLayoutComponent, type AuthPage } from './auth-layout.js';
 import { AuthRoute } from './upstream/angular/auth-route.constant.js';
 import { SwitcherComponent } from './switcher.js';
@@ -50,7 +52,7 @@ import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
-  'authenticator' | 'copy';
+  'authenticator' | 'device' | 'copy';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -62,6 +64,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
+    NewDeviceVerificationComponent,
     AuthLayoutComponent, CopyButtons, NgTemplateOutlet],
   templateUrl: './vault.html',
 })
@@ -113,6 +116,11 @@ export class VaultDesktop {
   private profile?: LocalProfile | ServerAccount;
   private connecting?: AbortController;
   private answer?: (code: string | null) => void;
+  readonly deviceSending = signal(false);
+  readonly deviceSent = signal(false);
+  private resendAction?: ResendCode;
+  private resendRequest?: AbortController;
+  private pendingResend: Promise<void> = Promise.resolve();
   readonly available = !!testOrigin();
   readonly server = signal<'register' | 'login' | null>(null);
   private readonly accountForm = viewChild(AccountGate);
@@ -128,6 +136,8 @@ export class VaultDesktop {
       case 'signup': return page(AuthRoute.SignUp, 'Create account');
       case 'hint': return page(AuthRoute.PasswordHint, 'Request password hint');
       case 'expired': return page(AuthRoute.AuthenticationTimeout, 'Authentication timeout');
+      case 'device': return page(AuthRoute.NewDeviceVerification, 'Verify your identity',
+        'New test device for ' + this.initialAlias() + '@example.invalid. Use the isolated service code.');
       case 'authenticator': return page(AuthRoute.TwoFactor, 'Verify your identity', this.initialAlias() + '@example.invalid');
       case 'account':
         if (server === 'register') return page(AuthRoute.FinishSignUp, 'Set a strong password',
@@ -378,7 +388,8 @@ export class VaultDesktop {
 
   returnToLogin() {
     if (this.profile || this.server() !== 'login' || !['hint', 'expired'].includes(this.screen())) return;
-    this.initialAlias.set(this.alias() || (validAlias(this.hintAlias()) ? this.hintAlias() : ''));
+    const alias = this.screen() === 'hint' ? this.hintAlias() : this.initialAlias();
+    this.initialAlias.set(this.alias() || (validAlias(alias) ? alias : ''));
     this.hintAlias.set('');
     this.alert.set('');
     this.screen.set('account');
@@ -399,27 +410,60 @@ export class VaultDesktop {
   }
 
   completeChallenge(code: string | null) {
-    if (this.screen() === 'authenticator') this.answer?.(code);
+    if (this.screen() === 'device' && code !== null && this.deviceSending()) return;
+    if (this.screen() === 'authenticator' || this.screen() === 'device') this.answer?.(code);
   }
 
-  private promptCode(alias: string, signal: AbortSignal): Promise<string | null> {
+  resendSettled() { return this.pendingResend; }
+
+  resendDeviceCode() {
+    const action = this.resendAction;
+    if (this.destroyed || this.screen() !== 'device' || !this.answer || !action ||
+        this.deviceSending() || this.deviceSent()) return;
+    const request = this.resendRequest = new AbortController();
+    const current = () => this.resendRequest === request && !this.destroyed && !request.signal.aborted;
+    this.alert.set('');
+    this.deviceSending.set(true);
+    this.pendingResend = action(request.signal).then(() => {
+      if (!current()) return;
+      this.deviceSent.set(true);
+      this.alert.set('A replacement code is ready in the test fixture.');
+    }, () => {
+      if (current()) this.alert.set('Could not resend the verification code. Try again.');
+    }).finally(() => {
+      if (!current()) return;
+      this.resendRequest = undefined;
+      this.deviceSending.set(false);
+    });
+  }
+
+  private promptCode(alias: string, signal: AbortSignal, step: LoginStep, resend?: ResendCode): Promise<string | null> {
     if (signal.aborted || this.destroyed || this.answer) return Promise.resolve(null);
     this.initialAlias.set(alias);
     this.server.set('login');
     this.signupState.set('disabled');
-    this.screen.set('authenticator');
+    this.resendAction = resend;
+    this.screen.set(step);
     return new Promise(resolve => {
-      const finish = (code: string | null) => {
+      const finish = (code: string | null, expired = false) => {
         if (this.answer !== finish) return;
         this.answer = undefined;
+        this.resendAction = undefined;
+        this.resendRequest?.abort();
+        this.resendRequest = undefined;
+        this.deviceSending.set(false);
+        this.deviceSent.set(false);
         clearTimeout(deadline);
         signal.removeEventListener('abort', cancel);
-        if (!this.destroyed) this.screen.set('account');
+        if (!this.destroyed) {
+          this.alert.set('');
+          this.screen.set(expired && step === 'device' ? 'expired' : 'account');
+        }
         resolve(code);
       };
       const cancel = () => finish(null);
       this.answer = finish;
-      const deadline = setTimeout(cancel, 120_000);
+      const deadline = setTimeout(() => finish(null, true), 120_000);
       signal.addEventListener('abort', cancel, { once: true });
     });
   }
@@ -438,11 +482,13 @@ export class VaultDesktop {
       if (ticket) this.clearRegistration();
       const connection = this.connecting = new AbortController();
       let challenge: 'cancelled' | 'answered' | undefined;
+      let challengeStep: LoginStep | undefined;
       this.transact(async () => {
         try {
           const { profile, data } = await ServerAccount.connect(request.alias, request.password,
-            defaults, connection.signal, ticket, request.includeHint, async () => {
-              const code = await this.promptCode(request.alias, connection.signal);
+            defaults, connection.signal, ticket, request.includeHint, async (step, resend) => {
+              challengeStep = step;
+              const code = await this.promptCode(request.alias, connection.signal, step, resend);
               challenge = code === null ? 'cancelled' : 'answered';
               return connection.signal.aborted ? null : code;
             });
@@ -464,8 +510,15 @@ export class VaultDesktop {
           this.scheduleSync(profile);
         } catch (error) {
           if (!this.destroyed && challenge && !this.profile) {
-            this.alert.set(challenge === 'cancelled' ? 'Two-step login cancelled or expired. Sign in again.' :
-              'Could not finish two-step login. Sign in again.');
+            if (this.screen() === 'expired') return;
+            const registered = error instanceof RegisteredWithoutSession ? 'Account created. ' : '';
+            if (challengeStep === 'device') {
+              this.alert.set(registered + (challenge === 'cancelled' ? 'Device verification cancelled. Sign in again.' :
+                'Could not open the vault after entering the verification code. Sign in again.'));
+              return;
+            }
+            this.alert.set(registered + (challenge === 'cancelled' ? 'Two-step login cancelled or expired. Sign in again.' :
+              'Could not finish two-step login. Sign in again.'));
             return;
           }
           if (!this.destroyed && ticket && !this.profile) {
@@ -809,7 +862,7 @@ export class VaultDesktop {
   activity() {
     clearTimeout(this.timeout);
     const minutes = this.prefs().lockMinutes;
-    if (!this.destroyed && !['start', 'signup', 'account', 'hint', 'expired', 'authenticator'].includes(this.screen()) && minutes > 0) {
+    if (!this.destroyed && !['start', 'signup', 'account', 'hint', 'expired', 'authenticator', 'device'].includes(this.screen()) && minutes > 0) {
       this.timeout = setTimeout(() => this.profile ? this.lock() : this.end(), minutes * 60_000);
     }
   }
@@ -1107,7 +1160,7 @@ export class VaultDesktop {
   }
 
   escape() {
-    if (this.screen() === 'authenticator') { this.completeChallenge(null); return; }
+    if (this.screen() === 'authenticator' || this.screen() === 'device') { this.completeChallenge(null); return; }
     if (this.busy()) return;
     if (this.switchMenu()) { this.switchMenu.set(null); return; }
     switch (this.screen()) {

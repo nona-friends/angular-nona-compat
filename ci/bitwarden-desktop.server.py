@@ -13,6 +13,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from bitwarden_send_access import expire_grants, issue, redeem
@@ -532,10 +533,22 @@ def text_send(body, old):
     return row
 
 
+class DeviceChallenge(NamedTuple):
+    # The same account/device/deadline prefix as the Authenticator-only mode.
+    account_id: str
+    device: str
+    deadline: float
+    device_type: str | None
+    device_name: str | None
+    resent: bool = False
+    awaiting_authenticator: bool = False
+
+
 class Fixture(HTTPServer):
     account = None
     disable_user_registration = False
     authenticator = False
+    new_device = False
     _challenge = None
     _verification = None
     # One in-process receipt. No mail transport, address, message or HTTP reader.
@@ -556,22 +569,67 @@ class Fixture(HTTPServer):
         if pending and time.monotonic() >= pending[2]:
             self._verification = None
 
-    def authenticator_login(self, form, headers):
+    def resend_device_code(self, body, device):
+        self.service_actions()
+        pending = self._challenge
+        account = self.account
+        require(self.new_device and isinstance(pending, DeviceChallenge)
+                and pending.device == device and not pending.resent and not pending.awaiting_authenticator
+                and account and pending.account_id == account["profile"]["id"])
+        require(set(body) == {"email", "masterPasswordHash"} and body["email"] == account["profile"]["email"])
+        verifier = body["masterPasswordHash"]
+        require(isinstance(verifier, str) and verifier.isascii()
+                and secrets.compare_digest(verifier, account["verifier"]))
+        # Rotate the synthetic answer once. No delivery or deadline extension.
+        self._challenge = pending._replace(resent=True)
+        return 200, {}
+
+    def desktop_login(self, form, headers):
         # Spend any pending attempt before checking credentials, device or code.
         pending, self._challenge = self._challenge, None
         account = self.account
         device = form.get("deviceIdentifier", "")
+        allowed = LOGIN_FIELDS | AUTHENTICATOR_FIELDS
+        if self.new_device:
+            allowed.add("newDeviceOtp")
         if (not valid_login(account, form) or "username" not in form
                 or "Authorization" in headers or "Cookie" in headers or "Transfer-Encoding" in headers
                 or len(headers.get_all("Content-Length", [])) != 1
                 or len(headers.get_all("Content-Type", [])) != 1
                 or headers.get_content_type() != "application/x-www-form-urlencoded"
-                or not set(form) <= LOGIN_FIELDS | AUTHENTICATOR_FIELDS
+                or not set(form) <= allowed
                 or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", device)):
             return 400, INVALID_LOGIN
         binding = account["profile"]["id"], device
-        if AUTHENTICATOR_FIELDS.isdisjoint(form):
-            self._challenge = (*binding, time.monotonic() + CHALLENGE_SECONDS)
+        has_factor = not AUTHENTICATOR_FIELDS.isdisjoint(form)
+        if self.new_device:
+            if form["username"] != account["profile"]["email"]:
+                return 400, INVALID_LOGIN
+            metadata = form.get("deviceType"), form.get("deviceName")
+            if "newDeviceOtp" not in form:
+                # A duplicate first grant must not reset a rotated code or
+                # extend the deadline for the same pending login.
+                if has_factor or (pending and pending[:2] == binding and time.monotonic() < pending[2]):
+                    return 400, INVALID_LOGIN
+                self._challenge = DeviceChallenge(*binding, time.monotonic() + CHALLENGE_SECONDS, *metadata)
+                return 400, {
+                    "error": "invalid_grant", "ErrorModel": {"Message": "new device verification required"},
+                    "DeviceVerified": False,
+                }
+            if (not isinstance(pending, DeviceChallenge) or pending[:2] != binding
+                    or metadata != (pending.device_type, pending.device_name)
+                    or time.monotonic() >= pending.deadline or pending.awaiting_authenticator != has_factor):
+                return 400, INVALID_LOGIN
+            # Only these exact six ASCII digits are accepted at either step.
+            if form["newDeviceOtp"] != ("147258" if pending.resent else "369258"):
+                return 400, {"error": "invalid_grant", "error_description": "Invalid New Device OTP"}
+            if not self.authenticator:
+                return issue_session(account)
+
+        if not has_factor:
+            deadline = time.monotonic() + CHALLENGE_SECONDS
+            self._challenge = (pending._replace(awaiting_authenticator=True, deadline=deadline)
+                               if self.new_device else (*binding, deadline))
             return 400, {
                 "error": "invalid_grant", "error_description": "Two factor required.",
                 "TwoFactorProviders": ["0"], "TwoFactorProviders2": {"0": None},
@@ -696,9 +754,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise
             if form.get("grant_type") == "send_access":
                 return issue(account, form, self.headers)
-            if self.server.authenticator:
-                return self.server.authenticator_login(form, self.headers)
+            if self.server.new_device or self.server.authenticator:
+                return self.server.desktop_login(form, self.headers)
             return token(account, form)
+        if self.server.new_device and method == "POST" and path == "/api/accounts/resend-new-device-otp":
+            # Each fixture sign-in uses a fresh device ID. A cancelled HTTP request
+            # must not rotate a later login's code for the same synthetic account.
+            require("Authorization" not in self.headers and "Cookie" not in self.headers
+                    and "Transfer-Encoding" not in self.headers
+                    and len(self.headers.get_all("X-Test-Device", [])) == 1
+                    and len(self.headers.get_all("Content-Length", [])) == 1
+                    and len(self.headers.get_all("Content-Type", [])) == 1
+                    and self.headers.get_content_type() == "application/json")
+            return self.server.resend_device_code(self.body(), self.headers["X-Test-Device"])
         if method == "POST" and path == "/api/sends/access":
             return redeem(account, self.headers)
         if method == "POST" and path == "/api/accounts/password-hint":
@@ -796,9 +864,11 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--authenticator", action="store_true")
+    parser.add_argument("--new-device", action="store_true")
     args = parser.parse_args()
     with Fixture(("127.0.0.1", 0), Handler) as server:
         server.authenticator = args.authenticator
+        server.new_device = args.new_device
         print(server.server_port, flush=True)
         try:
             server.serve_forever()

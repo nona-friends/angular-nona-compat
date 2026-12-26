@@ -6,7 +6,7 @@ import {
   type OrganizationId, type UnsignedSharedKey, type Collection, type CollectionId,
 } from '@bitwarden/sdk-internal';
 import { cancelRequests, deleteFolder, passwordLogin, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
-import { authenticatorFields, type PromptCode } from './two-factor.js';
+import { loginFields, type PromptCode } from './two-factor.js';
 import { toCipherView, fromCipherView } from './cipher-map.js';
 import type { Folder, VaultItem } from './model.js';
 import { SdkRepository, type VaultData } from './profile.js';
@@ -176,7 +176,7 @@ export class ServerAccount {
         throw Error('Unexpected prelogin parameters');
       }
       const { Authenticated: session } = await passwordLogin(this.origin, this.device.deviceIdentifier, signal,
-        payload => { this.active(); return authenticatorFields(payload, prompt); },
+        (payload, resend) => { this.active(); return loginFields(payload, prompt, resend); },
         () => login.login_via_password({
           loginRequest: { clientId: 'desktop', device: this.device }, email, password, preloginResponse,
         }));

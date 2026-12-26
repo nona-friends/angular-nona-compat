@@ -76,6 +76,23 @@ Acceptance requires the SDK control and ELF to emit the same markers,
 followed by the full Desktop scenario in clean Ubuntu. Increasing a
 timeout or obtaining a successful compiler exit alone cannot establish this.
 
+## Timed inputs from the published compiler
+
+The [next Ubuntu run](https://github.com/nona-friends/angular-nona-compat/actions/runs/51947511492)
+recorded checkout `a7739572d9c3fa07d7dd51872069174a91c965e3`.
+Both controls passed before the self-hosted 0.38.0 compiler started.
+The outer time measurement covers the build script, including the download.
+Each compile command hit its own 900-second deadline and returned 124.
+
+| Job | Input bytes | Input SHA-256 | Wall time (s) | Peak RSS (KiB) |
+| --- | ---: | --- | ---: | ---: |
+| [SDK](https://github.com/nona-friends/angular-nona-compat/actions/runs/51947511492/job/160611695677) | 31827436 | `f9fa873c6d78bc473b7f8bbf9553a0495c790f9198f78495a6db4dad552af8cd` | 900.94 | 565476 |
+| [Desktop](https://github.com/nona-friends/angular-nona-compat/actions/runs/51947511492/job/160611695978) | 32753464 | `aa58d068f9f974c0ad1ff4bc08487fad1fdadd2b9ed303b23069712313d27fdd` | 901.11 | 604296 |
+
+The cutoff was at 18:03:33 UTC and 18:08:46 UTC on 2026-12-26 respectively.
+Neither job recorded the active compiler phase or a verified ELF. These
+figures describe only the historical inputs in the table.
+
 ## Current experiment
 
 Use the [build instructions](../README.md#build) and the

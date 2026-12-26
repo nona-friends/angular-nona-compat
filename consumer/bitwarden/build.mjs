@@ -9,7 +9,10 @@ const consumer = fileURLToPath(new URL('./', import.meta.url))
 const root = resolve(consumer, '../..')
 const checkout = resolve(process.argv[2] ?? '../bitwarden-upstream')
 const npm = process.env.npm_execpath
-if (!npm) throw Error('Use npm run build:bitwarden -- <checkout> [--elf]')
+const formOnly = process.argv[3] === '--form-only'
+if (!npm || process.argv.length > 4 || (process.argv[3] && !formOnly && process.argv[3] !== '--elf')) {
+  throw Error('Use npm run build:bitwarden -- <checkout> [--elf | --form-only]')
+}
 const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { maxBuffer: 16 * 1024 * 1024 })
 if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
   throw Error('Expected bitwarden/clients at ' + revision)
@@ -59,11 +62,16 @@ for (const file of ['import-ciphers.request.ts', 'import-organization-ciphers.re
   modules['libs/common/src/models/request/' + file] = 'upstream/common/models/request/' + file
 }
 for (const file of ['enums/authentication-status.ts', 'account-switcher/default-account-switcher.service.ts',
+  'models/response/identity-device-verification.response.ts',
   'enums/two-factor-provider-type.ts', 'models/response/identity-two-factor.response.ts',
   'models/response/master-password-policy.response.ts', 'models/request/identity-token/token-two-factor.request.ts',
   'account-switcher/account-switcher.service.ts', 'account-switcher/account-switcher-entries.type.ts',
   'account-switcher/account-switcher-entry.type.ts', 'account-switcher/active-account-resolution.type.ts']) {
   modules['libs/common/src/auth/' + file] = 'upstream/common/auth/' + file
+}
+for (const file of ['new-device-verification.component.html', 'new-device-verification-component.service.ts',
+  'default-new-device-verification-component.service.ts']) {
+  modules['libs/auth/src/angular/new-device-verification/' + file] = 'upstream/new-device-verification/' + file
 }
 for (const file of ['data/default-passphrase-boundaries.ts', 'data/default-password-boundaries.ts',
   'engine/email-calculator.ts', 'engine/data.ts', 'engine/types.ts']) {
@@ -80,9 +88,20 @@ for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'i
   modules['libs/components/src/' + file] = 'upstream/components/' + file
 }
 
-const output = resolve(root, 'out/bitwarden')
+// Keep the small Forms check independent of the SDK and the full Desktop build.
+// The selected sources use exactly the same paths, templates and pins.
+if (formOnly) {
+  for (const [path, dest] of Object.entries(modules)) {
+    if (!['upstream/ui-common/', 'upstream/components/anon-layout/', 'upstream/new-device-verification/',
+      'upstream/common/platform/abstractions/i18n.service.ts',
+      'upstream/common/platform/abstractions/translation.service.ts'].some(prefix => dest.startsWith(prefix))) {
+      delete modules[path]
+    }
+  }
+}
+const output = resolve(root, formOnly ? 'out/bitwarden-form' : 'out/bitwarden')
 await mkdir(output, { recursive: true })
-for (const artifact of ['desktop', 'desktop.js', 'witness.js', 'upstream.json', 'consumer-lock.json', 'SHA256SUMS']) {
+for (const artifact of ['desktop', 'desktop.js', 'witness.js', 'form.js', 'upstream.json', 'consumer-lock.json', 'SHA256SUMS']) {
   await rm(resolve(output, artifact), { force: true })
 }
 const project = await mkdtemp(resolve(output, 'consumer-'))
@@ -114,16 +133,45 @@ async function compile() {
     peerDependencies: { rxjs: '^6.5.3 || ^7.4.0', '@angular/core': angular },
     engines: { node: '^20.19.0 || ^22.12.0 || >=24.0.0' },
   }
+  // Forms declares a platform-browser peer. Pin that package for npm
+  // resolution only. Both entry points reject any linked browser module.
+  const browser = '@angular/platform-browser'
+  const forms = '@angular/forms'
+  const common = lock.packages['node_modules/@angular/common']
+  for (const name of [browser, forms]) {
+    if (lock.packages['node_modules/' + name]) throw Error('Review Forms pin')
+  }
+  manifest.devDependencies[browser] = angular
+  lock.packages[''].devDependencies[browser] = angular
+  lock.packages['node_modules/' + browser] = {
+    version: angular, resolved: 'https://registry.npmjs.org/@angular/platform-browser/-/platform-browser-21.2.27.tgz',
+    integrity: 'sha512-SqZI13zQ4eWrbRK5auhhXXBwlODKZ3B2e7tSYIEWFAFMdbWz6zYZlO8fRTY6euRwANtWsw5Y9IUm+mGTA3xoOQ==',
+    license: 'MIT', dependencies: common.dependencies, engines: common.engines,
+    peerDependencies: { '@angular/animations': angular, '@angular/core': angular, '@angular/common': angular },
+    peerDependenciesMeta: { '@angular/animations': {optional: true} },
+  }
+  manifest.dependencies[forms] = angular
+  lock.packages[''].dependencies[forms] = angular
+  lock.packages['node_modules/' + forms] = {
+    version: angular, resolved: 'https://registry.npmjs.org/@angular/forms/-/forms-21.2.27.tgz',
+    integrity: 'sha512-6WujwwHR9KEZGp0eUyv/FXP2Ep03IDRF8g6npL60Omix5vYM+EUZFYJIvOhDDuCty95Nlu3QKex2XGYKwZinGA==',
+    license: 'MIT', dependencies: { tslib: '^2.3.0', '@standard-schema/spec': '^1.0.0' }, engines: common.engines,
+    peerDependencies: { ...common.peerDependencies, '@angular/common': angular, [browser]: angular },
+  }
+  const spec = 'node_modules/@standard-schema/spec'
+  if (upstream[spec]?.version !== '1.1.0' || !upstream[spec].integrity || lock.packages[spec]) throw Error('Review schema pin')
+  lock.packages[spec] = upstream[spec]
   const sdk = 'node_modules/@bitwarden/sdk-internal'
-  const dependencies = {
+  const dependencies = formOnly ? {} : {
     '@bitwarden/sdk-internal': '0.2.0-main.1389',
     '@noble/hashes': '1.8.0',
     lunr: '2.3.9', '@types/lunr': '2.3.7',
     papaparse: '5.7.0', '@types/papaparse': '5.5.2',
   }
   const packages = Object.keys(dependencies).map(name => 'node_modules/' + name)
-  for (const name of [...packages, sdk + '/node_modules/type-fest', 'node_modules/tagged-tag',
-    'node_modules/@types/node', 'node_modules/@types/node/node_modules/undici-types']) {
+  if (!formOnly) packages.push(sdk + '/node_modules/type-fest', 'node_modules/tagged-tag',
+    'node_modules/@types/node', 'node_modules/@types/node/node_modules/undici-types')
+  for (const name of packages) {
     if (!upstream[name].integrity || lock.packages[name]) throw Error('Cannot pin ' + name)
     lock.packages[name] = upstream[name]
   }
@@ -138,22 +186,34 @@ async function compile() {
   await writeFile(resolve(project, 'package-lock.json'), JSON.stringify(lock))
   runNpm(['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', '--offline'], project)
   runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], project)
-  const installed = resolve(project, sdk)
-  await adaptViews(installed, true)
-  // Use the upstream standalone parser. The main entry also imports Node's streams.
-  const papaPath = resolve(project, 'node_modules/papaparse/package.json')
-  const papa = JSON.parse(await readFile(papaPath, 'utf8'))
-  if (papa.browser !== 'papaparse.min.js') throw Error('Unexpected standalone CSV parser')
-  await writeFile(papaPath, JSON.stringify({ ...papa, main: papa.browser }))
-  await copyFile(resolve(installed, 'LICENSE'), resolve(output, 'LICENSE_sdk.txt'))
-  await copyFile(resolve(installed, 'VERSION'), resolve(output, 'sdk-revision.txt'))
-  await cp(resolve(consumer, 'src'), resolve(project, 'src'), {
-    recursive: true,
-    async filter(path) {
-      if ((await lstat(path)).isSymbolicLink()) throw Error('Unexpected symlink in Desktop source')
-      return true
+  if (formOnly) {
+    const src = resolve(project, 'src')
+    await mkdir(src)
+    for (const file of ['tsconfig.json', 'ui-common.ts', 'auth-layout.ts', 'authenticator.ts',
+      'authenticator.html', 'device-verification.ts']) {
+      const path = resolve(consumer, 'src', file)
+      if (!(await lstat(path)).isFile()) throw Error('Expected a Desktop source file')
+      await copyFile(path, resolve(src, file))
     }
-  })
+    await copyFile(resolve(consumer, 'form-host.ts'), resolve(src, 'form-host.ts'))
+  } else {
+    const installed = resolve(project, sdk)
+    await adaptViews(installed, true)
+    // Use the upstream standalone parser. The main entry also imports Node's streams.
+    const papaPath = resolve(project, 'node_modules/papaparse/package.json')
+    const papa = JSON.parse(await readFile(papaPath, 'utf8'))
+    if (papa.browser !== 'papaparse.min.js') throw Error('Unexpected standalone CSV parser')
+    await writeFile(papaPath, JSON.stringify({ ...papa, main: papa.browser }))
+    await copyFile(resolve(installed, 'LICENSE'), resolve(output, 'LICENSE_sdk.txt'))
+    await copyFile(resolve(installed, 'VERSION'), resolve(output, 'sdk-revision.txt'))
+    await cp(resolve(consumer, 'src'), resolve(project, 'src'), {
+      recursive: true,
+      async filter(path) {
+        if ((await lstat(path)).isSymbolicLink()) throw Error('Unexpected symlink in Desktop source')
+        return true
+      }
+    })
+  }
   for (const [path, target] of Object.entries(modules)) {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
@@ -202,9 +262,9 @@ async function compile() {
   }
   for (const [name, path] of Object.entries({
     angular: '@angular/core/LICENSE', angular_common: '@angular/common/LICENSE',
+    angular_forms: '@angular/forms/LICENSE',
     rxjs: 'rxjs/LICENSE.txt', tslib: 'tslib/LICENSE.txt',
-    noble_hashes: '@noble/hashes/LICENSE',
-    lunr: 'lunr/LICENSE', papaparse: 'papaparse/LICENSE',
+    ...(formOnly ? {} : { noble_hashes: '@noble/hashes/LICENSE', lunr: 'lunr/LICENSE', papaparse: 'papaparse/LICENSE' }),
   })) {
     await copyFile(resolve(project, 'node_modules', path), resolve(output, 'LICENSE_' + name + '.txt'))
   }
@@ -213,9 +273,12 @@ async function compile() {
       '21', 'src', entry, resolve(output, name), '--workspace', '--compact', '--no-platform-browser', ...flags],
     { cwd: project, stdio: 'inherit' })
   }
-  build('witness.ts', 'witness.js')
-  build('main.ts', 'desktop.js')
-  if (process.argv.includes('--elf')) build('main.ts', 'desktop', ['--elf'])
+  if (formOnly) build('form-host.ts', 'form.js')
+  else {
+    build('witness.ts', 'witness.js')
+    build('main.ts', 'desktop.js')
+    if (process.argv[3] === '--elf') build('main.ts', 'desktop', ['--elf'])
+  }
   await writeFile(resolve(output, 'upstream.json'), JSON.stringify({ revision, modules }, null, 2) + '\n')
   await copyFile(resolve(project, 'package-lock.json'), resolve(output, 'consumer-lock.json'))
 }

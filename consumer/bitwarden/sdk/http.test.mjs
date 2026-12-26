@@ -46,8 +46,120 @@ try {
   assert.equal(prompts, 1)
   assert.equal(repeats, 1)
   assert.equal(posts, 7)
+  await deviceVerification()
 } finally {
   globalThis.fetch = originalFetch
   delete process.env.NONA_BITWARDEN_TEST_PORT
 }
 console.log('PASS delayed response isolation, duplicate device refusal, one retry and cleanup after failure')
+
+async function deviceVerification() {
+  const resendUrl = origin + '/api/accounts/resend-new-device-otp'
+  const direct = () => sdkFetch(new SdkRequest(resendUrl, {method:'POST', body:'{}'}))
+  const email = 'transport-test@example.invalid'
+  const verifier = 'A'.repeat(41) + '+/='
+  const identity = form + '&username=' + encodeURIComponent(email) + '&password=' + encodeURIComponent(verifier)
+  const otp = 'newDeviceOtp=147258'
+  const verify = {error:'invalid_grant', DeviceVerified:false, ErrorModel:{Message:'new device verification required'}}
+  const mfa = {error:'invalid_grant', error_description:'Two factor required.',
+    TwoFactorProviders:['0'], TwoFactorProviders2:{0:null}}
+  let tokenPosts = 0, resends = 0, steps = 0, resendReply, oldResend
+  let tokenReply = (body, index) => {
+    assert.ok(index <= 3 && body === [identity, identity + '&' + otp, identity + '&' + otp + '&' + fields][index - 1])
+    // Repeat the MFA challenge even after the answer. There must be no fourth POST.
+    return index === 1 ? verify : mfa
+  }
+  globalThis.fetch = async (url, init) => {
+    assert.ok(init.method === 'POST' && init.redirect === 'error')
+    if (url === resendUrl) {
+      resends++
+      const headers = new Headers(init.headers)
+      assert.ok(!headers.has('authorization') && !headers.has('cookie') &&
+        headers.get('content-type') === 'application/json' && headers.get('x-test-device') === device)
+      const data = JSON.parse(init.body)
+      assert.ok(Object.keys(data).length === 2 && data.email === email && data.masterPasswordHash === verifier)
+      return resendReply.promise
+    }
+    assert.ok(url === origin + '/identity/connect/token')
+    return Response.json(tokenReply(init.body, ++tokenPosts), {status:400})
+  }
+  const run = (prompt, body = identity) => passwordLogin(origin, device, signal, prompt, () => send(body))
+  await assert.rejects(direct(), /isolated test endpoint/)
+  resendReply = Promise.withResolvers()
+  const result = await run(async (payload, resend) => {
+    if (++steps === 1) {
+      assert.ok(payload.DeviceVerified === false && typeof resend === 'function')
+      oldResend = resend
+      await assert.rejects(direct(), /isolated test endpoint/)
+      const first = resend(signal)
+      const parallel = assert.rejects(resend(signal), /No pending device code/)
+      resendReply.resolve(Response.json({}))
+      await Promise.all([first, parallel])
+      await assert.rejects(resend(signal), /No pending device code/)
+      return otp
+    }
+    assert.ok(steps === 2 && payload.TwoFactorProviders2 && !resend)
+    await assert.rejects(oldResend(signal), /No pending device code/)
+    return fields
+  })
+  assert.ok(result.status === 400 && steps === 2 && tokenPosts === 3 && resends === 1)
+  await assert.rejects(oldResend(signal), /No pending device code/)
+
+  tokenReply = () => verify
+  steps = tokenPosts = 0
+  await run(async (_, resend) => {
+    steps++
+    assert.ok(typeof resend === 'function')
+    await assert.rejects(oldResend(signal), /No pending device code/)
+    return otp
+  })
+  assert.ok(steps === 1 && tokenPosts === 2)
+  for (const invalid of [fields, otp + '&' + fields, otp + '&' + otp, 'newDeviceOtp=12345', [otp]]) {
+    tokenPosts = 0
+    await run(() => invalid)
+    assert.equal(tokenPosts, 1)
+  }
+  for (const prefilled of [otp, fields]) {
+    tokenPosts = 0
+    await run(() => assert.fail('Prompted on a prefilled form'), identity + '&' + prefilled)
+    assert.equal(tokenPosts, 1)
+  }
+  console.log('PASS bounded device then MFA, repeated challenge, direct, concurrent and duplicate resend refusal')
+
+  // Only the SDK password form may supply the two fields for the anonymous resend.
+  for (const malformed of [form, identity + '&username=duplicate', identity + '&password=duplicate',
+    identity + '&%75sername=duplicate', identity + '&%70assword=duplicate',
+    identity.replace('example.invalid', 'other.invalid'), identity.replace('%2B', '+'),
+    identity.replace('%3D', ''), identity.replace('%40', '%ZZ')]) {
+    let checked = false
+    await run(async (_, resend) => {
+      await assert.rejects(resend(signal), /Invalid login form|Invalid test identity|URI malformed/)
+      checked = true
+      return null
+    }, malformed)
+    assert.ok(checked && resends === 1)
+  }
+  const login = new AbortController()
+  tokenPosts = 0
+  await passwordLogin(origin, device, login.signal, async (_, resend) => {
+    login.abort()
+    await assert.rejects(resend(signal), /No pending device code/)
+    return otp
+  }, () => send(identity))
+  assert.ok(tokenPosts === 1 && resends === 1)
+  // A late successful response must neither authorize another POST nor
+  // reopen a callback belonging to a completed password login.
+  resendReply = Promise.withResolvers()
+  tokenPosts = 0
+  let pending
+  await run((_, resend) => {
+    oldResend = resend
+    pending = resend(signal)
+    return otp
+  })
+  resendReply.resolve(Response.json({}))
+  await assert.rejects(pending, /Expired device login/)
+  await assert.rejects(oldResend(signal), /No pending device code/)
+  assert.ok(tokenPosts === 1 && resends === 2)
+  console.log('PASS invalid resend form and late response after closing the device prompt')
+}
