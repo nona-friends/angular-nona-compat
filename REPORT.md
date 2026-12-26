@@ -1,5 +1,31 @@
 # Verification
 
+## v0.2.0 release checks
+
+The release candidate reuses the five compiler rows below. The versioned
+package now includes the typed controls, workspace builder and the
+enhanced native renderer. The independent ticket workspace installed a
+fresh archive, repeated the install offline and compiled its Angular
+18.2.14 template on Windows with no platform-browser input. The package
+SHA-512 matched its lockfile. The separate Taiga 4.76.0 logical test
+linked 49 libraries, including platform-browser, and passed selection,
+save, reopening and cleanup. The tests used Node 22.22.3 for the build.
+
+The release validator checks all 27 package entries against the checkout,
+the tag version, the archive integrity recorded by each installed workspace
+and the hashes of the two accepted ELF files. Its corruption tests use
+synthetic receipts. They do not establish native execution.
+
+Use the published `test-report.json` and `build-manifest.json` to find the
+exact release commit and GitHub Actions run. That run must pass the AOT
+and GTK matrices for 18–22, both workspace sizes, the independent consumer
+and the Taiga UI job. `native-evidence.tar.gz` contains the workspace
+observations, external consumer results and the Angular 21 command probe
+logs. Native window tests use X11 under Xvfb. No Wayland run is claimed.
+
+The sections below record earlier development runs. Their results and
+hashes apply only to the revisions named in each section.
+
 ## Build and Node witness
 
 Observed on Windows with Node 22.22.3, using the local two-CPU BelowNormal

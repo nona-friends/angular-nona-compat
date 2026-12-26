@@ -1,7 +1,7 @@
-name: Release v0.1.0
+name: Release v0.2.0
 on:
   push:
-    tags: ['v0.1.0']
+    tags: ['v0.2.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,8 +19,10 @@ jobs:
     uses: ./.github/workflows/desk-acceptance.yml
   consumer:
     uses: ./.github/workflows/consumer.yml
+  taiga:
+    uses: ./.github/workflows/taiga.yml
   assemble:
-    needs: [runtime, native, desk, workspace, consumer]
+    needs: [runtime, native, desk, workspace, consumer, taiga]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,20 +40,39 @@ jobs:
         with:
           name: angular-external-consumer-native
           path: verified/consumer
+      - uses: actions/download-artifact@v4
+        with:
+          name: angular-command-probe-receipts
+          path: verified/commands
+      - uses: actions/checkout@v4
+        with:
+          repository: nona-friends/nona
+          ref: 3a785121c27273241c9b92d2efe42c8dbde96958
+          path: out/nona-v038
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /LICENSE
+            /THIRD_PARTY_NOTICES.md
       - name: Prepare release package and test receipts
         run: |
           node ci/assemble-release.test.mjs angular
           mkdir -p release
           npm pack --pack-destination release
+          npm ci --prefix matrix/18 --omit=dev --ignore-scripts --no-audit --no-fund
+          bash ci/release-notices.sh out/nona-v038
+          grep -Fx 'stage=complete' verified/commands/status.txt
+          grep -Fx 'exit=0' verified/commands/status.txt
+          cmp verified/commands/node.log verified/commands/elf.log
           tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe --exclude=consumer-native -C verified .
           node ci/assemble-release.mjs angular
           (cd release && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: release-angular-v0.1.0
+          name: release-angular-v0.2.0
           path: release/
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0'
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.2.0'
     needs: assemble
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -63,7 +84,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: release-angular-v0.1.0
+          name: release-angular-v0.2.0
           path: release
       - name: Publish the verified release and verify downloaded assets
         env:
@@ -72,8 +93,10 @@ jobs:
         run: |
           test "$(git rev-parse "$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
           (cd release && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md
-          gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,url --jq 'if .isDraft or .tagName != "v0.1.0" then error("Invalid release") else .url end'
+          sed '/^# v0\.1\.0 /,$d' CHANGELOG.md > out-notes.md
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file out-notes.md
+          gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,url --jq 'if .isDraft or .tagName != "v0.2.0" then error("Invalid release") else .url end'
           mkdir published
           gh release download "$GITHUB_REF_NAME" --dir published
+          cmp release/SHA256SUMS published/SHA256SUMS
           (cd published && sha256sum -c SHA256SUMS)
