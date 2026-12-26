@@ -250,7 +250,12 @@ function scenarioMap() {
       [logical('PASS Desktop navigation and header projection'), profile('PASS offline sidebar switcher projection'),
         server('PASS server list keeps sync and lock')],
       [gtk('click("Hide navigation")'), gtk('click("Show navigation")'), gtk('Verified X11 navigation right edge')]),
-    'desktop.avatar': missing('Account avatar rendering and profile images.'),
+    'desktop.avatar': partial(
+      'Display initials, background and contrasting text for offline aliases in the local account switcher.',
+      'No remote images, custom profile colors, full names or international names beyond the restricted alias alphabet.',
+      [source('avatar.ts', 'export class AvatarComponent'), link('consumer/bitwarden/build.mjs', 'function avatarMethod(')],
+      [link('consumer/bitwarden/switcher.test.mjs', 'PASS native Desktop initials and contrast across account switch, lock and forget')],
+      [gtk('Verified GTK initials for two offline accounts and removal')]),
     'settings.default': partial(
       'Open the first page from the upstream page registry and show Security first in the native navigation.',
       'No browser Router, address history, rollout service or deep linking.',

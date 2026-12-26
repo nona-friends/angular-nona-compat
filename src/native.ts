@@ -1,4 +1,6 @@
-import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, InjectionToken, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
+import { Component, InjectionToken, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
+import { NButton, NColumn, NInput, NText } from './controls.js';
+export { NButton, NColumn, NInput, NRow, NText, type NativeTextAlign, type NativeWidth } from './controls.js';
 import { createNativeApplication } from './runtime.js';
 import { configurePlatform, scheduling } from './scheduling.js';
 import { TreeNode, TreeRenderer } from './tree.js';
@@ -25,22 +27,20 @@ function validateClipboardText(text: string) {
   }
 }
 
-@Directive({selector: '[nativeControl]', standalone: true})
-class NativeControl {}
-
 @Component({
-  standalone: true, selector: 'native-demo', imports: [NativeControl], schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  standalone: true, selector: 'native-demo', imports: [NButton, NColumn, NInput, NText],
   host: {'[hidden]': 'hidden()'},
   template: `
-    <n-column nativeControl [padding]="16" [gap]="12">
-      <n-text nativeControl>Количество: {{ count() }}</n-text>
-      <n-button nativeControl (click)="add()">Добавить</n-button>
-      <n-input nativeControl [value]="query()" placeholder="Поиск"
-        (input)="search($any($event.target).value)"></n-input>
+    <n-column [padding]="16" [gap]="12">
+      <n-text>Количество: {{ count() }}</n-text>
+      <n-button (click)="add()">Добавить</n-button>
+      <n-input [(value)]="query" placeholder="Поиск" />
       @for (name of visible(); track name) {
-        <n-text nativeControl>{{name}}</n-text>
+        <n-text>{{name}}</n-text>
+      } @empty {
+        <n-text>Ничего не найдено</n-text>
       }
-      <n-button nativeControl (click)="reverse()">Порядок</n-button>
+      <n-button (click)="reverse()">Порядок</n-button>
     </n-column>
   `
 })
@@ -54,7 +54,6 @@ export class NativeDemo {
   visible() {
     return this.names().filter(name => name.toLowerCase().includes(this.query().trim().toLowerCase()));
   }
-  search(value: string) { this.query.set(value); }
   reverse() { this.names.update(names => [...names].reverse()); }
   ngOnDestroy() { console.log('closed', this.count()); }
 }

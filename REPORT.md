@@ -225,6 +225,53 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Typed native components and local profile badges
+
+The [installed consumer](consumer.test.mjs) imports NColumn, NRow, NText,
+NButton and NInput directly. Its standalone template has no application
+marker directive or schema override. NInput uses Angular's string model,
+with the renderer directive confined to its internal entry. A separate
+empty-state label displays the placeholder below that entry.
+
+The following checks ran on Windows using Node and the controlled GUI.
+Each row installed a package archive, repeated installation offline,
+rebuilt an external template, exercised two-way Cyrillic editing and
+rejected a numeric NInput value during AOT. Each checked disabled
+controls, retained focus, text color and dimension resets, disposal and
+stale events. These results describe the logical renderer.
+
+| Angular | Strict AOT and installed controls | New X11 checks |
+| --- | --- | --- |
+| 18.2.14 | PASS | Pending |
+| 19.2.25 | PASS | Pending counter |
+| 20.3.36 | PASS | Pending counter |
+| 21.2.27 | PASS | Pending counter and Desktop |
+| 22.3.3 | PASS | Pending counter |
+
+The [X11 consumer](ci/consumer-desktop.sh) on Angular 18 checks the
+two input bounds before and after clearing, selection and caret around a
+neighboring update, and the edit count across a programmatic write.
+The [counter](ci/native-desktop.sh) exercises ten clicks and shutdown
+on every major. The earlier native runs below predate these components.
+
+The final layout gives each typed input a share of the row independently
+of the empty-state hint. The width assertions passed on 20 and 21 in the
+installed test and on 18, 19 and 22 in a targeted repeat with the new
+package archive and their previously installed compiler dependencies.
+The Taiga UI 4.76.0 consumer on Angular 18 also passed its logical test
+of hints, alerts, selection, saving, reopening and cleanup. Its bundle
+linked 49 libraries and includes platform-browser. The Desktop consumer
+passes a separate runtime import prohibition for both bundles.
+
+The [offline profile test](consumer/bitwarden/switcher.test.mjs) used the
+installed Desktop build and two synthetic encrypted profiles in memory.
+It checked the initials and foreground and background colors computed
+from each alias, switching and locking, independent PIN budgets, removal
+of a badge and retention of the associated profile file contents. No
+remote images or real identities were used. The static inventory now maps
+37 of 47 Desktop components, 41 of 79 routes and 13 of 19 external targets
+to partial equivalents. The GTK badge scenario awaits hosted execution.
+
 ## Device history on the isolated server
 
 The installed Angular 21.2.27 build linked six libraries for both entry

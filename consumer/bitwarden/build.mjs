@@ -19,6 +19,8 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 }
 
 const modules = {
+  'apps/desktop/src/app/components/avatar.component.ts': 'upstream/avatar/initials.ts',
+  'libs/common/src/platform/misc/utils.ts': 'upstream/avatar/colors.ts',
   'apps/desktop/src/locales/en/messages.json': 'upstream/locales/en.ts',
   'apps/desktop/src/locales/ru/messages.json': 'upstream/locales/ru.ts',
   'apps/desktop/src/app/accounts/settings/general/appearance-settings-section.component.ts': 'upstream/settings/general/appearance.ts',
@@ -138,6 +140,17 @@ try {
   await rm(project, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
 }
 
+// Extract just the portable methods from the pinned classes, stopping at a
+// method-level brace. Fail on moved or ambiguous declarations.
+function avatarMethod(text, signature) {
+  const start = text.indexOf(signature)
+  const end = text.indexOf('\n  }', start)
+  if (start < 0 || start !== text.lastIndexOf(signature) || end <= start) {
+    throw Error('Review Desktop avatar method ' + signature)
+  }
+  return text.slice(start, end + 4) + '\n'
+}
+
 async function compile() {
   const runNpm = (args, cwd) => execFileSync(process.execPath, [npm, ...args], { cwd, encoding: 'utf8' })
   const [archive] = JSON.parse(runNpm(['pack', '--json', '--pack-destination', project], root))
@@ -248,6 +261,46 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (target === 'upstream/avatar/initials.ts') {
+      // Local aliases contain no spaces or emoji. Retain Desktop's original
+      // single-word fallback without importing its image renderer.
+      const text = source.toString('utf8')
+      const letters = avatarMethod(text, '  private getFirstLetters(')
+      const substring = avatarMethod(text, '  private unicodeSafeSubstring(')
+      const start = text.indexOf('    const upperCaseText = this.text?.toUpperCase() ?? "";')
+      const end = text.indexOf('    // If the chars contain an emoji,', start)
+      const choose = text.slice(start, end)
+      if (start < 0 || end <= start || !text.includes('private svgCharCount = 2;') ||
+          !choose.includes('this.getFirstLetters(upperCaseText, this.svgCharCount)') ||
+          !choose.includes('this.unicodeSafeSubstring(upperCaseText, this.svgCharCount)') ||
+          !letters.includes('return null;') || !substring.includes('str.match(/./gu)') ||
+          !text.includes('Utils.stringToColor(this.id.toString())') ||
+          !text.includes('Utils.pickTextColorBasedOnBgColor(color, 135, true)')) {
+        throw Error('Review Desktop avatar initials and contrast')
+      }
+      source = '// Bitwarden GPL-3.0. Modified for Nona on 2026-12-26. Initials for local aliases only.\n' +
+        'export class DesktopInitials {\n  static readonly contrastThreshold = 135;\n' +
+        '  static from(text: string) {\n    let chars: string | null;\n' +
+        choose.replace('this.text?', 'text?').replaceAll('this.svgCharCount', '2') +
+        '    return chars;\n  }\n' +
+        letters.replace('private ', 'private static ').replace('): string {', '): string | null {') +
+        substring.replace('private ', 'private static ') + '}\n'
+    }
+    if (target === 'upstream/avatar/colors.ts') {
+      const text = source.toString('utf8')
+      const contrast = avatarMethod(text, '  static pickTextColorBasedOnBgColor(')
+        .replace(', svgTextFill = false', '')
+        .replace('svgTextFill ? "black" : "black !important"', '"#000000"')
+        .replace('svgTextFill ? "white" : "white !important"', '"#FFFFFF"')
+      const color = avatarMethod(text, '  static stringToColor(')
+      if (contrast.includes('svgTextFill') || !contrast.includes('> threshold ? blackColor : whiteColor;') ||
+          !contrast.includes('"#000000"') || !contrast.includes('"#FFFFFF"') ||
+          !color.includes('str.charCodeAt(i)') || !color.includes('return color;')) {
+        throw Error('Review Desktop avatar colors')
+      }
+      source = '// Bitwarden GPL-3.0. Modified for Nona on 2026-12-26. Return native hex text colors.\n' +
+        'export class AvatarColors {\n' + contrast + color + '}\n'
+    }
     if (target === 'upstream/devices/device-management.component.ts') {
       // Keep the exact data contract for the shared item list and sorting
       // functions. The message bus and login approval dialog are unavailable.

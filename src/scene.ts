@@ -83,17 +83,55 @@ function layoutWidth(node: TreeNode): number | 'auto' | 'fill' {
   const bound = node.properties.has('width');
   const value = bound ? node.properties.get('width') : node.attributes.get('width');
   // Updates merge into the retained element, so dropping a binding needs an explicit reset.
-  if (value == null || value === 'auto') return 'auto';
+  if (value == null) return node.name === 'n-text' ? 'fill' : 'auto';
+  if (value === 'auto') return 'auto';
   if (value === 'fill') return 'fill';
   const pixels = !bound && typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : value;
   if (typeof pixels === 'number' && Number.isFinite(pixels) && pixels >= 0 && pixels <= 1048576) return pixels;
   throw new RangeError(node.name + ' width requires a number from 0 to 1048576 logical pixels, "auto" or "fill"');
 }
+function nativeSize(node: TreeNode, key: string, fallback: number, positive = false) {
+  const value = node.properties.has(key) ? node.properties.get(key) : node.attributes.get(key);
+  if (value == null) return fallback;
+  const size = !node.properties.has(key) && typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)
+    ? Number(value) : value;
+  if (typeof size === 'number' && Number.isFinite(size) && size <= 1048576 && (positive ? size > 0 : size >= 0)) {
+    return size;
+  }
+  throw new RangeError(node.name + ' ' + key + ' requires a finite ' +
+    (positive ? 'positive' : 'non-negative') + ' value up to 1048576 logical pixels');
+}
+
+function textColor(node: TreeNode, key: string, fallback: string) {
+  const value = (node.properties.has(key) ? node.properties.get(key) : node.attributes.get(key)) ?? fallback;
+  if (typeof value === 'string' && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value)) return value;
+  throw new TypeError('n-text ' + key + ' requires #RRGGBB or #RRGGBBAA');
+}
+
+function nativeTextProperties(node: TreeNode) {
+  const align = (node.properties.has('textAlign') ? node.properties.get('textAlign') : node.attributes.get('textAlign')) ?? 'start';
+  if (align !== 'start' && align !== 'center' && align !== 'end') {
+    throw new TypeError('n-text textAlign requires start, center or end');
+  }
+  // Nona updates merge with previous values. A cleared binding must reset
+  // an existing element to the same defaults as a newly created one.
+  return {
+    width: layoutWidth(node), height: nativeSize(node, 'height', 32), padding: nativeSize(node, 'padding', 0),
+    radius: nativeSize(node, 'radius', 0), fontSize: nativeSize(node, 'fontSize', 16, true),
+    lineHeight: nativeSize(node, 'lineHeight', 19.2, true), textAlign: align,
+    color: textColor(node, 'color', '#000000'), background: textColor(node, 'background', '#00000000'),
+  };
+}
+
 function isInline(node: TreeNode): boolean {
   return node.kind !== 'element' || node.ownHidden || (inline.has(node.name) && node.children.every(isInline));
 }
+function typedField(node: TreeNode) {
+  return node.name === 'n-input' && node.attributes.get('data-nona-field') === 'text';
+}
 function controlKind(node: TreeNode): string {
   if (node.kind === 'text') return 'text';
+  if (typedField(node)) return 'column';
   if (node.name === 'input' || node.name === 'n-input') {
     switch (fieldType(node)) {
       case 'password': return 'password';
@@ -139,6 +177,11 @@ function collectLabels(node: TreeNode, labels: Labels) {
 }
 
 function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
+  // The typed n-input owns the label association, the inner entry owns
+  // focus. Its empty-state hint is never part of the editable value.
+  if (node.name === 'input' && node.parent && typedField(node.parent)) {
+    return accessibleName(node.parent, labels, String(property(node, 'placeholder') ?? fallback));
+  }
   const references = property(node, 'aria-labelledby');
   if (references) {
     // Resolve in author-specified order, using only caption text, never editable values.
@@ -189,7 +232,8 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
     const caption = text(node);
     return {text: caption, ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
       ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
-      width: 'fill', ...(fontSize ? {fontSize, role: 'heading', accessibleName: accessibleName(node, labels, caption)} : {})};
+      width: 'fill', ...(fontSize ? {fontSize, role: 'heading', accessibleName: accessibleName(node, labels, caption)} : {}),
+      ...(node.name === 'n-text' ? nativeTextProperties(node) : {})};
   }
   if (kind === 'button') {
     const caption = node.name === 'input' || node.name === 'n-input' ? node.value : text(node).trim();
@@ -215,8 +259,15 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
   // GTK's single-line entry and password controls expose enabled, but no editable flag.
   if (kind === 'entry' || kind === 'password') return {text: node.value,
     accessibleName: accessibleName(node, labels), enabled: !node.disabled && !node.readOnly, height: 40};
-  return {gap: Number(property(node, 'gap') ?? (node.name === 'form' ? 10 : 0)), padding: Number(property(node, 'padding') ?? (node.name === 'tui-island' ? 20 : 0)),
-    align: 'stretch', ...(node.name === 'n-column' || node.name === 'n-row' ? {width: layoutWidth(node)} : {})};
+  // An auto-sized column with a fill-width hint can consume the entire row.
+  // Allocate the entry's share independently of whether the hint is visible.
+  if (typedField(node)) return {width: 'fill', gap: 0, padding: 0, align: 'stretch'};
+  if (node.name === 'n-column' || node.name === 'n-row') {
+    return {gap: nativeSize(node, 'gap', 0), padding: nativeSize(node, 'padding', 0),
+      align: 'stretch', width: layoutWidth(node)};
+  }
+  return {gap: Number(property(node, 'gap') ?? (node.name === 'form' ? 10 : 0)),
+    padding: Number(property(node, 'padding') ?? (node.name === 'tui-island' ? 20 : 0)), align: 'stretch'};
 }
 
 export class Scene {
@@ -317,7 +368,7 @@ export class Scene {
   private sync(node: TreeNode, seen: Set<TreeNode>, labels: Labels,
     replacements: RecordEntry[]): NativeElement {
     const kind = node === this.renderer.host ? 'column' : controlKind(node);
-    if (node.name === 'input' || node.name === 'n-input') {
+    if (node.name === 'input' || (node.name === 'n-input' && kind !== 'column')) {
       // A remount must never copy a retained password to an ordinary entry.
       if (node.nativeInputKind !== null && node.nativeInputKind !== kind) {
         throw Error('Changing the native input kind requires separate template branches');

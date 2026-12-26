@@ -557,6 +557,8 @@ if phase == "reopen":
     find("Lock vault", timeout=SDK_TIMEOUT)
     wait_text("Search vault", "")
     click("Switch account")
+    find("OT", pyatspi.ROLE_LABEL, sensitive=False)
+    find("X1", pyatspi.ROLE_LABEL, sensitive=False)
     click("Switch to x11fixture")
     find("Switch account", timeout=SDK_TIMEOUT)
     click("Switch account")
@@ -564,6 +566,11 @@ if phase == "reopen":
     wait_for("removal from switcher", lambda: not list(
         visible("Switch to otherfixture", pyatspi.ROLE_PUSH_BUTTON, sensitive=False)
     ))
+    wait_for("forgotten initials removed", lambda: not list(
+        visible("OT", pyatspi.ROLE_LABEL, sensitive=False, include_clipped=True)
+    ))
+    find("X1", pyatspi.ROLE_LABEL, sensitive=False)
+    print("Verified GTK initials for two offline accounts and removal")
     click("Cancel")
     test_password("Test password")
     click("Unlock")

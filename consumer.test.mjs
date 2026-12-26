@@ -29,12 +29,10 @@ const src = resolve(directory, 'src')
 const clipboardText = 'Проверка 🧪\nGTK\t42'
 await mkdir(src)
 await writeFile(resolve(src, 'main.ts'), `
-import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, inject, signal } from '@angular/core';
-import { NATIVE_CLIPBOARD, openNative } from 'angular-nona-compat';
+import { Component, inject, signal } from '@angular/core';
+import { NATIVE_CLIPBOARD, NButton, NColumn, NInput, NRow, NText, openNative } from 'angular-nona-compat';
 declare const process: {getBuiltinModule(name: string): any; env?: Record<string, string>};
-@Directive({selector:'[native]',standalone:true})
-class Native {}
-@Component({standalone:true,selector:'consumer-app',imports:[Native],schemas:[CUSTOM_ELEMENTS_SCHEMA],templateUrl:'./app.html'})
+@Component({standalone:true,selector:'consumer-app',imports:[NColumn,NRow,NText,NButton,NInput],templateUrl:'./app.html'})
 class App {
   private readonly clipboard = inject(NATIVE_CLIPBOARD);
   readonly clipboardTest = process.env?.NONA_CONSUMER_CLIPBOARD_TEST === '1';
@@ -42,6 +40,12 @@ class App {
   count = signal(0);
   concealed = signal(false);
   expanded = signal(false);
+  controls = signal(false);
+  styled = signal(true);
+  disabled = signal(false);
+  query = signal('');
+  edits: string[] = [];
+  edit(value: string) { this.edits.push(value); this.query.set(value); }
   rows = Array.from({length: 24}, (_, index) => index + 1);
   returnToTop: () => void = () => {};
   selected = signal('choice-299');
@@ -71,28 +75,47 @@ if (process.platform !== 'win32') {
 await mkdir(resolve(src, 'lib'))
 await writeFile(resolve(src, 'lib/count.ts'), 'export const initialCount = 0;')
 for (const title of ['Первый', 'Второй']) {
-  await writeFile(resolve(src,'app.html'), `<n-column native>
-    <n-text native>${title} {{ count() }}</n-text>
-    <n-button native (click)="add()">Добавить</n-button>
+  await writeFile(resolve(src,'app.html'), `<n-column>
+    @if (!controls()) {
+    <n-text>${title} {{ count() }}</n-text>
+    <n-button (click)="add()">Добавить</n-button>
     <select aria-label="Выбор" [hidden]="concealed()" [value]="selected()" (change)="selected.set($any($event.target).value)">
       @for (option of choices(); track option) {
         <option [value]="option">{{ option }}</option>
       }
     </select>
-    <n-text native>Selected {{ selected() }}</n-text>
+    <n-text>Selected {{ selected() }}</n-text>
     <button type="button" (click)="concealed.set(!concealed())">{{ concealed() ? 'Show choices' : 'Hide choices' }}</button>
     <p hidden>Static hidden text</p>
     <button type="button" (click)="expanded.set(!expanded())">{{ expanded() ? 'Hide rows' : 'Show rows' }}</button>
     @if (clipboardTest && count() === 2 && !expanded()) {
       <button type="button" (click)="copyFixture()">Copy test text</button>
+      <n-button (click)="controls.set(true)">Test inputs</n-button>
     }
     @if (expanded()) {
-      <n-row native width="fill" [gap]="8">
-        <n-column native [width]="count() === 1 ? 172 : 144"><n-text native>Records</n-text></n-column>
-        <n-column native width="fill"><n-text native>{{ rows.length }}</n-text></n-column>
+      <n-row width="fill" [gap]="8">
+        <n-column [width]="count() === 1 ? 172 : 144"><n-text>Records</n-text></n-column>
+        <n-column width="fill"><n-text>{{ rows.length }}</n-text></n-column>
       </n-row>
       @for (row of rows; track row) { <p>Record {{ row }}</p> }
       <button type="button" (click)="returnToTop()">Return to top</button>
+    }
+    } @else {
+      <n-column [width]="styled() ? 'fill' : 'auto'" [gap]="6" [padding]="8">
+        <n-row [width]="styled() ? 360 : 'fill'" [gap]="4" [padding]="2">
+          <n-input [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
+            (keydown.f8)="styled.set(!styled())"></n-input>
+          <n-input [value]="query()" (valueChange)="edit($event)" placeholder="Копия" [disabled]="disabled()"></n-input>
+        </n-row>
+        <n-text>{{ styled() ? 'Styled' : 'Plain' }} · edits {{ edits.length }}</n-text>
+        <n-text [width]="styled() ? 240 : null" [height]="styled() ? 48 : null"
+          [padding]="styled() ? 4 : null" [radius]="styled() ? 6 : null"
+          [color]="styled() ? '#123456' : null" [background]="styled() ? '#abcdef' : null"
+          [fontSize]="styled() ? 20 : null" [lineHeight]="styled() ? 24 : null"
+          [textAlign]="styled() ? 'center' : null">Фильтр {{ query() }}</n-text>
+        <n-button (click)="query.set('Программа')">Set query</n-button>
+        <n-button [disabled]="disabled()" (click)="styled.set(!styled())">Стиль</n-button>
+      </n-column>
     }
   </n-column>`)
   if (title === 'Второй') {
@@ -110,7 +133,7 @@ for (const title of ['Первый', 'Второй']) {
   } else {
     run(process.execPath, cli, directory)
   }
-  const {gui, all, close, clipboard} = createTestGui()
+  const {gui, all, close, clipboard, focused} = createTestGui()
   const env = title === 'Второй' ? { NONA_CONSUMER_CLIPBOARD_TEST: '1' } : {}
   const sandbox = {console, process:{getBuiltinModule: () => gui, env}, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
   runInNewContext(await readFile(resolve(directory, 'bundle.js'), 'utf8'), sandbox)
@@ -156,10 +179,10 @@ for (const title of ['Первый', 'Второй']) {
   assert.equal(all('dropdown')[0].props.selectedId, '298')
   assert.equal(sandbox.consumer.instance.selected(), 'choice-1')
   console.log('PASS installed hidden binding, detached native events and restore', title)
-  const root = all('column')[0]
-  assert.equal(root.props.scroll, true)
-  assert.equal(root.children[0].props.minWidth, 320)
-  assert.deepEqual(Array.from(root.children[0].props.padding), [0, 10, 10, 0])
+  const surface = all('column')[0]
+  assert.equal(surface.props.scroll, true)
+  assert.equal(surface.children[0].props.minWidth, 320)
+  assert.deepEqual(Array.from(surface.children[0].props.padding), [0, 10, 10, 0])
   all('button')[2].events.get('activate')({})
   await sandbox.consumer.applied()
   assert.equal(all('text').at(-1).props.text, 'Record 24')
@@ -168,11 +191,11 @@ for (const title of ['Первый', 'Второй']) {
   assert.equal(row.props.width, 'fill')
   assert.equal(fixed.props.width, 172)
   assert.equal(fluid.props.width, 'fill')
-  root.viewport = {scrollX: 0, scrollY: 780, viewportWidth: 480, viewportHeight: 400, maxScrollX: 0, maxScrollY: 1010}
+  surface.viewport = {scrollX: 0, scrollY: 780, viewportWidth: 480, viewportHeight: 400, maxScrollX: 0, maxScrollY: 1010}
   const back = all('button').find(node => node.props.text === 'Return to top')
   back.events.get('activate')({})
   await sandbox.consumer.applied()
-  assert.equal(root.viewport.scrollY, 0)
+  assert.equal(surface.viewport.scrollY, 0)
   assert.equal(all('text')[0].props.text.trim(), title + ' 2')
   assert.equal(all('button')[1], toggle)
   assert.equal(all('button').at(-1), back)
@@ -194,10 +217,99 @@ for (const title of ['Первый', 'Второй']) {
     await sandbox.consumer.applied()
     assert.deepEqual(clipboard, [clipboardText])
   } else assert.equal(copy, undefined)
+  // The X11 entry reaches this same section after its clipboard check.
+  const {instance, applied} = sandbox.consumer
+  instance.controls.set(true)
+  await applied()
+  const [input, mirror] = all('entry')
+  const [line] = all('row')
+  const column = line.parent
+  const caption = all('text').at(-1)
+  const style = all('button').at(-1)
+  assert.equal(input.props.accessibleName, 'Поиск')
+  assert.equal(mirror.props.accessibleName, 'Копия')
+  assert.deepEqual(line.children.map(child => child.props.width), ['fill', 'fill'])
+  assert.equal(style.props.text, 'Стиль')
+  assert.deepEqual([column.kind, column.props.width, column.props.gap, column.props.padding], ['column', 'fill', 6, 8])
+  assert.deepEqual([line.kind, line.props.width, line.props.gap, line.props.padding], ['row', 360, 4, 2])
+  const appearance = () => {
+    const {width, height, padding, radius, color, background, fontSize, lineHeight, textAlign} = caption.props
+    return {width, height, padding, radius, color, background, fontSize, lineHeight, textAlign}
+  }
+  assert.deepEqual(appearance(), {width: 240, height: 48, padding: 4, radius: 6, color: '#123456',
+    background: '#abcdef', fontSize: 20, lineHeight: 24, textAlign: 'center'})
+  const edit = input.events.get('input')
+  const change = mirror.events.get('input')
+  const activate = style.events.get('activate')
+  input.focus()
+  edit({text: 'Генератор'})
+  await applied()
+  assert.equal(instance.query(), 'Генератор')
+  assert.equal(mirror.props.text, 'Генератор')
+  assert.equal(caption.props.text, 'Фильтр Генератор')
+  assert.equal(instance.edits.length, 0)
+  assert.deepEqual(line.children.map(child => child.props.width), ['fill', 'fill'])
+  input.events.get('keydown')({keyval: 0xffc5, modifiers: 0})
+  await applied()
+  assert.equal(instance.styled(), false)
+  assert.equal(focused(), input)
+  input.events.get('keydown')({keyval: 0xffc5, modifiers: 0})
+  await applied()
+  activate({})
+  await applied()
+  assert.equal(all('entry')[0], input)
+  assert.equal(focused(), input)
+  assert.equal(all('text').at(-1), caption)
+  assert.equal(all('row')[0], line)
+  assert.equal(line.parent, column)
+  assert.equal(column.props.width, 'auto')
+  assert.equal(line.props.width, 'fill')
+  assert.deepEqual(appearance(), {width: 'fill', height: 32, padding: 0, radius: 0, color: '#000000',
+    background: '#00000000', fontSize: 16, lineHeight: 19.2, textAlign: 'start'})
+  change({text: 'Сервер'})
+  await applied()
+  assert.equal(input.props.text, 'Сервер')
+  assert.deepEqual(Array.from(instance.edits), ['Сервер'])
+  instance.query.set('Программа')
+  await applied()
+  assert.equal(input.props.text, 'Программа')
+  assert.equal(mirror.props.text, 'Программа')
+  assert.deepEqual(Array.from(instance.edits), ['Сервер'])
+  instance.disabled.set(true)
+  await applied()
+  for (const widget of [input, mirror, style]) assert.equal(widget.props.enabled, false)
+  edit({text: 'Запрещено'})
+  change({text: 'Запрещено'})
+  activate({})
+  await applied()
+  assert.equal(instance.query(), 'Программа')
+  assert.equal(instance.styled(), false)
+  assert.deepEqual(Array.from(instance.edits), ['Сервер'])
+  instance.disabled.set(false)
+  await applied()
+  for (const widget of [input, mirror, style]) assert.equal(widget.props.enabled, true)
+  instance.controls.set(false)
+  await applied()
+  for (const widget of [input, mirror, style]) assert.ok(widget.disposed && !widget.events.size)
+  assert.equal(all('entry').length, 0)
+  assert.equal(focused(), null)
+  edit({text: 'Опоздание'})
+  change({text: 'Опоздание'})
+  activate({})
+  await applied()
+  assert.equal(instance.query(), 'Программа')
+  assert.equal(instance.styled(), false)
+  assert.deepEqual(Array.from(instance.edits), ['Сервер'])
+  console.log('PASS installed typed controls, signal editing, style reset, focus and teardown', title)
   close()
 }
-await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
+await writeFile(resolve(src,'app.html'), '<n-text>{{ count( }}</n-text>')
 assert.match(run(process.execPath, cli, directory, 1), /app\.html/)
+await writeFile(resolve(src,'app.html'), '<n-input [value]="count()"></n-input>')
+const invalidValue = run(process.execPath, cli, directory, 1)
+assert.match(invalidValue, /app\.html/)
+assert.match(invalidValue, /Type 'number' is not assignable to type 'string/)
+console.log('PASS installed strict AOT rejects numeric NInput values', major)
 
 if (major === '21') {
   // Give ngc only the declaration. The bundler must reject the transitive

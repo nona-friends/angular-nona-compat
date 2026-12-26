@@ -86,8 +86,9 @@ for the first column and `fill` for the remaining space.
 ```
 
 On `n-row` and `n-column`, the `width` property accepts a finite number
-from 0 through 1,048,576 logical pixels, `auto` or `fill`. A literal
-`width="172"` also works. CSS units and percentages are rejected.
+from 0 through 1,048,576 logical pixels, `auto` or `fill`. Use `[width]="172"`
+for a numeric width in a typed template. The raw renderer also accepts a
+literal `width="172"`. CSS units and percentages are rejected.
 Set the binding to `null` or `undefined` to restore `auto` on the same
 widget. Ordinary HTML containers keep their existing layout behavior.
 
@@ -202,12 +203,67 @@ npx --no-install angular-nona-build 18 src main.ts app --elf
 ./app
 ```
 
-Use a standalone component, with the marker directive and
-`CUSTOM_ELEMENTS_SCHEMA` from the native example, in your own source
-directory. Import `openNative` from `angular-nona-compat` and bootstrap
-your component with the GUI module and component selector. Keep the
-consumer's package-lock.json. The CLI verifies the installed versions
-against the matching matrix and uses the pinned Nona SDK checksum.
+Keep the consumer's package-lock.json. The CLI verifies the installed
+versions against the matching matrix and uses the pinned Nona SDK checksum.
+
+### Typed standalone controls
+
+Import the components used by each template. The compiler checks their
+bindings with `strictTemplates` and loads ordinary `templateUrl` files.
+This small consumer needs neither an application marker directive nor a
+custom schema. Save the entry as `src/main.ts`.
+
+```ts
+import { Component, computed, signal } from '@angular/core';
+import { NButton, NColumn, NInput, NRow, NText, openNative } from 'angular-nona-compat';
+
+declare const process: { getBuiltinModule(name: 'nona:gui'): any };
+
+@Component({
+  selector: 'app-search', standalone: true,
+  imports: [NColumn, NRow, NText, NInput, NButton],
+  templateUrl: './search.html',
+})
+class Search {
+  readonly query = signal('');
+  readonly rows = computed(() => ['Сервер', 'Генератор'].filter(name =>
+    name.toLowerCase().includes(this.query().trim().toLowerCase())));
+}
+
+void openNative(process.getBuiltinModule('nona:gui'), Search, 'app-search');
+```
+
+Save its template beside it as `src/search.html`.
+
+```html
+<n-column [gap]="10" [padding]="16">
+  <n-row [gap]="8">
+    <n-input placeholder="Поиск" [(value)]="query" />
+    <n-button [disabled]="!query()" (click)="query.set('')">Очистить</n-button>
+  </n-row>
+  @for (name of rows(); track name) {
+    <n-text>{{ name }}</n-text>
+  } @empty {
+    <n-text>Ничего не найдено</n-text>
+  }
+</n-column>
+```
+
+`NInput` has a string model. Use `[(value)]` with a writable signal or
+`[value]="query()"` and `(valueChange)="query.set($event)"`. A programmatic
+write updates the retained entry without emitting an edit. The entry
+exposes `focus()` and accepts `[disabled]`. Nona 0.38 lacks an inline
+placeholder property. The typed control displays the hint below an empty
+entry and uses it as the fallback accessible name. The hint never enters
+the editable value. Use a normal masked input for passwords.
+
+`NText` takes native numeric inputs for width, height, padding, radius,
+font size (`fontSize`) and line spacing (`lineHeight`). Width also accepts
+`auto` and `fill`. Use `textAlign="center"`, `start` or `end` and provide
+`color` and `background` in `#RRGGBB` or `#RRGGBBAA` form. A cleared input
+restores that property on the same widget. Text defaults to fill width,
+32 pixels high, 16 pixel type, 19.2 pixel line height, start alignment,
+black on transparent and zero padding and radius.
 
 Run `npm run test:consumer -- 18` from this checkout to exercise package
 installation, offline reinstall, template rebuild and AOT diagnostics.

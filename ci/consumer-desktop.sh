@@ -135,6 +135,77 @@ while not copied():
     if time.monotonic() >= deadline:
         raise AssertionError("Private X11 clipboard did not match the test fixture")
     time.sleep(.05)
+click(find("Test inputs", pyatspi.ROLE_PUSH_BUTTON, clickable=True))
+def visible_pair():
+    fields = [find(name, pyatspi.ROLE_TEXT, clickable=True) for name in ("Поиск", "Копия")]
+    boxes = [node.queryComponent().getExtents(pyatspi.WINDOW_COORDS) for node in fields]
+    geometry = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", wid],
+                                       text=True, timeout=5)
+    size = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    assert all(0 <= box.x < box.x + box.width <= int(size["WIDTH"])
+               and 0 <= box.y < box.y + box.height <= int(size["HEIGHT"]) for box in boxes)
+    assert boxes[0].x + boxes[0].width <= boxes[1].x
+    return fields
+
+field, mirror = visible_pair()
+click(field)
+
+def keys(*names):
+    subprocess.run(["xdotool", "key", *names], check=True, timeout=5)
+
+def paste(value):
+    subprocess.run(["xclip", "-selection", "clipboard"], input=value.encode("utf-8"), check=True, timeout=3)
+    keys("ctrl+v")
+
+def selected():
+    text = field.queryText()
+    return (field.getState().contains(pyatspi.STATE_FOCUSED)
+            and text.getNSelections() == 1 and tuple(text.getSelection(0)) == (0, 3))
+
+def value_of(entry):
+    text = entry.queryText()
+    return text.getText(0, text.characterCount)
+
+def edit_count():
+    app = next(app for app in desktop if app.get_process_id() == pid)
+    counts = [int(node.name.split()[-1]) for node in walk(app)
+              if node.getRole() == pyatspi.ROLE_LABEL and (node.name or "").startswith("Plain · edits ")
+              and node.getState().contains(pyatspi.STATE_SHOWING)]
+    assert len(counts) == 1
+    return counts[0]
+
+paste("ген")
+find("Фильтр ген", pyatspi.ROLE_LABEL)
+visible_pair()
+assert value_of(mirror) == "ген"
+keys("ctrl+a")
+deadline = time.monotonic() + 10
+while not selected():
+    if time.monotonic() >= deadline:
+        raise AssertionError("GTK did not report the selected Cyrillic text")
+    time.sleep(.05)
+caret = field.queryText().caretOffset
+keys("F8")
+find("Plain · edits 0", pyatspi.ROLE_LABEL)
+assert selected() and field.queryText().caretOffset == caret
+click(mirror)
+keys("ctrl+a")
+paste("Сервер")
+find("Фильтр Сервер", pyatspi.ROLE_LABEL)
+# GTK can report replacement as deletion followed by insertion. A
+# programmatic change must leave the observed user edit count unchanged.
+edits = edit_count()
+assert edits > 0 and value_of(field) == "Сервер"
+click(find("Set query", pyatspi.ROLE_PUSH_BUTTON, clickable=True))
+find("Фильтр Программа", pyatspi.ROLE_LABEL)
+assert edit_count() == edits and value_of(mirror) == "Программа"
+click(field)
+keys("ctrl+a", "BackSpace")
+find("Поиск", pyatspi.ROLE_LABEL)
+find("Копия", pyatspi.ROLE_LABEL)
+visible_pair()
+assert value_of(field) == value_of(mirror) == "" and edit_count() == edits
+print("PASS installed typed controls, Cyrillic, preserved selection and no programmatic echo")
 subprocess.run(["xdotool","key","alt+F4"],check=True)
 print("PASS installed consumer ELF, GTK selection, hidden restore, native wheel and return to start")
 PY

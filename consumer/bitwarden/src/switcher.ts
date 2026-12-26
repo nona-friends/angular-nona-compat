@@ -1,13 +1,15 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, input, output } from '@angular/core';
+import { Component, computed, input, output } from '@angular/core';
+import { NColumn, NRow } from 'angular-nona-compat';
 import type { AccountSwitcherEntries } from './upstream/common/auth/account-switcher/account-switcher-entries.type.js';
 import { AuthenticationStatus } from './upstream/common/auth/enums/authentication-status.js';
+import { AvatarComponent } from './avatar.js';
 
 type AccountId = AccountSwitcherEntries['inactive'][number]['id'];
 
 @Component({
   selector: 'vault-switcher',
   standalone: true,
-  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [NColumn, NRow, AvatarComponent],
   templateUrl: './switcher.html',
 })
 export class SwitcherComponent {

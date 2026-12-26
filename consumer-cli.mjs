@@ -41,7 +41,7 @@ try {
   })
   const compat = resolve(source, 'compat')
   await mkdir(compat)
-  for (const name of ['tree.ts','runtime.ts','scene.ts','native.ts']) {
+  for (const name of ['tree.ts','runtime.ts','scene.ts','controls.ts','native.ts']) {
     await cp(new URL('src/' + name, root), resolve(compat, name))
   }
   await cp(new URL('scheduling.ts', matrix), resolve(compat, 'scheduling.ts'))

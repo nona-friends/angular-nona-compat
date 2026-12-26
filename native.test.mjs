@@ -6,6 +6,8 @@ const { gui, all, close } = createTestGui()
 const app = await openNative(gui)
 const labels = () => all('text').map(node => node.props.text)
 const field = all('entry')[0]
+assert.ok(labels().includes('Поиск'))
+assert.equal(field.props.accessibleName, 'Поиск')
 const add = all('button').find(node => node.props.text === 'Добавить')
 for (let i = 1; i <= 10; i++) {
   add.events.get('activate')({})
@@ -22,11 +24,19 @@ assert.ok(!labels().includes('Сервер'))
 assert.ok(server.disposed)
 assert.ok(!row.textContent && !row.children.length && !row.ownerDocument)
 assert.ok(labels().includes('Генератор'))
+assert.ok(!labels().includes('Поиск'))
 field.events.get('input')({text:''})
 await app.applied()
 all('button').find(node => node.props.text === 'Порядок').events.get('activate')({})
 await app.applied()
-assert.equal(all('text')[1], generator)
+assert.equal(all('text').find(node => node.props.text === 'Генератор'), generator)
+assert.ok(labels().indexOf('Генератор') < labels().indexOf('Сервер'))
+field.events.get('input')({text:'нет совпадений'})
+await app.applied()
+assert.ok(labels().includes('Ничего не найдено'))
+app.instance.query.set('')
+await app.applied()
+assert.ok(labels().includes('Поиск') && labels().includes('Генератор'))
 assert.equal(all('entry')[0], field)
 // A hidden bootstrap host keeps its Angular instance and a single window root.
 const rootWidget = all('column')[0]
@@ -65,7 +75,7 @@ console.log('PASS native scene logical controls, 10 clicks, filter, reorder, clo
   const [search] = small.all('entry')
   const [first] = small.all('button')
   const controls = client.renderer.host.children[0].children
-  const input = controls.find(node => node.name === 'n-input')
+  const input = controls.find(node => node.name === 'n-input').children.find(node => node.name === 'input')
   const button = controls.find(node => node.name === 'n-button')
   assert.equal(surface.owner.root, surface)
   assert.ok(!('scroll' in surface.owner.options))
@@ -219,6 +229,34 @@ scene.open()
   assert.ok(line.disposed && field.disposed)
 }
 console.log('PASS fixed and fill native columns, strict layout widths and in-place reset')
+{
+  const tile = append(main, 'n-text', {width: '40', height: '40', color: '#112233aa'}, 'TE')
+  scene.commit()
+  const widget = mock.all('text').find(node => node.props.text === 'TE')
+  assert.equal(widget.props.width, 40)
+  assert.equal(widget.props.color, '#112233aa')
+  for (const [key, invalid] of [
+    ['height', -1], ['fontSize', 0], ['lineHeight', Infinity], ['padding', NaN],
+    ['radius', '20px'], ['color', 'red'], ['background', '#123'], ['textAlign', 'middle'],
+  ]) {
+    renderer.setProperty(tile, key, invalid)
+    assert.throws(() => scene.commit(), new RegExp('n-text ' + key + ' requires'))
+    renderer.setProperty(tile, key, null)
+  }
+  renderer.setProperty(tile, 'width', null)
+  scene.commit()
+  assert.equal(widget.props.width, 'fill')
+  assert.equal(widget.props.height, 32)
+  assert.equal(widget.props.color, '#000000')
+  assert.equal(widget.props.background, '#00000000')
+  assert.equal(widget.props.textAlign, 'start')
+  assert.equal(mock.all('text').find(node => node.props.text === 'TE'), widget)
+  renderer.removeChild(main, tile)
+  renderer.destroyNode(tile)
+  scene.commit()
+  assert.ok(widget.disposed)
+}
+console.log('PASS native text geometry, color and alignment validation and reset')
 assert.equal(mock.all('text')[0].props.text, 'Edit profile')
 assert.equal(mock.all('text')[0].props.role, 'heading')
 assert.equal(mock.all('text')[0].props.accessibleName, 'Edit profile')

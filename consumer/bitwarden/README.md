@@ -31,6 +31,7 @@ npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
 npm run test:profiles
 npm run test:profiles -- --change-password
+npm run test:profiles -- --switcher
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
@@ -516,6 +517,14 @@ and its authentication status enum. Local adapters provide RxJS snapshots
 of aliases, order, status and a synthetic environment. The menu retains
 no passwords or user keys. Only one vault can be unlocked at a time.
 
+The [initials component](src/avatar.ts) displays the first two uppercase
+characters of each valid local alias. The build extracts the single-word
+initials logic from the [Desktop avatar](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/components/avatar.component.ts)
+and the ID color and contrast methods from the [common utilities](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/platform/misc/utils.ts).
+The native `NText` component renders the letters on a rounded background.
+The full alias and status remain visible even when two badges match. The
+menu accepts no remote image, SVG or user-supplied color.
+
 ### Export and restore synthetic data
 
 **Export vault** writes a password-protected personal JSON export.
@@ -937,7 +946,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 41 | 38 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 36 | 11 |
+| Desktop components | 37 | 10 |
 | External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
@@ -952,7 +961,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
 | Device history | Original dialog, compact device list, current device lookup, refresh and removal of past test entries | Device trust, approvals, persistent identity, real session revocation |
-| Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field | Routed navigation, breadcrumbs, avatar and product tour |
+| Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field and local profile initials | Routed navigation, breadcrumbs, remote avatars and product tour |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |

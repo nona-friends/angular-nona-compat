@@ -97,6 +97,14 @@ async function runProfile() {
   await ui.click('Create profile')
   assert.ok(ui.find('button', 'Lock vault'), 'Failed to open the new SDK profile')
   console.log('PASS SDK local account created')
+  if (process.argv[2] === '--switcher') {
+    await ui.click('New item')
+    await ui.click('Secure note')
+    await ui.enter('Name', doc, 'entry')
+    await ui.click('Save')
+    await exerciseSwitcher(ui, alias, secret, doc)
+    return
+  }
   if (process.argv[2] === '--change-password') {
     await exercisePasswordChange(ui, alias, secret, launch)
     return
