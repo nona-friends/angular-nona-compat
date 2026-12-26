@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
+import { exerciseUiLimits } from './ui-limits.test.mjs'
 
 const { gui, all, close, shortcut, focused } = createTestGui()
 let randomAvailable = true
@@ -43,6 +44,8 @@ const select = (name, label) => {
   return dispatch(dropdown, 'change', {selectedId: option.id})
 }
 try {
+  exerciseUiLimits(context.uiLimits)
+  console.log('PASS native editor and dropdown text bounds for personal records and Sends')
   assert.equal(buttons('Register on test server').length + buttons('Sign in to test server').length, 0)
   for (const name of ['window', 'document', 'fetch', 'Request', 'Response', 'Headers']) {
     assert.equal(context[name], undefined, 'Unexpected browser or network global')

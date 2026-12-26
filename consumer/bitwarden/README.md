@@ -93,7 +93,41 @@ the same UID. Each payload is limited to 8 MiB. Export writes a separate
 password-protected JSON file to the same directory. Keep test credentials
 separate. The SDK's export format differs from the local profile format.
 An export requires the profile password first, followed by an independent
-password for the exported file. This preview cannot reimport encrypted JSON.
+password for the exported file.
+
+### Export and restore synthetic data
+
+**Export vault** writes a password-protected personal JSON export.
+The [pinned SDK serializer](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-exporters/src/json.rs)
+supports logins, secure notes, cards, identities and SSH keys. It omits
+archive status. Trash is excluded. Bank accounts, passports and driver's
+licenses are excluded and trigger an explicit **Allow partial export**
+confirmation. At least one eligible item is required. Before saving, the
+app opens the result with the supplied password, checks item IDs and types
+and folder IDs, and verifies that the restore preview can read it. Keep
+the original profile. This export cannot replace it.
+
+**Restore JSON** reads the resulting `bitwarden-export-<uuid>.json` files
+from the same private directory. The UUID must be lowercase. The owner
+and mode requirements above also apply to backups. Enter the export
+password and choose **Preview backup**. Confirming appends new items
+in a single profile save. Existing folder names are reused exactly.
+Archived items return as active items. Repeating a restore creates
+duplicates. Cancel discards the preview.
+
+This path accepts the password-protected envelope and Argon2id settings
+produced by this SDK build. It follows the
+[pinned client key service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/legacy-crypto/src/services/default-key-generation.service.ts)
+using the SDK and `@noble/hashes` from the client lockfile. The reader
+rejects other envelopes, passkeys, shared items and unknown fields.
+Limits are 8 MiB per file, 1,000 items and 1,000 folders per backup,
+100 addresses and 100 custom fields per item and five history entries.
+These tests use only exports of synthetic profiles produced by this port.
+
+Single-line editor values must fit 1,024 Unicode code points. Multiline
+values must fit 65,535 UTF-16 code units. Folder names must also fit
+1,024 UTF-8 bytes and omit the record and unit separators used by Nona.
+The app rejects incompatible data before passing it to the editor.
 
 ### Import a synthetic CSV
 
@@ -212,7 +246,7 @@ match the [SDK V2 edit serialization](https://github.com/bitwarden/sdk-internal/
 
 The build uses the open-source SDK package and the selected GPLv3 client
 sources. It includes their notices and the licenses of Angular, RxJS,
-tslib, Papa Parse and Lunr. The EFF long word list comes from the
+tslib, @noble/hashes, Papa Parse and Lunr. The EFF long word list comes from the
 [Electronic Frontier Foundation](https://www.eff.org/dice) via the clients
 repository, reformatted as a TypeScript array under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -276,15 +310,16 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection | PIN, biometrics and recovery |
 | Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys, automatic sync, organizations and collections |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
-| Data exchange | SDK password-protected export envelope, staged import of synthetic CSV logins and notes | Encrypted JSON import, other formats, IPC and OS integrations |
+| Data exchange | Verified partial export and staged restore of five personal types, staged import of synthetic CSV logins and notes | Full-fidelity backups, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job
-to create, lock, close and reopen the same file in a second ELF process.
+to create, lock, close and reopen the same file in a second ELF process,
+then export and restore an item.
 A third process tests server registration, a note, a hidden Send, lock,
 sign-in and rediscovery. Each launch requires normal teardown and exit 0.
-The Windows memory test injects a synthetic CSV file source. It provides
+The Windows memory test injects synthetic CSV and backup file sources. It provides
 no evidence for Linux filesystem operations or actual GTK input.
 
 The underlying compat platform exposes a limited in-process event target and

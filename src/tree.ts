@@ -30,7 +30,7 @@ export class TreeNode extends NativeEventTarget {
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
-  private get ownDisabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
+  get ownDisabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
   get disabled() {
     if (this.ownDisabled) return true;
     // Native controls can be nested under component hosts and a disabled
@@ -93,15 +93,48 @@ export class TreeNode extends NativeEventTarget {
   constructor(readonly kind: Kind, readonly name: string, value = '') { super(); this.textValue = value; }
   get value(): string {
     if (this.kind !== 'element') return this.textValue;
+    if (this.name === 'select') return this.optionNodes[this.selectedIndex]?.value ?? '';
     if (this.properties.has('value')) return String(this.properties.get('value') ?? '');
+    if (this.name === 'option' && !this.hasAttribute('value')) return this.textContent.trim();
     return this.getAttribute('value') ?? (this.name === 'textarea' ? this.textContent : '');
   }
   set value(value: string) {
     if (this.kind === 'element') this.properties.set('value', String(value));
     else this.textValue = value;
   }
-  get options(): { selectedIndex: number } {
-    return { selectedIndex: this.children.filter(child => child.name === 'option').findIndex(child => child.properties.get('selected') === true || child.hasAttribute('selected') && child.properties.get('selected') !== false) };
+  get optionNodes() { return this.children.filter(child => child.name === 'option'); }
+  private pickedOption?: TreeNode;
+  clearSelectionReference() { this.pickedOption = undefined; }
+  get selectedIndex(): number {
+    const options = this.optionNodes;
+    if (this.properties.has('value') || this.hasAttribute('value')) {
+      const bound = String(this.properties.get('value') ?? this.getAttribute('value') ?? '');
+      // Two options may have the same value. Keep a user's exact choice
+      // across a tracked reorder or an Angular write of the same value.
+      const picked = this.pickedOption;
+      if (picked && picked.parent === this && !picked.ownDisabled && picked.value === bound) {
+        return options.indexOf(picked);
+      }
+      this.clearSelectionReference();
+      return options.findIndex(option => option.value === bound);
+    }
+    if (this.properties.has('selectedIndex')) {
+      const index = Number(this.properties.get('selectedIndex'));
+      return Number.isInteger(index) && index >= 0 && index < options.length ? index : -1;
+    }
+    const selected = options.findIndex(option => Boolean(option.properties.get('selected') ?? option.hasAttribute('selected')));
+    return selected === -1 ? options.findIndex(option => !option.ownDisabled) : selected;
+  }
+  get options() { return { selectedIndex: this.selectedIndex }; }
+  selectOption(index: number) {
+    const options = this.optionNodes;
+    if (!options[index] || options[index].ownDisabled) return;
+    if (this.properties.has('value') || this.hasAttribute('value')) {
+      this.value = options[index].value;
+      this.pickedOption = options[index];
+    }
+    if (this.properties.has('selectedIndex')) this.properties.set('selectedIndex', index);
+    options.forEach((option, position) => option.properties.set('selected', position === index));
   }
   focusNative: (() => void) | null = null;
   focus() { if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name); this.focusNative(); }
@@ -166,6 +199,7 @@ export class TreeRenderer implements Renderer2 {
     node.parent = null;
     node.ownerDocument = null;
     node.focusNative = null;
+    if (node.name === 'select') node.clearSelectionReference();
     if (this.document.activeElement === node) this.document.activeElement = null;
     node.listeners.clear();
     node.eventListeners.clear();

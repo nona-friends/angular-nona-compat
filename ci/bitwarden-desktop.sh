@@ -23,7 +23,7 @@ if [[ ${1:-} != --in-xvfb ]]; then
   ldd /native | tee /receipts/libraries.txt
   if grep -q 'not found' /receipts/libraries.txt; then exit 1; fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout --kill-after=5 900 dbus-run-session -- xvfb-run -a \
+  exec timeout --kill-after=5 1200 dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb
 fi
 
@@ -94,6 +94,11 @@ test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
 if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
 done
+shopt -s nullglob
+backups=("$NONA_BITWARDEN_TEST_DIR"/bitwarden-export-*.json)
+test "${#backups[@]}" -eq 1
+test "$(stat -c %a "${backups[0]}")" = 600
+if grep -qE 'Private native note|desktopFixtureOnly773|exportFixtureOnly562|alex@example.invalid|Imported test note|Synthetic CSV entry' "${backups[0]}"; then exit 1; fi
 kill "$fixture"
 wait "$fixture" || [[ $? -eq 143 ]]
 test ! -d "/proc/$fixture"

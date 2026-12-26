@@ -13,6 +13,7 @@ import { newId } from './sdk.js';
 import type { Submission } from './send.js';
 import type { Preferences } from './settings.js';
 import { validAlias } from './storage.js';
+import { assertItemsFit, assertSendsFit } from './ui-limits.js';
 
 export interface ServerData extends VaultData { sends: SendView[] }
 
@@ -208,6 +209,8 @@ export class ServerAccount {
         return { ...view, key: undefined, accessId: undefined, newPassword: undefined };
       });
       this.access();
+      assertItemsFit(items, names);
+      assertSendsFit(views);
       // Commit all three tables together after validating every decrypted view.
       replace(this.ciphers, rows.ciphers);
       replace(this.folders, rows.folders);

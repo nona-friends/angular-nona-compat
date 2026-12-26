@@ -32,6 +32,16 @@ the native heading role. Use separate Angular branches to switch an entry
 between masked and visible states. Single-line readonly fields are disabled.
 Multiline fields use the native text view's editable flag.
 
+For a single `select`, bind `[value]` or `[selectedIndex]` and read
+`$any($event.target).value` on `(change)`. Direct `option` children can
+come from `@for`. Disabled choices are omitted. With more than 256 enabled
+choices the GTK dropdown shows up to 254 choices plus navigation entries.
+Changing pages preserves the selection without emitting form events.
+Multiple selection is unsupported. Option labels are limited to 1,024
+UTF-8 bytes and cannot contain NUL, record or unit separators.
+Run `npm run test:consumer -- 21` to exercise a 300-choice standalone
+component against a freshly installed package archive.
+
 Use `(keydown.escape)` or `(keyup.control.k)` to observe navigation and
 shortcut keys from focused controls. The event travels through the logical
 tree. Matching includes the modifier keys. Printable keystrokes in password

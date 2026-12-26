@@ -8,6 +8,8 @@ import type { Folder, VaultItem } from './model.js';
 import { newId } from './sdk.js';
 import type { Preferences } from './settings.js';
 import { type ProfileStorage, validAlias } from './storage.js';
+import { canExport, verifyContents } from './protected-export.js';
+import { assertItemsFit } from './ui-limits.js';
 
 export interface VaultData {
   items: VaultItem[];
@@ -94,6 +96,7 @@ export class LocalProfile {
       if (!record && !initial) throw Error('Missing profile');
       await profile.initialize(password, record);
       const data = initial ?? await profile.read(record!.encrypted);
+      assertItemsFit(data.items, data.folders);
       if (initial) await profile.save(initial);
       return { profile, data };
     } catch (error) {
@@ -153,18 +156,20 @@ export class LocalProfile {
     key.fill(0);
   }
 
-  async exportEncrypted(password: string) {
+  async exportEncrypted(password: string, allowPartial = false) {
     if (!this.previous || this.disposed || password.length < 12) throw Error('Unavailable export');
     const data = this.contents(JSON.parse(this.previous).encrypted);
+    const active = data.items.filter(item => !item.deletedDate);
+    const eligible = active.filter(item => canExport(item.type));
+    if (!eligible.length || (!allowPartial && eligible.length !== active.length)) {
+      throw Error('Confirm excluded item types before exporting');
+    }
     const exporter = this.client.exporters();
     try {
-      const json = await exporter.export_vault(data.folders, data.items.filter(item => !item.deletedDate),
-        { EncryptedJson: { password } });
-      const envelope = JSON.parse(json);
-      if (envelope.encrypted !== true || envelope.passwordProtected !== true ||
-          typeof envelope.data !== 'string' || !envelope.data.length || envelope.items || envelope.folders) {
-        throw Error('Expected a password-protected export');
-      }
+      const json = await exporter.export_vault(data.folders, eligible, { EncryptedJson: { password } });
+      // A successful SDK call can omit an unconvertible item. Check the
+      // encrypted output itself before creating any file.
+      verifyContents(json, password, eligible, data.folders);
       return json;
     } finally { exporter.free(); }
   }
@@ -189,6 +194,7 @@ export class LocalProfile {
 
   async save(data: VaultData) {
     if (this.disposed) throw Error('Profile closed');
+    assertItemsFit(data.items, data.folders);
     const vault = this.client.vault();
     const ciphers = vault.ciphers();
     const folders = vault.folders();

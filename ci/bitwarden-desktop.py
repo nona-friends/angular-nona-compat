@@ -106,7 +106,7 @@ def check_filtered(name):
     print("Verified filtered result", name)
 
 
-def test_password(name):
+def test_password(name, *, for_export=False):
     click(name, pyatspi.ROLE_PASSWORD_TEXT)
     wait_for("password focus", lambda: any(
         node.getState().contains(pyatspi.STATE_FOCUSED)
@@ -114,7 +114,8 @@ def test_password(name):
     ))
     # Synthetic input via stdin, never read a password control or put it on the clipboard.
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
-                   input=b"desktopFixtureOnly773", check=True, timeout=8)
+                   input=b"exportFixtureOnly562" if for_export else b"desktopFixtureOnly773",
+                   check=True, timeout=8)
 
 
 if phase == "remote":
@@ -132,6 +133,26 @@ if phase == "reopen":
     check_filtered("Private native note")
     paste("Search vault", ">name:imported")
     check_filtered("Imported test note")
+    click("Export vault")
+    test_password("Test password")
+    click("Verify password")
+    find("Confirm test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=120)
+    test_password("Test password", for_export=True)
+    test_password("Confirm test password", for_export=True)
+    click("Save export")
+    find("Encrypted export saved", pyatspi.ROLE_HEADING, sensitive=False, timeout=180)
+    click("Back to vault")
+    click("Restore JSON")
+    test_password("Export password", for_export=True)
+    click("Preview backup")
+    find("Confirm restore", timeout=180)
+    click("Confirm restore")
+    find("Search vault", pyatspi.ROLE_TEXT, timeout=120)
+    paste("Search vault", "Private native note")
+    wait_for("original and restored notes", lambda: len(list(
+        visible("Private native note", pyatspi.ROLE_PUSH_BUTTON)
+    )) == 2)
+    print("Verified encrypted JSON export and confirmed restore in GTK")
     click("Lock vault")
     find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
     click("Back to profiles")
@@ -190,5 +211,6 @@ check_filtered("Imported test note")
 print("Verified CSV import and indexed search")
 xdo("key", "ctrl+l")
 find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
+find("Back to profiles", timeout=120)
 print("Verified lock after saving a private note")
 xdo("key", "alt+F4")

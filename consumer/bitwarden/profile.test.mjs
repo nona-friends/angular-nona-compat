@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm'
 import { readFile } from 'node:fs/promises'
 import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createTestGui } from '../../test-gui.mjs'
+import { exerciseBackupData } from './backup-data.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
 const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
@@ -68,11 +69,14 @@ async function launch() {
     await client.instance.settled()
     await client.applied()
   }
-  return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut }
+  return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut,
+    prepareBackup: context.prepareBackup }
 }
 
 let ui = await launch()
 try {
+  exerciseBackupData(ui.prepareBackup)
+  console.log('PASS personal backup schema, field limits, folder mapping and malformed data')
   await ui.click('Create test profile')
   await ui.enter('Profile alias', '../bad', 'entry')
   await ui.enter('Test password', secret)
@@ -160,27 +164,51 @@ try {
     login.additionalUris[0].match === 5)
   console.log('PASS rejected wrong password and restored SDK ciphers and folders')
   const backupPassword = 'synthetic export only'
-  let exported
+  const storage = ui.client.instance.storage
+  let exported, filename
+  assert.equal(ui.client.instance.exportCounts().excluded, 3)
+  await assert.rejects(ui.client.instance.profile.exportEncrypted(backupPassword), /excluded item types/)
+  if (!directory) {
+    storage.persistent = true
+    storage.exportFile = (id, contents) => {
+      exported = contents
+      filename = 'bitwarden-export-' + id + '.json'
+      return filename
+    }
+    storage.backupFiles = () => [filename]
+    storage.backup = name => { assert.ok(name === filename); return exported }
+    await ui.click('Favorites')
+    await ui.click('All items')
+  }
+  await ui.click('Export vault')
+  await ui.verify(secret)
+  assert.ok(!ui.find('button', 'Save export'))
+  await ui.dispatch('toggle', 'Allow partial export', 'change', {checked: true})
+  await ui.enter('Test password', backupPassword)
+  await ui.enter('Confirm test password', backupPassword)
+  await ui.click('Save export')
+  assert.ok(ui.client.instance.exported(), 'Export did not pass the record check')
   if (directory) {
-    await ui.click('Export vault')
-    await ui.verify(secret)
-    await ui.enter('Test password', backupPassword)
-    await ui.enter('Confirm test password', backupPassword)
-    await ui.click('Save export')
     const files = readdirSync(directory).filter(name => name.endsWith('.json'))
     assert.equal(files.length, 1)
+    filename = files[0]
     const backup = directory + '/' + files[0]
     assert.equal(statSync(backup).mode & 0o777, 0o600)
     exported = readFileSync(backup, 'utf8')
-    await ui.click('Back to vault')
-  } else {
-    exported = await ui.client.instance.profile.exportEncrypted(backupPassword)
+    assert.equal(storage.backupFiles()[0], filename)
+    assert.ok(storage.backup(filename) === exported)
+    assert.throws(() => storage.backup('../' + filename), /Unsafe/)
+    const untrusted = 'bitwarden-export-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json'
+    symlinkSync(backup, directory + '/' + untrusted)
+    assert.throws(() => storage.backup(untrusted), /Unsafe/)
+    unlinkSync(directory + '/' + untrusted)
   }
+  await ui.click('Back to vault')
+  assert.ok(!ui.client.instance.allowPartial())
   const envelope = JSON.parse(exported)
   assert.ok(envelope.encrypted && envelope.passwordProtected && envelope.data && envelope.encKeyValidation_DO_NOT_EDIT)
   assert.ok(!exported.includes(doc) && !exported.includes(backupPassword) && !exported.includes('Desk Login'))
   console.log('PASS Bitwarden SDK password-protected JSON envelope')
-  const storage = ui.client.instance.storage
   const fixture = 'bitwarden-import-synthetic.csv'
   const csv = 'folder,type,name,login_username,login_password,reprompt\nWork/Test,login,Private fixture,hiddenuser,synthetic_csv_cell,1\nWork,note,CSV note,,,0'
   if (directory) {
@@ -282,6 +310,52 @@ try {
   await ui.click('Dismiss warning')
   assert.ok(!ui.client.instance.interruptedWrite())
   console.log('PASS late failure warning after lock without showing the draft')
+  await ui.unlock(secret)
+  const original = storage.read(alias)
+  const existingIds = new Set(ui.client.instance.items().map(item => item.id))
+  const preview = async value => {
+    await ui.enter('Export password', value)
+    await ui.click('Preview backup')
+  }
+  await ui.click('Restore JSON')
+  assert.ok(ui.find('dropdown', 'Backup file'))
+  await preview('different synthetic export password')
+  assert.ok(!ui.client.instance.preview())
+  assert.ok(!ui.find('password', 'Export password').props.text && storage.read(alias) === original)
+  const read = storage.backup.bind(storage)
+  storage.backup = () => JSON.stringify({ ...envelope, kdfMemory: 4096 })
+  await preview(backupPassword)
+  assert.ok(!ui.client.instance.preview())
+  storage.backup = () => JSON.stringify({ ...envelope, data: envelope.data.slice(0, -8) })
+  await preview(backupPassword)
+  assert.ok(!ui.client.instance.preview() && storage.read(alias) === original)
+  storage.backup = read
+  await preview(backupPassword)
+  const staged = ui.client.instance.preview()
+  assert.ok(staged && staged.items.length === 11 && !staged.folders.length, 'Incorrect backup preview')
+  assert.ok(!ui.find('password', 'Export password'))
+  assert.ok(staged.items.every(item => !existingIds.has(item.id)))
+  await ui.click('Cancel')
+  assert.ok(!ui.client.instance.preview() && storage.read(alias) === original)
+  await ui.click('Restore JSON')
+  await preview(backupPassword)
+  await ui.click('Confirm restore')
+  assert.ok(!ui.client.instance.preview() && storage.read(alias) !== original)
+  await ui.click('Lock vault')
+  ui.locked()
+  await ui.unlock(secret)
+  const added = ui.client.instance.items().filter(item => !existingIds.has(item.id))
+  assert.equal(added.length, 11)
+  assert.equal(new Set(added.map(item => item.type)).size, 5)
+  assert.equal(ui.client.instance.folders().length, 3)
+  const restored = added.find(item => item.name === 'Desk Login')
+  assert.ok(restored && restored.fields.password === 'Synthetic vault value' &&
+    restored.customFields[0].value === 'Synthetic custom value' && restored.uriMatch === 0 &&
+    restored.additionalUris[0].match === 5 && restored.revisionDate === login.revisionDate)
+  assert.ok(added.find(item => item.name === doc)?.notes === 'Synthetic private note')
+  assert.ok(!storage.read(alias).includes('Synthetic custom value'))
+  console.log('PASS explicit partial export, invalid backup rejection, cancelled restore and five types after reopen')
+  await ui.click('Lock vault')
   await ui.click('Back to profiles')
   const updated = ui.client.instance.storage.read(alias)
   assert.ok(updated !== stored)

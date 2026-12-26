@@ -61,6 +61,7 @@ async function compile() {
   const sdk = 'node_modules/@bitwarden/sdk-internal'
   const dependencies = {
     '@bitwarden/sdk-internal': '0.2.0-main.1389',
+    '@noble/hashes': '1.8.0',
     lunr: '2.3.9', '@types/lunr': '2.3.7',
     papaparse: '5.7.0', '@types/papaparse': '5.5.2',
   }
@@ -107,6 +108,7 @@ async function compile() {
   }
   for (const [name, path] of Object.entries({
     angular: '@angular/core/LICENSE', rxjs: 'rxjs/LICENSE.txt', tslib: 'tslib/LICENSE.txt',
+    noble_hashes: '@noble/hashes/LICENSE',
     lunr: 'lunr/LICENSE', papaparse: 'papaparse/LICENSE',
   })) {
     await copyFile(resolve(project, 'node_modules', path), resolve(output, 'LICENSE_' + name + '.txt'))

@@ -82,6 +82,8 @@ try {
     'name,type,login_uri\nExample,login,"one.invalid\ntwo.invalid"',
     'name,type,folder\nExample,login,A//B', 'name,type\nExample\0,note',
     'name,type,password\nExample,note,' + marker,
+    'name,type,folder\nExample,note,' + 'Я'.repeat(513),
+    'name,type,login_password\nExample,login,' + 'a'.repeat(1025),
     'name,type,' + marker + '\nExample,note,1',
     'name,type,folder\nFirst,login,New\n' + marker + ',invalid,Other',
     'name,type\n' + 'я'.repeat(524288) + ',note',

@@ -3,6 +3,7 @@
 const prefix = 'nona-bitwarden-test-v1-';
 const suffix = '.enc';
 const csvName = /^bitwarden-import-[a-zA-Z0-9_-]{1,48}\.csv$/;
+const backupName = /^bitwarden-export-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/;
 const limit = 8 * 1024 * 1024;
 
 export function validAlias(name: string): boolean {
@@ -156,6 +157,21 @@ class PrivateDirectory {
     return data;
   }
 
+  backupFiles(): string[] {
+    this.verifyDirectory();
+    const files = this.fs.readdirSync(this.directory).filter(file =>
+      backupName.test(file) && this.inspectFile(this.directory + '/' + file));
+    this.verifyDirectory();
+    return files.sort();
+  }
+
+  backup(file: string): string {
+    check(typeof file === 'string' && backupName.test(file), unsafe);
+    const data = this.readPrivate(this.directory + '/' + file, limit);
+    check(data !== null, 'Missing test backup.');
+    return data;
+  }
+
   private readPrivate(path: string, maxBytes: number): string | null {
     this.verifyDirectory();
     const before = this.inspectFile(path);
@@ -220,6 +236,13 @@ export class ProfileStorage {
   csv(file: string) {
     check(this.disk, 'Import requires a private test directory.');
     return this.disk.csv(file);
+  }
+
+  backupFiles(): string[] { return this.disk?.backupFiles() ?? []; }
+
+  backup(file: string): string {
+    check(this.disk, 'Restore requires a private test directory.');
+    return this.disk.backup(file);
   }
 
   exportFile(id: string, encrypted: string) {

@@ -36,6 +36,8 @@ class Native {}
 @Component({standalone:true,selector:'consumer-app',imports:[Native],schemas:[CUSTOM_ELEMENTS_SCHEMA],templateUrl:'./app.html'})
 class App {
   count = signal(0);
+  selected = signal('choice-299');
+  choices = signal(Array.from({length: 300}, (_, index) => 'choice-' + index));
   add() { this.count.update(value => value + 1); }
   ngOnDestroy() { console.log('closed'); }
 }
@@ -59,7 +61,16 @@ if (process.platform !== 'win32') {
 await mkdir(resolve(src, 'lib'))
 await writeFile(resolve(src, 'lib/count.ts'), 'export const initialCount = 0;')
 for (const title of ['Первый', 'Второй']) {
-  await writeFile(resolve(src,'app.html'), `<n-column native><n-text native>${title} {{ count() }}</n-text><n-button native (click)="add()">Добавить</n-button></n-column>`)
+  await writeFile(resolve(src,'app.html'), `<n-column native>
+    <n-text native>${title} {{ count() }}</n-text>
+    <n-button native (click)="add()">Добавить</n-button>
+    <select aria-label="Выбор" [value]="selected()" (change)="selected.set($any($event.target).value)">
+      @for (option of choices(); track option) {
+        <option [value]="option">{{ option }}</option>
+      }
+    </select>
+    <n-text native>{{ selected() }}</n-text>
+  </n-column>`)
   if (title === 'Второй') {
     const original = await readFile(resolve(src, 'main.ts'), 'utf8')
     await writeFile(resolve(src, 'main.ts'), "import {initialCount} from '@example/count';\n" +
@@ -70,7 +81,7 @@ for (const title of ['Первый', 'Второй']) {
     run(process.execPath, cli, directory)
   }
   const {gui, all, close} = createTestGui()
-  const sandbox = {console, process:{getBuiltinModule: () => gui}, performance, setTimeout, clearTimeout, queueMicrotask}
+  const sandbox = {console, process:{getBuiltinModule: () => gui}, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
   runInNewContext(await readFile(resolve(directory, 'bundle.js'), 'utf8'), sandbox)
   const deadline = Date.now() + 5000
   while (!sandbox.consumer && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
@@ -79,6 +90,23 @@ for (const title of ['Первый', 'Второй']) {
   all('button')[0].events.get('activate')({})
   await sandbox.consumer.applied()
   assert.equal(all('text')[0].props.text.trim(), title + ' 1')
+  const selector = all('dropdown')[0]
+  assert.equal(selector.props.selectedId, '299')
+  selector.events.get('change')({selectedId: selector.props.items[0].id})
+  await sandbox.consumer.applied()
+  assert.equal(all('text')[1].props.text.trim(), 'choice-299')
+  assert.ok(selector.props.items.some(item => item.id === '1'))
+  selector.events.get('change')({selectedId: '1'})
+  await sandbox.consumer.applied()
+  assert.equal(all('text')[1].props.text.trim(), 'choice-1')
+  sandbox.consumer.instance.choices.update(rows => [...rows].reverse())
+  await sandbox.consumer.applied()
+  assert.equal(all('dropdown')[0], selector)
+  assert.equal(selector.props.selectedId, '298')
+  sandbox.consumer.instance.selected.set('choice-299')
+  await sandbox.consumer.applied()
+  assert.equal(selector.props.selectedId, '0')
+  assert.equal(all('text')[1].props.text.trim(), 'choice-299')
   close()
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')

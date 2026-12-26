@@ -42,9 +42,19 @@ text Send operations and teardown. It also rejected the wrong password,
 a changed account state and damaged or incomplete snapshots, and prevented
 repeating a write after a lost response.
 
-The offline profile checks passed in memory, including the SDK export
-envelope, CSV staging, delayed writes and lock. The independent ticket
-desk check passed 100 editor cycles. These results cover the Windows
+The offline profile checks used 14 synthetic items. Three types are
+absent from the pinned SDK's JSON export format. The test required
+explicit consent to a partial export, reopened the result and restored
+11 items across five types. It checked the restored data after locking
+and unlocking, rejected damaged input and a wrong password and verified
+that cancelling the preview leaves the profile unchanged. CSV staging,
+delayed writes and lock also passed using in-memory file adapters.
+
+The logical renderer exercised 512 choices, navigation without a change
+event, selection, reordering and reuse of the same dropdown. An independent
+Angular 21 consumer installed the tarball, reinstalled offline and rebuilt
+the external template with 300 choices. The independent ticket desk
+check passed 100 editor cycles. These results cover the Windows
 test adapter. Linux file operations, the SDK in an ELF and the three
 X11 application launches still need hosted evidence on this revision.
 See [scope and reproduction](consumer/bitwarden/README.md).

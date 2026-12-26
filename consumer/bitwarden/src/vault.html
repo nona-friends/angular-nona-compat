@@ -107,11 +107,14 @@
             <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
             <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
             <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
-            @if (alias() && !server() && storage?.persistent) {
-              <button (click)="openImport()">Import CSV</button>
-              <button (click)="openExport()">Export vault</button>
-            }
           </n-row>
+          @if (alias() && !server() && storage?.persistent) {
+            <n-row [gap]="8">
+              <button (click)="openImport()">Import CSV</button>
+              <button (click)="openRestore()">Restore JSON</button>
+              <button (click)="openExport()">Export vault</button>
+            </n-row>
+          }
         }
         @case ('send') {
           <vault-send [sends]="sends()" (saved)="changeSend($event)" (removed)="changeSend({remove: $event})" (cancelled)="back()" />
@@ -134,9 +137,9 @@
             <p>Use synthetic logins and notes only. CSV contains readable data. Custom fields import as text.</p>
             <p>Use a file named bitwarden-import-example.csv with mode 0600 in the private test directory.</p>
             @if (files().length) {
-              <select aria-label="CSV file" (change)="file.set($any($event.target).value)">
+              <select aria-label="CSV file" [value]="file()" (change)="file.set($any($event.target).value)">
                 @for (name of files(); track name) {
-                  <option [value]="name" [selected]="file() === name">{{ name }}</option>
+                  <option [value]="name">{{ name }}</option>
                 }
               </select>
               <button (click)="previewImport()">Preview import</button>
@@ -146,14 +149,31 @@
           }
           <button [disabled]="busy()" (click)="back()">Cancel</button>
         }
+        @case ('restore') {
+          <vault-restore [files]="files()" [busy]="busy()" [preview]="preview()" (requested)="previewBackup($event)"
+            (confirmed)="importBackup()" (cancelled)="back()" />
+        }
         @case ('export') {
           @if (exported()) {
-            <h2>Encrypted export saved</h2>
+            <h2>{{ exportCounts().excluded ? 'Partial encrypted export saved' : 'Encrypted export saved' }}</h2>
+            <p>Included {{ exportCounts().included }} · Unsupported {{ exportCounts().excluded }} · Trash excluded</p>
             <p>{{ exported() }}</p>
             <button (click)="back()">Back to vault</button>
           } @else {
-            <vault-account [alias]="''" [exporting]="true" [busy]="busy()"
-              (submitted)="exportBackup($event.password)" (cancelled)="back()" />
+            <p>{{ exportCounts().included }} supported items outside Trash. Archive status will be lost for {{ exportCounts().archived }} items.</p>
+            @if (exportCounts().excluded) {
+              <p>Excluded {{ exportCounts().excluded }} items. Bank accounts, passports and driver’s licenses cannot be exported in this format.</p>
+              @if (exportCounts().included) {
+                <input type="checkbox" aria-label="Allow partial export" [checked]="allowPartial()"
+                  (change)="allowPartial.set($any($event.target).checked)" />
+              }
+            }
+            @if (exportCounts().included && (!exportCounts().excluded || allowPartial())) {
+              <vault-account [alias]="''" [exporting]="true" [busy]="busy()"
+                (submitted)="exportBackup($event.password)" (cancelled)="back()" />
+            } @else {
+              <button (click)="back()">Cancel</button>
+            }
           }
         }
         @case ('bulk') {

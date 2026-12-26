@@ -1,6 +1,7 @@
 import * as papa from 'papaparse';
 import { CipherRepromptType, CipherType, FieldType } from '@bitwarden/common/vault/enums';
 import { newItem, type CustomField, type Folder, type VaultItem } from './model.js';
+import { assertItemsFit } from './ui-limits.js';
 import { newId } from './sdk.js';
 
 // Personal test vaults only. Based on clients' BitwardenCsvImporter,
@@ -146,6 +147,7 @@ function prepare(data: string, existingFolders: Folder[]) {
     }
     return item;
   });
+  assertItemsFit(items, folders);
   return { items, folders };
 }
 

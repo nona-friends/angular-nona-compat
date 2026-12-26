@@ -22,9 +22,13 @@ import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
 import { ServerAccount, type ServerData } from './server.js';
 import { SendComponent, type Submission } from './send.js';
+import { RestoreComponent } from './backup.js';
+import { prepareBackup } from './backup-data.js';
+import { canExport, readProtectedExport } from './protected-export.js';
+import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'restore';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -34,7 +38,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
-    SendComponent],
+    SendComponent, RestoreComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -48,6 +52,17 @@ export class VaultDesktop {
   readonly interruptedWrite = signal(false);
   readonly busy = signal(false);
   readonly exported = signal('');
+  readonly allowPartial = signal(false);
+  readonly exportCounts = computed(() => {
+    let included = 0, excluded = 0, archived = 0;
+    for (const item of this.items()) {
+      if (item.deleted) continue;
+      if (!canExport(item.type)) { excluded++; continue; }
+      included++;
+      if (item.archived) archived++;
+    }
+    return { included, excluded, archived };
+  });
   readonly files = signal<string[]>([]);
   readonly file = signal('');
   readonly preview = signal<ReturnType<typeof prepareCsv> | null>(null);
@@ -231,11 +246,14 @@ export class VaultDesktop {
       const now = new Date().toISOString();
       const old = new Map(this.items().map(item => [item.id, item]));
       next.items = patch.items.map(item => old.get(item.id) === item ? item : {
-        ...item, creationDate: item.creationDate ?? now, revisionDate: now,
+        ...item, creationDate: item.creationDate ?? now,
+        revisionDate: this.screen() === 'restore' && !old.has(item.id) ? item.revisionDate ?? now : now,
         archivedDate: item.archived ? item.archivedDate ?? now : undefined,
         deletedDate: item.deleted ? item.deletedDate ?? now : undefined,
       });
     }
+    try { assertItemsFit(next.items, next.folders); }
+    catch { this.alert.set('This change exceeds a native field limit. Shorten the text and try again.'); return; }
     const commit = (data: VaultData | ServerData = next) => { this.install(data); after(); };
     if (!profile) { commit(); return; }
     const write = () => this.transact(async () => {
@@ -321,6 +339,7 @@ export class VaultDesktop {
     this.files.set([]);
     this.file.set('');
     this.exported.set('');
+    this.allowPartial.set(false);
     this.alert.set('');
   }
 
@@ -349,11 +368,32 @@ export class VaultDesktop {
 
   importBackup() {
     const preview = this.preview();
-    if (!this.profile || !preview || this.busy() || this.screen() !== 'import') return;
+    if (!(this.profile instanceof LocalProfile) || !preview || this.busy() ||
+        (this.screen() !== 'import' && this.screen() !== 'restore')) return;
     this.change({
       items: [...this.items(), ...preview.items],
       folders: [...this.folders(), ...preview.folders],
     }, () => this.show('All items'));
+  }
+
+  openRestore() {
+    if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent) return;
+    this.clearTask();
+    try {
+      this.files.set(this.storage.backupFiles());
+      this.screen.set('restore');
+    } catch { this.alert.set('Cannot list protected exports. Check the private directory and file permissions.'); }
+  }
+
+  previewBackup({file, password}: {file: string; password: string}) {
+    const storage = this.storage;
+    if (!(this.profile instanceof LocalProfile) || !storage?.persistent || !this.files().includes(file) ||
+        this.screen() !== 'restore' || this.busy() || this.preview()) return;
+    this.transact(async () => {
+      if (this.destroyed || this.screen() !== 'restore') return;
+      const value = readProtectedExport(storage.backup(file), password);
+      this.preview.set(prepareBackup(value, this.folders()));
+    }, 'Unable to open this export. Check the export password, file and supported format.');
   }
 
   openExport() {
@@ -365,10 +405,10 @@ export class VaultDesktop {
     const storage = this.storage;
     if (!(profile instanceof LocalProfile) || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
     this.transact(async () => {
-      const encrypted = await profile.exportEncrypted(password);
+      const encrypted = await profile.exportEncrypted(password, this.allowPartial());
       if (this.destroyed || this.profile !== profile) return;
       this.exported.set(storage.exportFile(newId(), encrypted));
-    }, 'Unable to export the vault. Check the private test directory.');
+    }, 'Export failed. Check the data, supported format, limits and private test directory.');
   }
 
   ngOnDestroy() {
@@ -490,7 +530,7 @@ export class VaultDesktop {
 
   readonly canSaveFolder = computed(() => {
     const name = this.folderName().trim().toLowerCase();
-    return !!name && !this.folders().some(folder =>
+    return validFolderName(this.folderName().trim()) && !this.folders().some(folder =>
       folder.id !== this.editingFolder() && folder.name.toLowerCase() === name);
   });
 

@@ -26,6 +26,7 @@ interface RecordEntry {
   children: NativeElement[];
   unsubscribe: (() => void)[];
   edited?: boolean;
+  optionPage?: { start: number; selected?: TreeNode };
 }
 
 const containers = new Set([
@@ -137,7 +138,33 @@ function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
     property(node, 'placeholder') ?? fallback);
 }
 
-function properties(node: TreeNode, kind: string, labels: Labels): Props {
+// Nona 0.38 allows 256 native options. For longer lists, leave room for two
+// navigation entries. Their IDs never overlap the logical option indices.
+function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
+  if (node.properties.get('multiple') ?? node.hasAttribute('multiple')) throw Error('Native select does not support multiple');
+  const options = node.optionNodes;
+  const selected = node.selectedIndex;
+  const enabled = options.flatMap((option, index) => option.ownDisabled ? [] : [index]);
+  const size = enabled.length > 256 ? 254 : 256;
+  const page = record?.optionPage;
+  const start = page && page.selected === options[selected] && page.start < enabled.length && size === 254
+    ? page.start : Math.floor(Math.max(0, enabled.indexOf(selected)) / size) * size;
+  if (record && page && start !== page.start) record.optionPage = undefined;
+  const items = enabled.slice(start, start + size).map(index => {
+    const option = options[index];
+    const label = String(property(option, 'label') ?? text(option).trim());
+    if (/[\0\u001e\u001f]/.test(label) || (label.length > 341 && new TextEncoder().encode(label).length > 1024)) {
+      throw Error('Native option labels allow 1024 UTF-8 bytes without NUL or record and unit separators');
+    }
+    return {id: String(index), label};
+  });
+  if (start) items.unshift({id: 'page-' + (start - size), label: '‹ Previous options'});
+  if (start + size < enabled.length) items.push({id: 'page-' + (start + size), label: 'More options ›'});
+  return {items, selectedId: items.some(item => item.id === String(selected)) ? String(selected) : null,
+    accessibleName: accessibleName(node, labels), enabled: !node.disabled, height: 40, width: 'fill'};
+}
+
+function properties(node: TreeNode, kind: string, labels: Labels, record?: RecordEntry): Props {
   const fontSize = headingSizes.get(node.name);
   if (kind === 'text') {
     const caption = text(node);
@@ -156,13 +183,7 @@ function properties(node: TreeNode, kind: string, labels: Labels): Props {
     return {text: hasVisibleLabel ? '' : label, accessibleName: label, checked: node.checked,
       enabled: !node.disabled, height: 40, ...(hasVisibleLabel ? {width: 48} : {})};
   }
-  if (kind === 'dropdown') {
-    const options = node.children.filter(child => child.name === 'option');
-    const items = options.flatMap((option, index) => option.disabled ? [] : [{id: String(index), label: text(option).trim()}]);
-    const chosen = options.findIndex(option => property(option, 'selected') === true || property(option, 'selected') === '');
-    return {items, selectedId: items.some(item => item.id === String(chosen)) ? String(chosen) : null,
-      accessibleName: accessibleName(node, labels), enabled: !node.disabled, height: 40, width: 'fill'};
-  }
+  if (kind === 'dropdown') return dropdown(node, labels, record);
   if (kind === 'textview') return {text: node.value,
     accessibleName: accessibleName(node, labels), enabled: !node.disabled, editable: !node.readOnly,
     width: 'fill', height: 120, wrap: property(node, 'wrap') !== 'off'};
@@ -257,7 +278,7 @@ export class Scene {
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
     const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels, replacements)) : [];
-    const props = properties(node, kind, labels);
+    const props = properties(node, kind, labels, entry);
     if (!entry) {
       const widget = new this.gui.Element(kind, props, reattach ? [] : children);
       const record: RecordEntry = {kind, widget, props, children, unsubscribe: []};
@@ -278,12 +299,19 @@ export class Scene {
       });
       if (kind === 'dropdown') on('change', event => {
         if (this.closed || node.disabled) return;
+        const visibleItems = record.props.items as {id: string}[];
+        if (!visibleItems.some(item => item.id === event.selectedId)) return;
+        if (event.selectedId.startsWith('page-')) {
+          record.optionPage = {start: Number(event.selectedId.slice(5)), selected: node.optionNodes[node.selectedIndex]};
+          record.props.selectedId = event.selectedId;
+          this.request();
+          return;
+        }
         const selected = Number(event.selectedId);
-        const options = node.children.filter(child => child.name === 'option');
-        if (!Number.isInteger(selected) || selected < 0 || selected >= options.length || options[selected].disabled) return;
-        options.forEach((option, index) => option.properties.set('selected', index === selected));
-
-        node.value = String(property(options[selected], 'value') ?? text(options[selected]));
+        const option = node.optionNodes[selected];
+        if (!option || option.disabled) return;
+        record.optionPage = undefined;
+        node.selectOption(selected);
         record.props.selectedId = event.selectedId;
         this.renderer.emit(node, 'input', {target: node});
         this.renderer.emit(node, 'change', {target: node});
