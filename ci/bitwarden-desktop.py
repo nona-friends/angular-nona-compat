@@ -72,7 +72,7 @@ def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
 
 
 def wait_text(name, value):
-    if name not in ("Name", "Search vault", "Search sources", "Profile alias"):
+    if name not in ("Name", "Search vault", "Search sources", "Profile alias", "Shared folder name"):
         raise AssertionError("Only synthetic name and search fields may be read")
 
     def matches():
@@ -120,7 +120,7 @@ def test_password(name, *, for_export=False, second=False):
 
 if phase == "remote":
     from bitwarden_desktop_remote import exercise
-    exercise(wait_for, visible, find, click, paste, test_password, xdo)
+    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text)
     xdo("key", "alt+F4")
     sys.exit(0)
 

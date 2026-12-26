@@ -1,0 +1,58 @@
+<n-column [gap]="8">
+  <h2>Shared folders</h2>
+  <fieldset [disabled]="busy()" [attr.gap]="8">
+    <n-row [gap]="8">
+      @if (teams().length) {
+        <label for="shared-team">Organization</label>
+        <select id="shared-team" [value]="organizationId()" (change)="select($any($event.target).value)">
+          @for (team of teams(); track team.id) {
+            <option [value]="team.id">{{ team.name }}</option>
+          }
+        </select>
+      }
+      <button type="button" [disabled]="teams().length >= 3" (click)="createTeam()">Create test team</button>
+    </n-row>
+    @if (organizationId()) {
+      <form (submit)="save()">
+        <n-row [gap]="8">
+          <label for="shared-name">Shared folder name</label>
+          <input id="shared-name" placeholder="Team/Projects" [value]="name()" (input)="name.set($any($event.target).value)" />
+          <button type="submit" [disabled]="!!problem() || !!removing()">{{ editing() ? 'Save shared folder' : 'Add shared folder' }}</button>
+          @if (editing()) {
+            <button type="button" (click)="reset()">Cancel rename</button>
+          }
+        </n-row>
+        @if (name() && problem()) { <p>{{ problem() }}</p> }
+      </form>
+      @for (row of rows(); track row.folder.id) {
+        <n-row [gap]="8">
+          @if (removing() === row.folder.id && row.empty) {
+            <span>Remove {{ row.folder.name | ellipsis:40 }}?</span>
+            <button type="button" (click)="remove(row.folder.id)">Confirm removal</button>
+            <button type="button" (click)="removing.set('')">Cancel</button>
+          } @else {
+            <button type="button" [attr.aria-label]="'Folder · ' + row.folder.name"
+              (click)="opened.emit({ organizationId: row.folder.organizationId, collectionId: row.folder.id })">Folder · {{ row.folder.name | ellipsis:32 }}</button>
+            <span>{{ row.active }} active{{ row.nested ? ' including nested folders' : '' }}</span>
+            <button type="button" [disabled]="!!removing()" (click)="rename(row.folder)">Rename</button>
+            @if (row.empty) {
+              <button type="button" [disabled]="!!removing() || !!editing()" (click)="removing.set(row.folder.id)">Remove</button>
+            }
+          }
+        </n-row>
+      } @empty {
+        <p>No shared folders in this organization.</p>
+      }
+      @if (pages() > 1) {
+        <n-row [gap]="8">
+          <button type="button" [disabled]="page() === 0 || !!removing()" (click)="page.set(page() - 1)">Previous shared folders</button>
+          <span>Page {{ page() + 1 }} of {{ pages() }}</span>
+          <button type="button" [disabled]="page() + 1 >= pages() || !!removing()" (click)="page.set(page() + 1)">Next shared folders</button>
+        </n-row>
+      }
+    } @else {
+      <p>Create a test team to add shared folders.</p>
+    }
+    <button type="button" (click)="cancelled.emit()">Back to vault</button>
+  </fieldset>
+</n-column>

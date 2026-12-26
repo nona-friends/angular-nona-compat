@@ -18,6 +18,8 @@ export interface VaultItem {
   name: string;
   favorite: boolean;
   folderId: string | null;
+  organizationId?: string;
+  collectionIds?: string[];
   fields: Record<string, string>;
   uriMatch?: number;
   additionalUris?: LoginAddress[];
@@ -49,12 +51,8 @@ export function recordChanges(before: VaultItem, after: VaultItem): VaultItem {
   return { ...after, passwordHistory: previous.slice(0, 5) };
 }
 
-// The filter predicates only need the numeric, individual-vault view. SDK list
-// view objects use a different representation and require their own adapter.
-export interface CipherViewLike extends VaultItem {
-  organizationId?: string;
-  collectionIds?: string[];
-}
+// The pinned filters read the numeric cipher type and normalized ownership fields.
+export type CipherViewLike = VaultItem;
 
 export const CipherViewLikeUtils = {
   getType(item: CipherViewLike) { return item.type; },

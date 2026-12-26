@@ -136,7 +136,7 @@ export class ItemEditorComponent {
   ngOnChanges(changes: SimpleChanges) {
     if (!changes['item']) return;
     const item = this.item();
-    this.draft = { ...item, fields: { ...item.fields } };
+    this.draft = { ...item, fields: { ...item.fields }, collectionIds: item.collectionIds?.slice() };
     this.addresses = [
       { uri: item.fields.uri ?? '', match: item.uriMatch },
       ...(item.additionalUris ?? []).map(row => ({ ...row })),

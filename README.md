@@ -14,6 +14,8 @@ The [Bitwarden Desktop port](consumer/bitwarden/README.md) exercises Angular
 workspace imports, standalone library components, protected and multiline
 entries, and form submission. The pinned Bitwarden SDK handles offline
 profiles and optional V2 sessions with a disposable loopback fixture.
+In that fixture a single synthetic owner can create teams, manage encrypted
+shared folders and transfer a vault item to an organization.
 Use synthetic values only.
 
 For multi-library consumers, add `--workspace` to the build command.

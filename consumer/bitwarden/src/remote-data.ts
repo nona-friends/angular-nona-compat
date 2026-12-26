@@ -2,7 +2,9 @@ import {
   AuthType, SendType, type Cipher, type CipherId, type EncString, type Field,
   type Folder, type FolderId, type LinkedIdType, type Login, type Send, type SendId,
   type WrappedAccountCryptographicState,
+  type Collection, type CollectionId, type OrganizationId, type UnsignedSharedKey, CollectionType,
 } from '@bitwarden/sdk-internal';
+import type { Team } from './sharing.js';
 import {
   CardLinkedId, CipherType, FieldType, IdentityLinkedId, isCipherType, LoginLinkedId,
 } from '@bitwarden/common/vault/enums';
@@ -42,7 +44,7 @@ function encrypted(value: unknown) {
   return string(value) as EncString;
 }
 
-function uuid<T extends CipherId | FolderId | SendId | string>(value: unknown): T {
+function uuid<T extends CipherId | FolderId | SendId | OrganizationId | CollectionId | string>(value: unknown): T {
   const id = string(value).toLowerCase();
   check(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(id) &&
     id !== '00000000-0000-0000-0000-000000000000', 'invalid UUID');
@@ -186,15 +188,20 @@ function cipher(value: unknown): Cipher {
   check(row.object == null || row.object === 'cipher' || row.object === 'cipherDetails', 'unexpected cipher');
   const type = row.type;
   check(isCipherType(type), 'unknown cipher type');
-  empty(row.collectionIds, row.attachments);
-  check(row.organizationId == null && row.partialData == null && row.edit === true &&
-    (row.viewPassword ?? true) === true, 'restricted or shared cipher');
+  empty(row.attachments);
+  const organizationId = optional(row.organizationId, uuid<OrganizationId>);
+  const collectionIds = optional(row.collectionIds, data => list(data, uuid<CollectionId>)) ?? [];
+  check(Boolean(organizationId) === Boolean(collectionIds.length) &&
+    new Set(collectionIds).size === collectionIds.length, 'inconsistent collection membership');
+  check(row.partialData == null && row.edit === true && (row.viewPassword ?? !organizationId) === true,
+    'restricted cipher');
   const permissions = optional(row.permissions, data => {
     const rights = permissionsRow(data);
     check(rights.delete === true && rights.restore === true, 'limited permissions');
     return { delete: true, restore: true };
   });
   const reprompt = row.reprompt ?? 0;
+  if (organizationId) check(permissions && row.archivedDate == null, 'unsupported organization permissions');
   check(reprompt === 0 || reprompt === 1, 'unknown reprompt');
   const kind = payload[type];
   const data = optional(row.data, string);
@@ -209,7 +216,7 @@ function cipher(value: unknown): Cipher {
     check(row.name != null && row[kind] != null, 'incomplete cipher');
   }
   return {
-    id: uuid<CipherId>(row.id), folderId: optional(row.folderId, uuid<FolderId>), collectionIds: [],
+    id: uuid<CipherId>(row.id), folderId: optional(row.folderId, uuid<FolderId>), collectionIds, organizationId,
     key: optional(row.key, encrypted), name: optional(row.name, encrypted), notes: optional(row.notes, encrypted),
     type, data, ...(data ? {} : details(kind, row[kind])),
     favorite: boolean(row.favorite ?? false), reprompt,
@@ -288,18 +295,60 @@ export function checkAccountKeys(value: unknown, expected: AccountV2) {
     string(state.securityState) === expected.security_state, 'account keys changed');
 }
 
-/** Stage a full personal /api/sync snapshot. The caller must decrypt and
+const membershipRow = schema(['id', 'organizationUserId', 'userId', 'key', 'name', 'type', 'status', 'enabled',
+  'hasPublicAndPrivateKeys', 'usePasswordManager', 'permissions', 'limitCollectionCreation',
+  'limitCollectionDeletion', 'limitItemDeletion', 'useMyItems']);
+const collectionRow = schema(['id', 'object', 'organizationId', 'name', 'externalId', 'type',
+  'hidePasswords', 'readOnly', 'manage', 'defaultUserCollectionEmail', 'hasEnabledAccessRule']);
+
+// Only the fixture's confirmed owner membership and explicitly managed,
+// unrestricted SharedCollections are supported. Never infer access from an ID.
+function sharing(profile: Row, sync: Row, expectedId: string) {
+  const organizationKeys = new Map<OrganizationId, UnsignedSharedKey>();
+  const memberIds = new Set<string>();
+  const teams: Team[] = list(profile.organizations === undefined ? [] : profile.organizations, raw => {
+    const row = membershipRow(raw);
+    const id = uuid<OrganizationId>(row.id);
+    const memberId = uuid<string>(row.organizationUserId);
+    const name = string(row.name);
+    check(uuid<string>(row.userId) === expectedId && row.status === 2 && row.type === 0 && row.enabled === true &&
+      row.hasPublicAndPrivateKeys === true && row.usePasswordManager === true && row.useMyItems === false &&
+      row.limitCollectionCreation === false && row.limitCollectionDeletion === false && row.limitItemDeletion === false &&
+      /^Test team [1-3]$/.test(name), 'unsupported organization membership');
+    schema([])(row.permissions);
+    check(!organizationKeys.has(id) && !memberIds.has(memberId), 'duplicate organization');
+    memberIds.add(memberId);
+    organizationKeys.set(id, string(row.key) as UnsignedSharedKey);
+    return { id: String(id), name, memberId };
+  });
+  check(teams.length <= 3 && new Set(teams.map(row => row.name)).size === teams.length, 'ambiguous teams');
+  const collections = list(sync.collections === undefined && !teams.length ? [] : sync.collections, (value): Collection => {
+    const row = collectionRow(value);
+    const organizationId = uuid<OrganizationId>(row.organizationId);
+    check(organizationKeys.has(organizationId) && row.object === 'collectionDetails' &&
+      row.type === CollectionType.SharedCollection && row.manage === true && row.readOnly === false &&
+      row.hidePasswords === false && row.hasEnabledAccessRule === false && row.externalId == null &&
+      row.defaultUserCollectionEmail == null, 'unsupported or restricted collection');
+    return {
+      id: uuid<CollectionId>(row.id), organizationId, name: encrypted(row.name), externalId: undefined,
+      type: row.type, manage: true, readOnly: false, hidePasswords: false,
+      hasEnabledAccessRule: false, defaultUserCollectionEmail: undefined,
+    };
+  });
+  ids(collections);
+  return { teams, organizationKeys, collections };
+}
+
+/** Stage a full /api/sync snapshot. The caller must decrypt and
  * validate every record with the SDK before replacing any local state. */
-export function parseSync(value: unknown, expectedId: string, email: string, account?: AccountV2):
-  { ciphers: Cipher[]; folders: Folder[]; sends: Send[] } {
+export function parseSync(value: unknown, expectedId: string, email: string, account?: AccountV2) {
   const sync = syncRow(value);
   check(sync.object == null || sync.object === 'sync', 'unexpected response');
   const profile = profileRow(sync.profile);
   check(profile.object == null || profile.object === 'profile', 'unexpected profile');
   check(uuid<string>(profile.id) === uuid<string>(expectedId) &&
     string(profile.email).trim().toLowerCase() === string(email).trim().toLowerCase(), 'account mismatch');
-  empty(profile.organizations, profile.organizationsNew, profile.providers, profile.providerOrganizations,
-    sync.collections, sync.policies, sync.policiesNew);
+  empty(profile.organizationsNew, profile.providers, profile.providerOrganizations, sync.policies, sync.policiesNew);
   check((profile.forcePasswordReset ?? false) === false && (profile.usesKeyConnector ?? false) === false,
     'unsupported account state');
   const keys = optional(profile.accountKeys, accountKeysRow);
@@ -320,10 +369,13 @@ export function parseSync(value: unknown, expectedId: string, email: string, acc
   const folderIds = ids(folders);
   const ciphers = list(sync.ciphers, cipher);
   ids(ciphers);
+  const shared = sharing(profile, sync, uuid<string>(expectedId));
+  const owners = new Map(shared.collections.map(row => [row.id, row.organizationId]));
   for (const item of ciphers) {
     check(item.folderId == null || folderIds.has(item.folderId), 'unknown folder');
+    check(item.collectionIds.every(id => owners.get(id) === item.organizationId), 'unknown or foreign collection');
   }
   const sends = list(sync.sends, send);
   ids(sends);
-  return { ciphers, folders, sends };
+  return { ciphers, folders, sends, ...shared };
 }

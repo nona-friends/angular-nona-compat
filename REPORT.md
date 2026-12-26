@@ -42,6 +42,26 @@ text Send operations and teardown. It also rejected the wrong password,
 a changed account state and damaged or incomplete snapshots, and prevented
 repeating a write after a lost response.
 
+The [sharing scenario](consumer/bitwarden/sharing.test.mjs) used two
+single-owner fixture teams. The SDK created separate organization keys,
+decrypted shared folder names, saved and edited a team note, updated its
+collection assignments and transferred a personal login. The record ID,
+password history and membership survived another password sign-in. The
+test rejected stale, duplicate, empty and cross-team assignments before a
+write. It checked the owner in the trash, distinct accessible names for a
+folder named like the transfer confirmation, and removal of inaccessible
+items and filters on a simulated membership change.
+
+A simulated restricted collection, a rejected write (HTTP 403) and the
+session deadline each locked the application and cleared its shared data.
+The test drove the deadline callback directly. It did not wait an hour.
+The original 403 test exposed a missing response URL in the SDK error
+path. The transport now uses the validated loopback request URL and
+rejects redirected or mismatched responses. The rerun exited 0.
+This covers the synthetic service on Windows. There is no evidence here
+of multi-user sharing, external service compatibility or GTK execution
+of these flows.
+
 The offline profile checks used 14 synthetic items. Three types are
 absent from the pinned SDK's JSON export format. The test required
 explicit consent to a partial export, reopened the result and restored

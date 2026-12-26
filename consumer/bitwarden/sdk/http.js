@@ -14,6 +14,10 @@ const allowed = [
   /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
   /^GET \/api\/(?:accounts\/profile|sync\?excludeDomains=true)$/,
   /^POST \/api\/(?:sends|ciphers|folders)$/,
+  /^POST \/api\/(?:fixture\/organizations|ciphers\/create)$/,
+  /^POST \/api\/organizations\/[a-f0-9-]{36}\/collections$/,
+  /^(?:PUT|DELETE) \/api\/organizations\/[a-f0-9-]{36}\/collections\/[a-f0-9-]{36}$/,
+  /^PUT \/api\/ciphers\/[a-f0-9-]{36}\/(?:share|shared-folders_v2)$/,
   /^(?:PUT|GET|DELETE) \/api\/(?:sends|ciphers|folders)\/[a-f0-9-]{36}(?:\/(?:delete|restore))?$/i,
 ]
 
@@ -36,8 +40,10 @@ export class SdkRequest {
 }
 
 class SdkResponse {
-  constructor(response, bytes) {
-    this.url = response.url
+  constructor(response, bytes, requestUrl) {
+    // The SDK parses the URL on its error path. Synthetic responses and
+    // some non-browser transports omit it. Redirects are forbidden here.
+    this.url = requestUrl
     this.status = response.status
     this.headers = response.headers
     this.ok = response.ok
@@ -96,7 +102,10 @@ export async function sdkFetch(request) {
     const response = await globalThis.fetch(url, {
       method: init.method, headers, body: init.body, redirect: 'error', signal: controller.signal,
     })
-    return new SdkResponse(response, await receive(response))
+    if (response.redirected || (response.url && response.url !== url)) {
+      throw Error('Unexpected test response origin or path')
+    }
+    return new SdkResponse(response, await receive(response), url)
   } finally {
     clearTimeout(timeout)
     init.signal?.removeEventListener('abort', abort)
@@ -120,4 +129,18 @@ export async function deleteFolder(origin, id, token) {
     method: 'DELETE', headers: [['authorization', 'Bearer ' + token]],
   }))
   if (!result.ok) throw Error('Could not remove folder')
+}
+
+// The client performs collection administration over its API. The separate
+// fixture provisioning endpoint never requests an invitation or a paid plan.
+export async function writeCollection(origin, token, method, path, payload) {
+  if (!origin || origin !== testOrigin() || !token ||
+      !/^(?:fixture\/organizations|organizations\/[a-f0-9-]{36}\/collections(?:\/[a-f0-9-]{36})?)$/.test(path)) {
+    throw Error('Invalid collection target')
+  }
+  const response = await sdkFetch(new SdkRequest(origin + '/api/' + path, {
+    method, headers: [['authorization', 'Bearer ' + token], ['content-type', 'application/json']],
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  }))
+  if (!response.ok) throw Error('Unable to change the test organization')
 }

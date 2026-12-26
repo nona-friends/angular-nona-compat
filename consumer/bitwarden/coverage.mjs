@@ -16,6 +16,7 @@ const vault = anchor => source('vault.ts', anchor);
 const logical = anchor => link('consumer/bitwarden/test.mjs', anchor);
 const profile = anchor => link('consumer/bitwarden/profile.test.mjs', anchor);
 const server = anchor => link('consumer/bitwarden/server.test.mjs', anchor);
+const sharing = anchor => link('consumer/bitwarden/sharing.test.mjs', anchor);
 const gtk = anchor => link('ci/bitwarden-desktop.py', anchor);
 const remoteGtk = anchor => link('ci/bitwarden_desktop_remote.py', anchor);
 
@@ -42,8 +43,8 @@ function scenarioMap() {
       [profile('const unlock = async value'), server('assert.ok(aborted)')],
       [gtk('click("x11fixture")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
     'vault.list': partial(
-      'Browse, search and edit personal items. Offline bulk operations and isolated V2 synchronization.',
-      'Shared data, incremental and background sync, server bulk actions, policy, attachments and full table interaction.',
+      'Browse, search and edit personal and shared items. Offline bulk operations and isolated V2 synchronization.',
+      'Incremental and background sync, server bulk actions, policy, attachments and full table interaction.',
       [vault('readonly results = computed('), source('search.ts', 'export function compileSearch('),
         source('editor.ts', 'export class ItemEditorComponent'), vault('  applyBulk('),
         source('server.ts', 'async sync(prefs:'), source('remote-data.ts', 'export function parseSync(')],
@@ -51,9 +52,11 @@ function scenarioMap() {
         profile('new Set(snapshot.map(item => item.type)).size'), server('const writes = count(')],
       [gtk('click("Mail")'), gtk('check_filtered("Календарь")'), remoteGtk('click("Sync now")')]),
     'vault.scopes': partial(
-      'Show favorites, archive and trash in the current personal vault.',
-      'Vault ID navigation, organization scope and saved filter restoration.',
-      [vault('  show(scope: Scope)')], [logical("await click('Archive item')"), logical("await click('Restore')")]),
+      'Show favorites, personal archive and trash. Filter by personal vault or a test team.',
+      'Vault ID navigation, multiple selections and saved filter restoration.',
+      [vault('  show(scope: Scope)'), vault('  filterOwner(id: string)')],
+      [logical("await click('Archive item')"), logical("await click('Restore')"),
+        sharing("await select('Vault', 'All vaults')")]),
     'folders.manage': partial(
       'Create, rename and remove personal folders.',
       'Full folder hierarchy and Desktop navigation.',
@@ -107,7 +110,7 @@ function scenarioMap() {
       'Password prelogin, SDK sign-in and unlock, explicit sync and sign-in after lock.',
       'Production providers, offline session, token refresh and additional decryption methods.',
       [source('server.ts', 'await login.login_via_password('), source('server.ts', 'await crypto.initialize_user_crypto(')],
-      [server('await signIn(password)')], [remoteGtk('click("Sign in")')]),
+      [server('new Set(vault.items().map(row => row.type)).size')], [remoteGtk('click("Sign in")')]),
     'auth.start': missing('Email verification, separate registration start and secondary content.'),
     'auth.options': missing('Login secondary content and decryption method selection.'),
     'auth.environment': missing('Selection and configuration of server environments.'),
@@ -148,8 +151,20 @@ function scenarioMap() {
       [profile("await ui.enter('Search sources', 'no match'")],
       [gtk('paste("Search sources", "csv")'), gtk('click("Bitwarden encrypted JSON")')]),
     'import.destination': missing('Choose an account, organization or collection for staged items.'),
-    'vault.organization': missing('Organization items, shared folders and collection assignment.'),
-    'vault.share': missing('Share a vault item.'),
+    'vault.myItems': missing('Default user collections and organization My items.'),
+    'vault.organization': partial(
+      'Manage encrypted shared folders, browse and create team items and change collection assignments as owner.',
+      'Real memberships, delegated permissions, invitations, directory sync and policies.',
+      [source('shared-folders.ts', 'export class SharedFoldersComponent'), source('sharing.ts', 'function openCollections('),
+        source('server.ts', 'await ciphers.update_collection('), vault('  openShared({')],
+      [sharing("await click('Save shared folder')"), sharing("await click('Save assignments')"),
+        sharing('data.collections[0].hidePasswords = true')],
+      [remoteGtk('open_team_folder(create=True)'), remoteGtk('check_text("Notes", "Team notes")')]),
+    'vault.share': partial(
+      'Require confirmation and transfer a personal item to a test team with the SDK.',
+      'Attachments, multi-user access, policies and bulk sharing.',
+      [source('membership.ts', 'export class MembershipComponent'), source('server.ts', 'await ciphers.share_cipher(')],
+      [sharing("await click('Move to organization')")]),
     'tools.send': partial(
       'Manage isolated text Sends with expiry, hidden text, access limits, search and disable.',
       'File Sends, authenticated recipients, links, retrieval and delivery.',
@@ -252,7 +267,7 @@ function routeRules(byComponent) {
   add('/vault', null, 'routing.guard');
   add('/vault', 'Vault');
   add('/vault/:vaultId', 'Vault', 'vault.scopes');
-  add('/vault/:vaultId/my-items', 'Vault', 'vault.organization');
+  add('/vault/:vaultId/my-items', 'Vault', 'vault.myItems');
   add('/vault/:vaultId/shared-folders', 'SharedFolders');
   add('/vault/:vaultId/shared-folders/:collectionId', 'Vault', 'vault.organization');
   add('/folders', 'MyFolders');

@@ -1,0 +1,45 @@
+<n-column [gap]="6">
+  <h2>{{ item().name }}</h2>
+  @if (item().organizationId) {
+    <span>Organization · {{ organization()?.name || 'Unavailable' }}</span>
+  } @else {
+    @if (destinations().length) {
+      <n-row [gap]="8">
+        <label for="destination">Destination organization</label>
+        <select id="destination" aria-label="Destination organization" [disabled]="busy()"
+          (change)="choose($any($event.target).value)">
+          @for (team of destinations(); track team.id) {
+            <option [value]="team.id" [selected]="team.id === destination()">{{ team.name }}</option>
+          }
+        </select>
+      </n-row>
+    }
+    <p>The organization will permanently own this item. You cannot move it back to your personal vault.</p>
+  }
+  @if (choices().length) {
+    <span>Choose at least one collection · {{ selected().size }} selected</span>
+    @for (folder of visible(); track folder.id) {
+      <input type="checkbox" [attr.aria-label]="'Folder · ' + folder.name" [disabled]="busy()"
+        [checked]="selected().has(folder.id)" (change)="toggle(folder.id, $any($event.target).checked)" />
+    }
+    @if (pages() > 1) {
+      <n-row [gap]="8">
+        <button type="button" [disabled]="busy() || page() === 0" (click)="page.set(page() - 1)">Previous collections</button>
+        <span>Page {{ page() + 1 }} of {{ pages() }}</span>
+        <button type="button" [disabled]="busy() || page() + 1 >= pages()" (click)="page.set(page() + 1)">Next collections</button>
+      </n-row>
+    }
+    @if (!item().organizationId) {
+      <input type="checkbox" aria-label="Confirm ownership transfer" [disabled]="busy()"
+        [checked]="confirmed()" (change)="confirmed.set($any($event.target).checked)" />
+    }
+  } @else {
+    <p>No collections are available for this item.</p>
+  }
+  <n-row [gap]="8">
+    <button type="button" [disabled]="!canSave()" (click)="save()">
+      {{ item().organizationId ? 'Save assignments' : 'Move to organization' }}
+    </button>
+    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">Cancel</button>
+  </n-row>
+</n-column>

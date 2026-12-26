@@ -64,6 +64,36 @@ reply is lost, sync before another write to avoid duplicates. This mode
 has no offline cache, background refresh, key rotation, bulk changes or
 import and export. Settings here last only for the session.
 
+### Organizations on the isolated server
+
+In **Shared folders**, choose **Create test team**. Add a shared folder,
+open it and create an item. Use **Assign collections** to change its
+memberships. To transfer a personal record, choose **Share item**, select
+the team and one or more folders, and confirm the change of ownership.
+The record can no longer be moved back. Changing the destination clears
+both the selection and the confirmation. The vault and folder filters use
+the upstream `matchesVault` and `matchesSharedFolder` predicates.
+
+Only confirmed owners are supported. The fixture creates up to three
+single-member teams through a local provisioning endpoint. It does not
+invite people, create subscriptions or contact an external service.
+The SDK generates the organization keys, opens the wrapped member keys
+on sync, encrypts collection names and performs team item creation,
+ownership transfers and collection updates. The fixture retains the
+wrapped member key in memory. The service has no copy of the decrypted
+record or folder name.
+
+Slash-separated names group related folders for counting. A parent
+counts an active item once even when it belongs to multiple descendants.
+Opening a folder filters on its own ID. Only empty leaves can be removed.
+The folder label prefix leaves 1,014 UTF-8 bytes for the name. The trash
+and confirmation screens identify the owner. Failed writes or refreshes
+while shared data is open lock the vault. Limited roles,
+hidden passwords, policy restrictions, default user collections, changes
+to wrapped keys within a session and organization archives are unsupported.
+
+### Text Send on the isolated server
+
 **Send** supports unauthenticated text entries inside the fixture. Create,
 edit, hide or disable a text, add private notes, set expiry and deletion
 times and an access limit, search by name or delete it. The service stores
@@ -244,11 +274,12 @@ format tables, item type counts and Desktop settings search. The importer
 uses the client's format identifiers and extensions. The local
 `upstream/` declarations provide the two importer model type exports
 and the translation key type without loading the entire tools registry.
-The adapter supplies an individual-vault view
+The adapter supplies a vault view
 with numeric cipher types and the settings search entry interface.
 The native adapter supplies the profile UI, item editor and event handlers.
-It preserves multiple URI entries and match modes, and rejects shared,
-partial or permission-restricted views, attachments and passkeys.
+It preserves multiple URI entries and match modes, and rejects partial
+or permission-restricted views, attachments and passkeys. Local profiles
+and personal backups reject shared items.
 The adapter uses Lunr 2.3.9 for indexed search and Papa Parse 5.7.0 for
 string input, pinned through the clients lockfile. The local adapters mirror
 the supported parts of the client search and CSV services. They do not load
@@ -272,8 +303,9 @@ the SDK calls needed here. Nona provides the HTTP transport through
 `globalThis.fetch`. No browser globals are installed. Each request checks
 the explicit loopback port and method and path allowlist, rejects redirects
 and uses a 15-second timeout and an 8 MiB response bound. The client uses
-this transport for profile, full sync and folder removal. The SDK owns the
-other write requests. The fixture issues unique whole-second revisions to
+this transport for profile, full sync, folder removal, fixture team setup
+and collection administration. The SDK owns the other write requests.
+The fixture issues unique whole-second revisions to
 match the [SDK V2 edit serialization](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-vault/src/cipher/cipher.rs).
 
 The build uses the open-source SDK package and the selected GPLv3 client
@@ -324,9 +356,9 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 14 | 65 |
+| Route entries | 16 | 63 |
 | Lazy routes within those entries | 2 | 1 |
-| Desktop components | 19 | 28 |
+| Desktop components | 22 | 25 |
 | External route components | 3 | 16 |
 
 The map describes functional overlap. The account switcher appears in
@@ -342,7 +374,8 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | PIN, biometrics, recovery and concurrent remote sessions |
-| Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys, automatic sync, organizations and collections |
+| Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys and automatic sync |
+| Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
 | Data exchange | Source search, back and return to original folder, verified partial export and staged restore of five personal types, CSV logins and notes | Full-fidelity backups, organization destinations, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
@@ -351,8 +384,10 @@ On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job
 to create, lock, close and reopen the same file in a second ELF process,
 then export, restore and switch between profiles.
-A third process tests server registration, a note, a hidden Send, lock,
-sign-in and rediscovery. Each launch requires normal teardown and exit 0.
+A third process tests server registration, a personal note, a hidden
+Send, a team, a shared folder and an organization note. It locks and
+signs in again to check both notes and the Send. Each launch requires
+normal teardown and exit 0.
 The Windows memory test injects synthetic CSV and backup file sources. It provides
 no evidence for Linux filesystem operations or actual GTK input.
 

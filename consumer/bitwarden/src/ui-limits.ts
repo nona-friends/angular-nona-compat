@@ -30,6 +30,12 @@ function requireFit(valid: boolean): void {
   if (!valid) throw Error('Text cannot be displayed in the native editor.');
 }
 
+// Prefix selectable folder names so they cannot masquerade as actions
+// or the unfiltered option. Include those ten UTF-8 bytes in the bound.
+export function validSharedName(name: string): boolean {
+  return validFolderName(name) && validFolderName('Folder · ' + name);
+}
+
 export function assertItemsFit(items: VaultItem[], folders: Folder[]): void {
   for (const folder of folders) requireFit(validFolderName(folder.name));
   for (const item of items) {

@@ -18,7 +18,8 @@ LIMIT = 8 * 1024 * 1024
 KDF = {"kdfType": 0, "iterations": 600000}
 KINDS = ("login", "secureNote", "card", "identity", "sshKey", "bankAccount",
          "driversLicense", "passport")
-RESOURCE = re.compile(r"/api/(sends|ciphers|folders)(?:/([a-f0-9-]{36})(?:/(delete|restore))?)?")
+RESOURCE = re.compile(r"/api/(sends|ciphers|folders)(?:/([a-f0-9-]{36})(?:/(delete|restore|share|shared-folders_v2))?)?")
+COLLECTION = re.compile(r"/api/organizations/([a-f0-9-]{36})/collections(?:/([a-f0-9-]{36}))?")
 
 
 def require(condition):
@@ -89,7 +90,7 @@ def registration(body):
     return {
         "profile": {"id": str(uuid.uuid4()), "email": email, "organizations": [], "accountKeys": snapshot},
         "verifier": verifier, "keys": keys, "unlock": option, "token": None,
-        "sends": {}, "ciphers": {}, "folders": {},
+        "sends": {}, "ciphers": {}, "folders": {}, "collections": {},
     }
 
 
@@ -108,6 +109,74 @@ def token(account, form):
         "AccountKeys": account["keys"], "Kdf": KDF["kdfType"], "KdfIterations": KDF["iterations"],
         "UserDecryptionOptions": {"HasMasterPassword": True, "MasterPasswordUnlock": account["unlock"]},
     }
+
+
+def create_team(account, body):
+    # This private fixture route deliberately has no billing or membership API.
+    teams = account["profile"]["organizations"]
+    if len(teams) >= 3:
+        return 409, {}
+    require(set(body) == {"key", "keys"})
+    pair = body["keys"]
+    require(isinstance(pair, dict) and set(pair) == {"publicKey", "encryptedPrivateKey"})
+    # The SDK supplies opaque values. Only the member's wrapped key is needed for sync.
+    opaque(pair["publicKey"])
+    opaque(pair["encryptedPrivateKey"])
+    team = {
+        "id": str(uuid.uuid4()), "name": f"Test team {len(teams) + 1}",
+        "userId": account["profile"]["id"], "organizationUserId": str(uuid.uuid4()),
+        "status": 2, "type": 0, "enabled": True, "hasPublicAndPrivateKeys": True,
+        "usePasswordManager": True, "key": opaque(body["key"]), "permissions": {},
+        "limitCollectionCreation": False, "limitCollectionDeletion": False,
+        "limitItemDeletion": False, "useMyItems": False,
+    }
+    teams.append(team)
+    return 200, {field: team[field] for field in ("id", "name", "organizationUserId")}
+
+
+def owner_team(account, org_id):
+    profile = account["profile"]
+    return next((team for team in profile["organizations"]
+                 if team["id"] == org_id and team["userId"] == profile["id"]
+                 and team["enabled"] and team["status"] == 2 and team["type"] == 0), None)
+
+
+def write_collection(account, method, org_id, collection_id, body):
+    team = owner_team(account, org_id)
+    rows = account["collections"]
+    if not team or (collection_id and rows.get(collection_id, {}).get("organizationId") != org_id):
+        return 404, {}
+    if method == "DELETE" and collection_id:
+        # Trashed items can still be restored, so they keep their assignments too.
+        if any(collection_id in row["collectionIds"] for row in account["ciphers"].values()):
+            return 409, {}
+        del rows[collection_id]
+        return 200, {}
+    if not ((method == "POST" and not collection_id) or (method == "PUT" and collection_id)):
+        return 405, {}
+    require(set(body) == {"name", "groups", "users"} and body["groups"] == [])
+    require(isinstance(body["users"], list) and len(body["users"]) == 1)
+    member = body["users"][0]
+    require(isinstance(member, dict) and set(member) == {"id", "manage", "readOnly", "hidePasswords"})
+    if not (member["id"] == team["organizationUserId"] and member["manage"] is True and
+            member["readOnly"] is False and member["hidePasswords"] is False):
+        return 403, {}
+    row = {
+        "object": "collectionDetails", "id": collection_id or str(uuid.uuid4()),
+        "organizationId": org_id, "name": sealed(body["name"]), "type": 0,
+        "manage": True, "readOnly": False, "hidePasswords": False, "hasEnabledAccessRule": False,
+    }
+    rows[row["id"]] = row
+    return 200, {**row, "object": "collectionAccessDetails", "assigned": True, "unmanaged": False,
+                 "groups": [], "users": [member]}
+
+
+def assigned_collections(account, org_id, ids):
+    require(isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids))
+    require(len(set(ids)) == len(ids))
+    return owner_team(account, org_id) is not None and all(
+        account["collections"].get(i, {}).get("organizationId") == org_id for i in ids
+    )
 
 
 def encrypted_fields(value):
@@ -135,16 +204,19 @@ def encrypted_fields(value):
             sealed(part)
 
 
-def cipher(body, old, now):
+def cipher(body, old, now, org_id, collection_ids):
     row = {
         "object": "cipher", "creationDate": old.get("creationDate", now),
         "edit": True, "viewPassword": True, "organizationUseTotp": False,
-        "permissions": {"delete": True, "restore": True}, "collectionIds": [],
+        "permissions": {"delete": True, "restore": True}, "collectionIds": collection_ids,
         "favorite": body.get("favorite", False), "reprompt": body.get("reprompt", 0),
         "key": sealed(body["key"]),
     }
     require(type(row["favorite"]) is bool and type(row["reprompt"]) is int and row["reprompt"] in (0, 1))
-    require(not body.get("organizationId") and not body.get("attachments") and not body.get("attachments2"))
+    require(not body.get("attachments") and not body.get("attachments2"))
+    if org_id is not None:
+        require(body.get("archivedDate") is None)
+        row["organizationId"] = org_id
     if body.get("folderId"):
         row["folderId"] = str(uuid.UUID(body["folderId"]))
     if body.get("archivedDate"):
@@ -167,6 +239,63 @@ def cipher(body, old, now):
                 encrypted_fields(body[key])
                 row[key] = body[key]
     return row
+
+
+def write_error(account, body, old):
+    if "encryptedFor" in body and body["encryptedFor"] != account["profile"]["id"]:
+        return 403
+    if old and "lastKnownRevisionDate" in body:
+        known = datetime.fromisoformat(date(body["lastKnownRevisionDate"]))
+        if known != datetime.fromisoformat(old["revisionDate"]):
+            return 409
+    return None
+
+
+def write_cipher(account, body, item_id, action):
+    rows = account["ciphers"]
+    old = rows.get(item_id, {})
+    org_id = old.get("organizationId")
+    ids = old.get("collectionIds", [])
+    if action in ("create", "share"):
+        require(set(body) == {"cipher", "collectionIds"} and isinstance(body["cipher"], dict))
+        if action == "share" and (org_id or old.get("deletedDate") or old.get("archivedDate")):
+            return 409, {}
+        ids = body["collectionIds"]
+        body = body["cipher"]
+        org_id = body["organizationId"]
+        require(org_id is not None)
+    elif action == "shared-folders_v2":
+        require(set(body) == {"sharedFolderIds"})
+        if not org_id or old.get("deletedDate"):
+            return 409, {}
+        ids = body["sharedFolderIds"]
+    elif body.get("organizationId", org_id) != org_id:
+        # Only the explicit share endpoint can change ownership.
+        return 403, {}
+
+    if org_id is not None and not assigned_collections(account, org_id, ids):
+        return 403, {}
+    error = write_error(account, body, old)
+    if error:
+        return error, {}
+    now = timestamp(old.get("revisionDate"))
+    if action == "shared-folders_v2":
+        row = {**old, "collectionIds": ids, "revisionDate": now}
+        rows[item_id] = row
+        return 200, {"cipher": row}
+    if action in ("delete", "restore"):
+        row = {**old, "revisionDate": now}
+        if action == "delete":
+            row["deletedDate"] = now
+        else:
+            row.pop("deletedDate", None)
+    else:
+        require("sharedFolderIds" not in body and "collectionIds" not in body)
+        row = cipher(body, old, now, org_id, ids)
+        require("folderId" not in row or row["folderId"] in account["folders"])
+        row.update(id=item_id or str(uuid.uuid4()), revisionDate=now)
+    rows[row["id"]] = row
+    return 200, row
 
 
 def text_send(body, old):
@@ -236,6 +365,11 @@ class Handler(BaseHTTPRequestHandler):
         require(isinstance(body, dict))
         return body
 
+    def change_body(self):
+        body = self.body()
+        require("ONLY_SYNTHETIC_" not in json.dumps(body))
+        return body
+
     def route(self):
         method, path = self.command, self.path
         account = self.server.account
@@ -259,7 +393,17 @@ class Handler(BaseHTTPRequestHandler):
             return 200, account["profile"]
         if method == "GET" and path == "/api/sync?excludeDomains=true":
             return 200, {"object": "sync", "profile": account["profile"],
-                         **{name: list(account[name].values()) for name in ("sends", "ciphers", "folders")}}
+                         **{name: list(account[name].values())
+                            for name in ("sends", "ciphers", "folders", "collections")}}
+        if method == "POST" and path == "/api/fixture/organizations":
+            return create_team(account, self.change_body())
+        collection = COLLECTION.fullmatch(path)
+        if collection:
+            body = self.change_body() if method in ("POST", "PUT") else None
+            org_id, collection_id = collection.groups()
+            return write_collection(account, method, org_id, collection_id, body)
+        if method == "POST" and path == "/api/ciphers/create":
+            return write_cipher(account, self.change_body(), None, "create")
 
         resource = RESOURCE.fullmatch(path)
         if not resource:
@@ -283,27 +427,17 @@ class Handler(BaseHTTPRequestHandler):
         if not ((method == "PUT" and item_id) or (method == "POST" and not item_id)):
             return 405, {}
         # The generated SDK delete/restore calls send no payload.
-        body = {} if action and self.headers.get("Content-Length", "0") == "0" else self.body()
-        require("ONLY_SYNTHETIC_" not in json.dumps(body))
+        empty = action in ("delete", "restore") and self.headers.get("Content-Length", "0") == "0"
+        body = {} if empty else self.change_body()
+        if kind == "ciphers":
+            return write_cipher(account, body, item_id, action)
         old = rows.get(item_id, {})
-        if "encryptedFor" in body and body["encryptedFor"] != account["profile"]["id"]:
-            return 403, {}
-        if item_id and "lastKnownRevisionDate" in body:
-            if datetime.fromisoformat(date(body["lastKnownRevisionDate"])) != datetime.fromisoformat(old["revisionDate"]):
-                return 409, {}
+        error = write_error(account, body, old)
+        if error:
+            return error, {}
         now = timestamp(old.get("revisionDate"))
-        if action:
-            if action == "delete":
-                old["deletedDate"] = now
-            else:
-                old.pop("deletedDate", None)
-            old["revisionDate"] = now
-            return 200, old
         if kind == "sends":
             row = text_send(body, old)
-        elif kind == "ciphers":
-            row = cipher(body, old, now)
-            require("folderId" not in row or row["folderId"] in account["folders"])
         else:
             row = {"object": "folder", "name": sealed(body["name"])}
         row.update(id=item_id or str(uuid.uuid4()), revisionDate=now)

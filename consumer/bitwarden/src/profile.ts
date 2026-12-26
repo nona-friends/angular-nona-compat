@@ -200,7 +200,7 @@ export class LocalProfile {
     const folders = vault.folders();
     const crypto = this.client.crypto();
     try {
-      const encrypted = await ciphers.encrypt_list(data.items.map(toCipherView));
+      const encrypted = await ciphers.encrypt_list(data.items.map(item => toCipherView(item)));
       if (encrypted.length !== data.items.length || encrypted.some(row => String(row.encryptedFor) !== this.header.id)) {
         throw Error('Incomplete or mismatched SDK response');
       }

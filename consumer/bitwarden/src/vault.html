@@ -64,6 +64,29 @@
             }
             <button (click)="screen.set('settings')">Settings</button>
           </n-row>
+          @if (server()) {
+            <n-row [gap]="8">
+              <button (click)="screen.set('shared')">Shared folders</button>
+              @if (teams().length && scope() !== 'Archive') {
+                <label for="owner-filter">Vault</label>
+                <select id="owner-filter" [value]="owner()" (change)="filterOwner($any($event.target).value)">
+                  <option value="">All vaults</option>
+                  <option [value]="personal">My vault</option>
+                  @for (team of teams(); track team.id) { <option [value]="team.id">{{ team.name }}</option> }
+                </select>
+                @if (owner() && owner() !== personal) {
+                  <label for="shared-filter">Shared folder</label>
+                  <select id="shared-filter" [value]="sharedId()" (change)="filterShared($any($event.target).value)">
+                    <option value="">All shared folders</option>
+                    @for (folder of teamFolders(); track folder.id) {
+                      <option [value]="folder.id">Folder · {{ folder.name }}</option>
+                    }
+                  </select>
+                }
+              }
+            </n-row>
+            @if (!canCreate()) { <p>Choose a shared folder before adding an organization item.</p> }
+          }
           <n-row [gap]="8">
             <label for="search">Search vault</label>
             <input #searchInput id="search" type="search" placeholder="Name or &gt;name:mail" [value]="query()" (input)="search($any($event.target).value)" />
@@ -86,7 +109,7 @@
               }
             </select>
             <button (click)="screen.set('folders')">Folders</button>
-            <button (click)="screen.set('create')">New item</button>
+            <button [disabled]="!canCreate()" (click)="screen.set('create')">New item</button>
             @if (!server()) {
               <button [disabled]="!results().length" (click)="screen.set('bulk')">Bulk actions</button>
             }
@@ -96,14 +119,19 @@
             @for (item of visible(); track item.id) {
               <n-row [gap]="6">
                 @if (item.deleted) {
-                  <span>{{ item.name | ellipsis:32 }}</span>
+                  <span>{{ teams().length ? ownerName(item) + ' · ' : '' }}{{ item.name | ellipsis:32 }}</span>
                   <button (click)="move(item, {deleted: false})">Restore</button>
                   <button (click)="remove(item)">Delete forever</button>
                 } @else {
                   <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
-                  <span>{{ typeLabels[item.type] }} {{ item.reprompt ? 'Protected' : prefs().showUsername ? (item.fields['username'] || '' | ellipsis:24) : '' }}</span>
+                  <span>{{ teams().length ? ownerName(item) + ' · ' : '' }}{{ typeLabels[item.type] }} {{ item.reprompt ? 'Protected' : prefs().showUsername ? (item.fields['username'] || '' | ellipsis:24) : '' }}</span>
                   <button (click)="move(item, {favorite: !item.favorite})">{{ item.favorite ? 'Unfavorite' : 'Favorite' }}</button>
-                  <button (click)="move(item, {archived: !item.archived})">{{ item.archived ? 'Unarchive' : 'Archive item' }}</button>
+                  @if (!item.organizationId) {
+                    <button (click)="move(item, {archived: !item.archived})">{{ item.archived ? 'Unarchive' : 'Archive item' }}</button>
+                  }
+                  @if (server() && collections().length && !item.archived) {
+                    <button (click)="membership(item)">{{ item.organizationId ? 'Assign collections' : 'Share item' }}</button>
+                  }
                   <button (click)="remove(item)">Move to trash</button>
                 }
               </n-row>
@@ -121,6 +149,17 @@
               <button (click)="openImport()">Import data</button>
               <button (click)="openExport()">Export vault</button>
             </n-row>
+          }
+        }
+        @case ('shared') {
+          <vault-shared-folders [teams]="teams()" [collections]="collections()" [items]="items()"
+            [selectedTeam]="owner()" [busy]="busy()" (command)="manageShared($event)"
+            (opened)="openShared($event)" (cancelled)="back()" />
+        }
+        @case ('membership') {
+          @if (selected(); as item) {
+            <vault-membership [item]="item" [teams]="teams()" [collections]="collections()" [busy]="busy()"
+              (saved)="assign($event)" (cancelled)="back()" />
           }
         }
         @case ('send') {
@@ -202,6 +241,7 @@
         }
         @case ('edit') {
           @if (selected(); as item) {
+            @if (teams().length) { <p>Owned by {{ ownerName(item) }}</p> }
             <vault-editor [item]="item" [folders]="folders()" [canReprompt]="!!alias()"
               (saved)="save($event)" (cancelled)="back()" />
           }
@@ -209,6 +249,7 @@
         @case ('confirm') {
           @if (selected(); as item) {
             <h2>{{ item.name }}</h2>
+            @if (teams().length) { <p>Owned by {{ ownerName(item) }}</p> }
             <p>{{ item.deleted ? 'Delete this item permanently?' : 'Move this item to trash?' }}</p>
             <n-row [gap]="8">
               <button (click)="confirm(item)">{{ item.deleted ? 'Confirm deletion' : 'Confirm trash' }}</button>

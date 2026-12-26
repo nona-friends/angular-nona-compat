@@ -1,6 +1,7 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, untracked, viewChild, type ElementRef } from '@angular/core';
 import { CipherType } from '@bitwarden/common/vault/enums';
-import { matchesFavorite, matchesFolder, matchesType, NO_FOLDER } from '@bitwarden/vault/utils/vault-filter-predicates';
+import { matchesFavorite, matchesFolder, matchesType, matchesVault, matchesSharedFolder,
+  NO_FOLDER, MY_VAULT } from '@bitwarden/vault/utils/vault-filter-predicates';
 import { VaultRemountOnDirective } from '@bitwarden/vault/directives/remount-on.directive';
 import { PageComponent } from '@bitwarden/components/layout/page.component';
 import { ItemGroupComponent } from '@bitwarden/components/item/item-group.component';
@@ -24,13 +25,16 @@ import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
 import { ServerAccount, type ServerData } from './server.js';
 import { SendComponent, type Submission } from './send.js';
+import { MembershipComponent } from './membership.js';
+import { SharedFoldersComponent } from './shared-folders.js';
+import type { Assignment, SharedFolder, SharedCommand, Team } from './sharing.js';
 import { ImportShellComponent, type ImportFormat } from './import-shell.js';
 import { prepareBackup } from './backup-data.js';
 import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'shared' | 'membership';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -40,7 +44,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
-    SendComponent, ImportShellComponent, SwitcherComponent],
+    SendComponent, ImportShellComponent, SwitcherComponent, MembershipComponent, SharedFoldersComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -80,6 +84,14 @@ export class VaultDesktop {
   readonly available = !!testOrigin();
   readonly server = signal<'register' | 'login' | null>(null);
   readonly sends = signal<SendView[]>([]);
+  readonly teams = signal<Team[]>([]);
+  readonly collections = signal<SharedFolder[]>([]);
+  readonly owner = signal('');
+  readonly sharedId = signal('');
+  readonly personal = MY_VAULT;
+  readonly teamFolders = computed(() => this.collections().filter(row => row.organizationId === this.owner()));
+  readonly canCreate = computed(() => !this.owner() || this.owner() === MY_VAULT ||
+    !!this.sharedId() || this.teamFolders().length === 1);
   private destroyed = false;
   storage?: ProfileStorage;
   readonly selected = signal<VaultItem | null>(null);
@@ -103,16 +115,20 @@ export class VaultDesktop {
     [CipherType.DriversLicense]: 'Driver’s license', [CipherType.Passport]: 'Passport',
   };
   private timeout?: ReturnType<typeof setTimeout>;
+  private sessionDeadline?: ReturnType<typeof setTimeout>;
 
   readonly searchPlan = computed(() => compileSearch(this.query(), this.items(), this.folders()));
   readonly results = computed(() => {
     const scope = this.scope();
     const search = this.searchPlan();
     const folder = this.folderId() ? [this.folderId()] : undefined;
+    const owner = this.owner() ? [this.owner()] : undefined;
+    const shared = this.sharedId() ? [this.sharedId()] : undefined;
     const direction = this.descending() ? -1 : 1;
     return this.items().filter(item => {
       if (scope === 'Trash' ? !item.deleted : item.deleted || item.archived !== (scope === 'Archive')) return false;
-      if (!matchesFavorite(item, scope === 'Favorites') || !matchesFolder(item, folder) ||
+      if (!matchesVault(item, owner) || !matchesSharedFolder(item, shared) ||
+          !matchesFavorite(item, scope === 'Favorites') || !matchesFolder(item, folder) ||
           !matchesType(item, this.type())) return false;
       return search.matches(item);
     }).sort((a, b) => direction * a.name.localeCompare(b.name));
@@ -133,7 +149,11 @@ export class VaultDesktop {
     } catch { this.alert.set('Private test storage unavailable. Check the directory and permissions.'); }
   }
 
-  settled() { return this.pending; }
+  async settled() {
+    // A failed shared refresh may queue a lock before the first operation returns.
+    let current;
+    do { current = this.pending; await current; } while (current !== this.pending);
+  }
 
   private transact(operation: () => Promise<void>, message: string, locking = false) {
     if ((this.busy() && !locking) || this.destroyed) return;
@@ -142,7 +162,14 @@ export class VaultDesktop {
     this.alert.set('');
     this.pending = this.pending.then(async () => {
       try { await operation(); }
-      catch { if (!this.destroyed && this.generation === generation) this.alert.set(message); }
+      catch {
+        if (!this.destroyed && this.generation === generation) {
+          if (this.profile instanceof ServerAccount && this.profile.mustLock) {
+            this.lock();
+            this.alert.set('Cannot confirm access to server data. Sign in again.');
+          } else this.alert.set(message);
+        }
+      }
       finally {
         if (this.generation === generation) {
           this.busy.set(false);
@@ -196,6 +223,10 @@ export class VaultDesktop {
             mode === 'register', defaults, connection.signal);
           if (this.destroyed) { profile.dispose(); return; }
           this.profile = profile;
+          // Account expiry applies even if the user disables the inactivity timer.
+          this.sessionDeadline = setTimeout(() => {
+            if (this.profile === profile) this.lock();
+          }, profile.sessionRemaining);
           this.alias.set(profile.alias);
           this.server.set('login');
           this.install(data);
@@ -227,10 +258,70 @@ export class VaultDesktop {
   }
 
   private install(data: VaultData | ServerData) {
-    if ('sends' in data) this.sends.set(data.sends);
+    if ('sends' in data) {
+      this.sends.set(data.sends);
+      this.teams.set(data.teams);
+      this.collections.set(data.collections);
+      if (this.owner() && this.owner() !== MY_VAULT && !data.teams.some(team => team.id === this.owner())) {
+        this.filterOwner('');
+      } else if (this.sharedId() && !this.teamFolders().some(row => row.id === this.sharedId())) {
+        this.filterShared('');
+      }
+    }
     this.items.set(data.items);
     this.folders.set(data.folders);
     this.prefs.set(data.prefs);
+  }
+
+  ownerName(item: VaultItem) {
+    if (!item.organizationId) return 'My vault';
+    return this.teams().find(team => team.id === item.organizationId)?.name ?? 'Unavailable organization';
+  }
+
+  filterOwner(id: string) {
+    if (id && id !== MY_VAULT && !this.teams().some(team => team.id === id)) return;
+    this.owner.set(id);
+    this.filterShared('');
+  }
+
+  filterShared(id: string) {
+    if (id && !this.teamFolders().some(row => row.id === id)) return;
+    this.sharedId.set(id);
+    this.page.set(0);
+  }
+
+  openShared({organizationId, collectionId}: {organizationId: string; collectionId: string}) {
+    this.show('All items');
+    this.filterOwner(organizationId);
+    this.filterShared(collectionId);
+  }
+
+  manageShared(command: SharedCommand) {
+    const profile = this.profile;
+    if (!(profile instanceof ServerAccount) || this.screen() !== 'shared') return;
+    this.transact(async () => {
+      const data = await profile.manage(command, this.prefs());
+      if (!this.destroyed && this.profile === profile) this.install(data);
+    }, 'Could not confirm the shared folder change. Return to the vault and sync before retrying.');
+  }
+
+  membership(item: VaultItem) {
+    if (!(this.profile instanceof ServerAccount) || this.busy() || item.deleted || item.archived) return;
+    const open = () => { this.selected.set(item); this.screen.set('membership'); };
+    if (item.reprompt) this.verify(open);
+    else open();
+  }
+
+  assign(destination: Assignment) {
+    const profile = this.profile;
+    const item = this.selected();
+    if (!(profile instanceof ServerAccount) || !item || this.screen() !== 'membership') return;
+    this.transact(async () => {
+      const data = await profile.assign(item, destination, this.prefs());
+      if (this.destroyed || this.profile !== profile) return;
+      this.install(data);
+      this.openShared({organizationId: destination.organizationId, collectionId: destination.collectionIds[0]});
+    }, 'Could not confirm the assignment. Return to the vault and sync before retrying.');
   }
 
   sync() {
@@ -265,7 +356,11 @@ export class VaultDesktop {
     const action = this.verifiedAction;
     if (!this.profile || !action || this.screen() !== 'verify' || this.busy()) return;
     try { this.profile.verifyPassword(password); }
-    catch { this.alert.set('Incorrect profile password.'); return; }
+    catch {
+      if (this.profile instanceof ServerAccount && this.profile.mustLock) this.lock();
+      else this.alert.set('Incorrect profile password.');
+      return;
+    }
     this.verifiedAction = undefined;
     this.alert.set('');
     this.back();
@@ -335,10 +430,14 @@ export class VaultDesktop {
 
   end() {
     clearTimeout(this.timeout);
+    clearTimeout(this.sessionDeadline);
     this.clearTask();
     this.items.set([]);
     this.folders.set([]);
     this.sends.set([]);
+    this.teams.set([]);
+    this.collections.set([]);
+    this.filterOwner('');
     this.server.set(null);
     this.selected.set(null);
     this.folderName.set('');
@@ -353,7 +452,7 @@ export class VaultDesktop {
     this.page.set(0);
     this.folderOffset.set(0);
     // Re-evaluate lazy computeds before hiding them so their caches release item references.
-    untracked(() => { this.results(); this.visible(); this.folderRows(); });
+    untracked(() => { this.results(); this.visible(); this.folderRows(); this.teamFolders(); });
     this.screen.set('start');
   }
 
@@ -457,6 +556,7 @@ export class VaultDesktop {
 
   show(scope: Scope) {
     this.scope.set(scope);
+    this.filterOwner('');
     this.folderId.set('');
     this.type.set(null);
     this.search('');
@@ -516,7 +616,15 @@ export class VaultDesktop {
   }
 
   create(type: CipherType, fields: Record<string, string> = {}) {
+    if (!this.canCreate()) {
+      this.alert.set('Choose a shared folder before adding an organization item.');
+      return;
+    }
     const item = newItem(type);
+    if (this.owner() && this.owner() !== MY_VAULT) {
+      item.organizationId = this.owner();
+      item.collectionIds = [this.sharedId() || this.teamFolders()[0].id];
+    }
     item.fields = fields;
     if (this.folderId() && this.folderId() !== NO_FOLDER) item.folderId = this.folderId();
     item.favorite = this.scope() === 'Favorites';
@@ -528,7 +636,11 @@ export class VaultDesktop {
       const items = this.items().map(current => current.id === item.id ? recordChanges(current, item) : current);
       this.change({ items }, () => this.back());
     } else {
-      this.change({ items: [...this.items(), { ...item, id: newId() }] }, () => this.show('All items'));
+      this.change({ items: [...this.items(), { ...item, id: newId() }] }, () => {
+        if (item.organizationId && item.collectionIds?.length) {
+          this.openShared({organizationId: item.organizationId, collectionId: item.collectionIds[0]});
+        } else this.show('All items');
+      });
     }
   }
 

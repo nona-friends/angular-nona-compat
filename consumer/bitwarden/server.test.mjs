@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseSends } from './send.test.mjs'
+import { exerciseSharing } from './sharing.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { SdkRequest, sdkFetch, testOrigin } from './sdk/http.js'
 
@@ -36,11 +37,22 @@ delete process.env.NONA_BITWARDEN_TEST_PORT
 async function exercise(port) {
   const { gui, all, close } = createTestGui()
   const calls = []
-  let fault, paused, aborted = false, closed = 0
+  let fault, paused, denyUpdate = false, aborted = false, closed = 0
+  // Drive the one-hour token deadline without sleeping or changing SDK time.
+  const deadlines = new Map()
   const context = {
     testGui: gui, WebAssembly: undefined, TextEncoder, TextDecoder, Blob, AbortController,
     performance, crypto: { getRandomValues: array => globalThis.crypto.getRandomValues(array) },
-    queueMicrotask, setTimeout, clearTimeout,
+    queueMicrotask,
+    setTimeout(fn, ms, ...args) {
+      if (!(ms > 3_000_000 && ms <= 3_600_000)) return setTimeout(fn, ms, ...args)
+      const handle = {}
+      deadlines.set(handle, () => fn(...args))
+      return handle
+    },
+    clearTimeout(handle) {
+      if (!deadlines.delete(handle)) clearTimeout(handle)
+    },
     console: { log(line) { assert.ok(line === 'closed'); closed++ }, error() { assert.fail('Unexpected error log') } },
     process: { platform: process.platform, env: { NONA_BITWARDEN_TEST_PORT: port } },
     async fetch(url, init) {
@@ -52,6 +64,10 @@ async function exercise(port) {
       if (init.body) {
         const body = await new Request(url, init).text()
         assert.ok(!body.includes(marker) && !body.includes(password), 'Sent a plaintext fixture')
+      }
+      if (denyUpdate && label === 'PUT /api/ciphers/:id') {
+        denyUpdate = false
+        return Response.json({}, { status: 403 })
       }
       if (path === '/api/sync' && paused) {
         paused.resolve()
@@ -101,6 +117,8 @@ async function exercise(port) {
     assert.ok(find('button', 'Sign in'))
     assert.ok(!find('password', 'Test password').props.text)
     assert.ok(!vault.items().length && !vault.folders().length && !vault.sends().length)
+    assert.ok(!vault.teams().length && !vault.collections().length && !vault.owner() && !vault.sharedId())
+    assert.equal(deadlines.size, 0)
     assert.ok(!vault.profile && !vault.selected() && !vault.visible().length && !all('textview').length)
   }
   const item = name => vault.items().find(row => row.name === name)
@@ -111,7 +129,7 @@ async function exercise(port) {
   }
   try {
     exerciseSync(context.parseSync)
-    console.log('PASS strict sync schema, personal types, duplicate and unsupported data checks')
+    console.log('PASS strict sync schema, personal types, team roles, permissions and cross-team references')
     await click('Register on test server')
     await enter('Profile alias', 'user@example.invalid')
     await enter('Test password', password, 'password')
@@ -238,6 +256,24 @@ async function exercise(port) {
     await click('Confirm deletion')
     assert.ok(!item(note) && count('DELETE /api/ciphers/:id') === 1)
     console.log('PASS wrong password rejected, sign in again, decrypted records and permanent deletion')
+    await exerciseSharing({vault, all, find, click, enter, select, change, item, count, signIn, password, login, locked,
+      setFault: modify => { fault = modify }})
+    await enter('Search vault', login)
+    assert.equal(vault.results().length, 1)
+    const syncs = count('GET /api/sync')
+    denyUpdate = true
+    await click('Unfavorite')
+    assert.ok(!denyUpdate && count('GET /api/sync') === syncs)
+    locked()
+    await signIn(password)
+    assert.ok(item(login)?.favorite && item(login).organizationId)
+    assert.equal(deadlines.size, 1)
+    deadlines.values().next().value()
+    await vault.settled()
+    await client.applied()
+    locked()
+    console.log('PASS rejected organization write before sync and token deadline both lock the vault')
+    await signIn(password)
     paused = Promise.withResolvers()
     activate('button', 'Sync now', 'activate', {})
     await Promise.race([paused.promise, vault.settled().then(() => {

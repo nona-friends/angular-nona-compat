@@ -3,6 +3,7 @@ import {
 } from '@bitwarden/common/vault/enums';
 import type {
   CipherId, CipherView, FieldView, FolderId, LinkedIdType, LoginUriView, LoginView, PasswordHistoryView,
+  OrganizationId, CollectionId,
 } from '@bitwarden/sdk-internal';
 import { UriMatchType } from '@bitwarden/sdk-internal';
 import type { CustomField, LoginAddress, VaultItem } from './model.js';
@@ -15,6 +16,7 @@ const metadata = Symbol('cipher metadata');
 interface EditorItem extends VaultItem {
   [metadata]?: Pick<CipherView, 'key' | 'permissions' | 'localData' | 'organizationUseTotp'> & {
     id: string;
+    organizationId?: string;
     type: CipherType;
     login?: Pick<LoginView, 'uris' | 'autofillOnPageLoad' | 'httpAuthenticationEnabled' | 'passwordRevisionDate'>;
   };
@@ -61,7 +63,7 @@ function only(value: object, allowed: readonly string[]) {
   }
 }
 
-function uuid<T extends CipherId | FolderId | string>(value: unknown): T {
+function uuid<T extends CipherId | FolderId | OrganizationId | CollectionId | string>(value: unknown): T {
   requireSupported(typeof value === 'string' &&
     /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value), 'invalid UUID');
   return value as unknown as T;
@@ -133,9 +135,12 @@ function address(item: LoginUriView | LoginAddress): LoginAddress {
   return { uri: item.uri, match: item.match };
 }
 
-/** Map an editable, personal item. The caller manages revision dates on edits. */
-export function toCipherView(item: VaultItem): CipherView {
+/** Local profiles and backups are always personal. Only the authenticated
+ * server adapter may supply an organization after checking its membership. */
+export function toCipherView(item: VaultItem, owner?: string): CipherView {
   const extra = (item as EditorItem)[metadata];
+  requireSupported(item.organizationId === owner && (!extra || extra.organizationId === owner) &&
+    Boolean(item.collectionIds?.length) === Boolean(owner), 'invalid owner or collections');
   requireSupported(!extra || (extra.id === item.id && extra.type === item.type), 'changed identity or type');
   const kind = payload[item.type];
   requireSupported(kind, 'unknown cipher type');
@@ -148,7 +153,9 @@ export function toCipherView(item: VaultItem): CipherView {
   const cipher: CipherView = {
     id: uuid<CipherId>(item.id),
     folderId: item.folderId === null ? undefined : uuid<FolderId>(item.folderId),
-    collectionIds: [], name: item.name, notes: item.notes || undefined,
+    organizationId: owner ? uuid<OrganizationId>(owner) : undefined,
+    collectionIds: (item.collectionIds ?? []).map(id => uuid<CollectionId>(id)),
+    name: item.name, notes: item.notes || undefined,
     favorite: item.favorite, type: item.type,
     reprompt: item.reprompt ? CipherRepromptType.Password : CipherRepromptType.None,
     edit: true, viewPassword: true,
@@ -192,20 +199,20 @@ export function toCipherView(item: VaultItem): CipherView {
 }
 
 /**
- * Only personal ciphers without attachments or passkeys are editable.
+ * Only full-access ciphers without attachments or passkeys are editable.
  * Preserve the reprompt flag so the desktop can gate access to the editor.
  */
-export function fromCipherView(cipher: CipherView): VaultItem {
+export function fromCipherView(cipher: CipherView, owner?: string): VaultItem {
   const kind = payload[cipher.type];
   requireSupported(kind, 'unknown cipher type');
   requireSupported(!cipher.partial && cipher.edit === true && cipher.viewPassword === true &&
     (cipher.reprompt === CipherRepromptType.None || cipher.reprompt === CipherRepromptType.Password),
     'restricted or partial cipher');
-  requireSupported(cipher.collectionIds.length === 0 && cipher.organizationId === undefined,
-    'shared or organization cipher');
+  requireSupported(cipher.organizationId === owner && Boolean(cipher.collectionIds.length) === Boolean(owner),
+    'unexpected organization or collections');
   requireSupported(!cipher.attachments?.length && !cipher.attachmentDecryptionFailures?.length,
     'attachments or decryption failures');
-  only(cipher, ['id', 'folderId', 'collectionIds', 'key', 'name', 'notes', 'type', kind, 'favorite',
+  only(cipher, ['id', 'folderId', 'organizationId', 'collectionIds', 'key', 'name', 'notes', 'type', kind, 'favorite',
     'reprompt', 'organizationUseTotp', 'edit', 'viewPassword', 'permissions', 'localData', 'attachments',
     'attachmentDecryptionFailures', 'fields', 'passwordHistory', 'creationDate', 'revisionDate',
     'deletedDate', 'archivedDate', 'partial']);
@@ -219,7 +226,7 @@ export function fromCipherView(cipher: CipherView): VaultItem {
   const fields = strings(view, direct[kind]);
   const id = uuid<string>(cipher.id);
   const extra: NonNullable<EditorItem[typeof metadata]> = {
-    id, type: cipher.type, key: cipher.key, organizationUseTotp: cipher.organizationUseTotp,
+    id, type: cipher.type, organizationId: owner, key: cipher.key, organizationUseTotp: cipher.organizationUseTotp,
     permissions: cipher.permissions && { ...cipher.permissions },
     localData: cipher.localData && { ...cipher.localData },
   };
@@ -247,6 +254,7 @@ export function fromCipherView(cipher: CipherView): VaultItem {
     only(view, direct[kind]);
   }
   const item: EditorItem = {
+    ...(owner ? { organizationId: uuid<string>(owner), collectionIds: cipher.collectionIds.map(id => uuid<string>(id)) } : {}),
     id, type: cipher.type, name: cipher.name, notes: cipher.notes ?? '', favorite: cipher.favorite,
     reprompt: cipher.reprompt === CipherRepromptType.Password,
     uriMatch: addresses[0]?.match, additionalUris: addresses.slice(1),

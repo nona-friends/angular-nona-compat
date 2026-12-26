@@ -3,6 +3,7 @@ import {
   type CipherView, type CipherViewType, type Folder as SdkFolder, type FolderId,
   type LocalUserDataKeyState, type MasterPasswordUnlockData, type Send, type SendId,
   type SendView, type UserId,
+  type OrganizationId, type UnsignedSharedKey, type CollectionId,
 } from '@bitwarden/sdk-internal';
 import { cancelRequests, deleteFolder, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import { toCipherView, fromCipherView } from './cipher-map.js';
@@ -14,8 +15,14 @@ import type { Submission } from './send.js';
 import type { Preferences } from './settings.js';
 import { validAlias } from './storage.js';
 import { assertItemsFit, assertSendsFit } from './ui-limits.js';
+import { changeCollection, checkAssignment, openCollections,
+  type Team, type SharedFolder, type Assignment, type SharedCommand } from './sharing.js';
 
-export interface ServerData extends VaultData { sends: SendView[] }
+export interface ServerData extends VaultData {
+  sends: SendView[];
+  teams: Team[];
+  collections: SharedFolder[];
+}
 
 function payload(view: CipherView): CipherViewType {
   if (view.login) return { login: view.login };
@@ -53,6 +60,9 @@ export class ServerAccount {
     deviceName: 'Isolated desktop fixture', devicePushToken: undefined,
   };
   private readonly ciphers = new SdkRepository<Cipher>();
+  // A decrypted view belongs to exactly one snapshot. The SDK can render
+  // the same revision with a different number of fractional digits.
+  private sources = new WeakMap<VaultItem, Cipher>();
   private readonly folders = new SdkRepository<SdkFolder>();
   private readonly sends = new SdkRepository<Send>();
   private readonly keys = new SdkRepository<LocalUserDataKeyState>();
@@ -65,6 +75,12 @@ export class ServerAccount {
   private cancelled = false;
   private disposed = false;
   private needsSync = false;
+  private teams: Team[] = [];
+  private collections: SharedFolder[] = [];
+  private organizationKeys = new Map<OrganizationId, UnsignedSharedKey>();
+  private invalidMembership = false;
+  get sessionRemaining() { return Math.max(0, this.expires - Date.now()); }
+  get mustLock() { return this.invalidMembership || this.sessionRemaining === 0; }
 
   private constructor(readonly alias: string, private readonly origin: string) {
     this.email = alias + '@example.invalid';
@@ -181,10 +197,23 @@ export class ServerAccount {
   }
 
   async sync(prefs: Preferences): Promise<ServerData> {
+    try { return await this.loadSnapshot(prefs); }
+    catch (error) {
+      // A failed refresh may mean access was revoked. Never keep a stale
+      // shared vault open or retry against half-initialized organization keys.
+      if (this.organizationKeys.size) this.invalidMembership = true;
+      throw error;
+    }
+  }
+
+  private async loadSnapshot(prefs: Preferences): Promise<ServerData> {
     const response = await readAccount(this.origin, 'sync?excludeDomains=true', this.access());
     this.active();
     if (!this.account) throw Error('Missing account state');
     const rows = parseSync(response, this.accountId, this.email, this.account);
+    if (rows.organizationKeys.size) this.invalidMembership = true;
+    const collections = await openCollections(this.client, this.organizationKeys, rows.organizationKeys, rows.collections);
+    this.active();
     const vault = this.client.vault();
     const ciphers = vault.ciphers();
     const folders = vault.folders();
@@ -194,8 +223,16 @@ export class ServerAccount {
       for (const row of rows.ciphers) {
         const view = await ciphers.decrypt(row);
         this.active();
-        const item = fromCipherView(view);
+        const item = fromCipherView(view, row.organizationId ? String(row.organizationId) : undefined);
         if (item.id !== String(row.id)) throw Error('Mismatched item');
+        if (item.organizationId) {
+          const ids = item.collectionIds ?? [];
+          checkAssignment(collections, item.organizationId, ids);
+          if (ids.length !== row.collectionIds.length || !row.collectionIds.every(id => ids.includes(String(id)))) {
+            throw Error('Mismatched collection membership');
+          }
+        }
+        this.sources.set(item, row);
         items.push(item);
       }
       const names = rows.folders.map(row => {
@@ -211,22 +248,32 @@ export class ServerAccount {
       this.access();
       assertItemsFit(items, names);
       assertSendsFit(views);
-      // Commit all three tables together after validating every decrypted view.
+      // Publish the memberships and all tables together after validating every decrypted view.
       replace(this.ciphers, rows.ciphers);
       replace(this.folders, rows.folders);
       replace(this.sends, rows.sends);
+      this.teams = rows.teams;
+      this.collections = collections;
+      this.organizationKeys = rows.organizationKeys;
+      this.invalidMembership = false;
       this.needsSync = false;
-      return { items, folders: names, sends: views, prefs };
+      return { items, folders: names, sends: views, teams: this.teams, collections, prefs };
     } finally { sends.free(); folders.free(); ciphers.free(); vault.free(); }
   }
 
   private async write(operation: () => Promise<void>, prefs: Preferences) {
-    this.access();
-    if (this.needsSync) throw Error('Sync required before retry');
-    // A lost reply can mean the server already committed. Never replay a write
-    // until a fresh complete snapshot has been installed.
-    this.needsSync = true;
-    await operation();
+    try {
+      this.access();
+      if (this.needsSync) throw Error('Sync required before retry');
+      // A lost reply can mean the server already committed. Never replay a write
+      // until a fresh complete snapshot has been installed.
+      this.needsSync = true;
+      await operation();
+    } catch (error) {
+      // SDK write errors can precede any refresh and hide a permissions change.
+      if (this.organizationKeys.size) this.invalidMembership = true;
+      throw error;
+    }
     return this.sync(prefs);
   }
 
@@ -262,6 +309,14 @@ export class ServerAccount {
   }
 
   private async putItem({id, before, after}: {id: string; before?: VaultItem; after?: VaultItem}) {
+    if (before && after && (before.organizationId !== after.organizationId ||
+        JSON.stringify(before.collectionIds) !== JSON.stringify(after.collectionIds))) {
+      throw Error('Use the dedicated ownership or collection operation');
+    }
+    if (after?.organizationId) {
+      checkAssignment(this.collections, after.organizationId, after.collectionIds ?? []);
+      if (after.archived) throw Error('Organization archive unsupported');
+    }
     const vault = this.client.vault();
     const ciphers = vault.ciphers();
     const cipherId = id as unknown as CipherId;
@@ -273,9 +328,9 @@ export class ServerAccount {
         if (after.deleted) await ciphers.soft_delete(cipherId);
         else await ciphers.restore(cipherId);
       } else {
-        const view = toCipherView(after);
+        const view = toCipherView(after, after.organizationId);
         const common = {
-          name: view.name, notes: view.notes, type: payload(view), organizationId: undefined,
+          name: view.name, notes: view.notes, type: payload(view), organizationId: view.organizationId,
           folderId: view.folderId, favorite: view.favorite, fields: view.fields ?? [],
           reprompt: view.reprompt, archivedDate: view.archivedDate,
         };
@@ -283,9 +338,41 @@ export class ServerAccount {
           if (!before.revisionDate) throw Error('Missing original revision');
           await ciphers.edit({ ...common, id: cipherId, key: view.key, attachments: [],
             revisionDate: before.revisionDate });
-        } else await ciphers.create({ ...common, collectionIds: [] });
+        } else await ciphers.create({ ...common, collectionIds: view.collectionIds });
       }
     } finally { ciphers.free(); vault.free(); }
+  }
+
+  manage(command: SharedCommand, prefs: Preferences) {
+    if ('remove' in command && [...this.ciphers.records.values()].some(row =>
+        row.collectionIds.some(id => String(id) === command.remove))) throw Error('Shared folder in use');
+    return this.write(() => changeCollection(this.client, this.origin, () => this.access(),
+      this.teams, this.collections, command), prefs);
+  }
+
+  assign(item: VaultItem, destination: Assignment, prefs: Preferences) {
+    checkAssignment(this.collections, destination.organizationId, destination.collectionIds);
+    const row = this.ciphers.records.get(item.id);
+    if (!row?.id || row.deletedDate || row.archivedDate || this.sources.get(item) !== row ||
+        (row.organizationId ? String(row.organizationId) : undefined) !== item.organizationId ||
+        (row.organizationId && String(row.organizationId) !== destination.organizationId)) {
+      throw Error('Stale or unsupported assignment');
+    }
+    const id = row.id;
+    const ids = destination.collectionIds.slice() as unknown as CollectionId[];
+    return this.write(async () => {
+      const vault = this.client.vault();
+      const ciphers = vault.ciphers();
+      try {
+        if (row.organizationId) {
+          await ciphers.update_collection(id, ids);
+        } else {
+          const original = await ciphers.decrypt(row);
+          this.access();
+          await ciphers.share_cipher(original, destination.organizationId as unknown as OrganizationId, ids);
+        }
+      } finally { ciphers.free(); vault.free(); }
+    }, prefs);
   }
 
   send(change: Submission | { remove: SendId }, prefs: Preferences) {
@@ -304,6 +391,10 @@ export class ServerAccount {
     this.token = '';
     this.unlockData = undefined;
     this.account = undefined;
+    this.teams = [];
+    this.collections = [];
+    this.organizationKeys.clear();
+    this.sources = new WeakMap();
     cancelRequests();
   }
 
