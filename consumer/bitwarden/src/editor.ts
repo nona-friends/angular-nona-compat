@@ -1,8 +1,9 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output, type SimpleChanges } from '@angular/core';
 import { CipherType, toCipherTypeName } from '@bitwarden/common/vault/enums';
 import { CreditCardNumberPipe } from '@bitwarden/vault/pipes/credit-card-number.pipe';
+import { CustomFieldsComponent, customFieldError } from './custom-fields.js';
 import { GeneratorComponent } from './generator.js';
-import type { Folder, VaultItem } from './model.js';
+import type { CustomField, Folder, VaultItem } from './model.js';
 
 interface Field {
   key: string;
@@ -100,7 +101,7 @@ const fieldsByType: Record<CipherType, readonly Field[]> = {
 @Component({
   selector: 'vault-editor',
   standalone: true,
-  imports: [CreditCardNumberPipe, GeneratorComponent],
+  imports: [CreditCardNumberPipe, GeneratorComponent, CustomFieldsComponent],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './editor.html',
 })
@@ -116,7 +117,8 @@ export class ItemEditorComponent {
   typeName = '';
   fields: readonly Field[] = [];
   page = 0;
-  organizing = false;
+  tab: 'details' | 'organize' | 'custom' = 'details';
+  customFields: CustomField[] = [];
   generating = false;
   revealed = '';
 
@@ -124,6 +126,7 @@ export class ItemEditorComponent {
     if (!changes['item']) return;
     const item = this.item();
     this.draft = { ...item, fields: { ...item.fields } };
+    this.customFields = (item.customFields ?? []).map(field => ({ ...field }));
     this.typeName = toCipherTypeName(item.type)?.replace(/([a-z])([A-Z])/g, '$1 $2') ?? '';
     this.fields = fieldsByType[item.type];
     this.generating = false;
@@ -131,9 +134,18 @@ export class ItemEditorComponent {
   }
 
   showPage(page: number) {
-    this.revealed = '';
-    this.organizing = false;
+    this.showTab('details');
     this.page = page;
+  }
+
+  showTab(tab: 'details' | 'organize' | 'custom') {
+    this.revealed = '';
+    this.tab = tab;
+  }
+
+  get error() {
+    if (!this.draft.name.trim()) return 'Enter an item name to save.';
+    return customFieldError(this.customFields, this.draft.type);
   }
 
   toggleReveal(key: string) {
@@ -152,8 +164,8 @@ export class ItemEditorComponent {
   }
 
   save() {
-    const name = this.draft.name.trim();
-    if (!name) return;
-    this.saved.emit({ ...this.draft, name, fields: { ...this.draft.fields } });
+    if (this.error) return;
+    const customFields = this.customFields.map(field => ({ ...field, name: field.name.trim() }));
+    this.saved.emit({ ...this.draft, name: this.draft.name.trim(), fields: { ...this.draft.fields }, customFields });
   }
 }

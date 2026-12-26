@@ -132,6 +132,38 @@ scene.commit()
 assert.equal(password.disposed, true)
 assert.equal(password.events.size, 0)
 assert.ok(secret.value === '')
+
+// Nested layout changes must retain owned controls and their original subscriptions.
+const outer = append(section, 'div')
+const inner = append(outer, 'div')
+const search = append(inner, 'input', { type: 'search', 'aria-label': 'Search' })
+renderer.setProperty(search, 'value', 'initial')
+const edits = []
+renderer.listen(search, 'input', event => edits.push(event.target.value))
+scene.commit()
+const searchWidget = mock.all('entry').find(widget => widget.props.accessibleName === 'Search')
+const input = searchWidget.events.get('input')
+for (const layout of ['row', 'column']) {
+  const oldInner = searchWidget.parent
+  const oldOuter = oldInner.parent
+  for (const container of [outer, inner]) {
+    if (layout === 'row') renderer.addClass(container, 'make-row')
+    else renderer.removeClass(container, 'make-row')
+  }
+  scene.commit()
+  assert.ok(oldInner.disposed && oldOuter.disposed)
+  assert.equal(searchWidget.parent.kind, layout)
+  assert.equal(searchWidget.parent.parent.kind, layout)
+  assert.equal(mock.all('entry').find(widget => widget.props.accessibleName === 'Search'), searchWidget)
+  assert.equal(searchWidget.events.get('input'), input)
+  assert.equal(search.value, layout === 'row' ? 'initial' : 'row')
+  input({text: layout})
+}
+assert.deepEqual(edits, ['row', 'column'])
+renderer.removeChild(section, outer)
+scene.commit()
+assert.equal(searchWidget.disposed, true)
+assert.equal(searchWidget.events.size, 0)
 append(section, 'iframe')
 assert.throws(() => scene.commit(), /Unsupported native element iframe/)
 mock.close()

@@ -7,22 +7,48 @@ export function createTestGui() {
     constructor(kind, props, children) {
       this.kind = kind
       this.props = {...props}
-      this.children = children
+      this.children = []
+      this.setChildren(children)
       this.events = new Map()
     }
-    update(props) { Object.assign(this.props, props) }
-    setChildren(children) { this.children = children }
+    update(props) {
+      assert.ok(!this.disposed, 'Cannot update a disposed widget')
+      Object.assign(this.props, props)
+    }
+    attach(owner) {
+      assert.ok(!this.disposed, 'Cannot attach a disposed widget')
+      assert.ok(!this.owner || this.owner === owner, 'Widget belongs to a different window')
+      this.owner = owner
+      for (const child of this.children) child.attach(owner)
+    }
+    setChildren(children) {
+      assert.ok(!this.disposed, 'Cannot change children of a disposed widget')
+      for (const child of children) {
+        assert.ok(!child.parent || child.parent === this, 'Widget is already attached')
+        child.attach(this.owner)
+      }
+      for (const child of this.children) child.parent = null
+      this.children = [...children]
+      for (const child of children) child.parent = this
+    }
     on(event, handler) {
       assert.ok(!this.events.has(event))
       this.events.set(event, handler)
       subscriptions++
       return () => { assert.ok(this.events.delete(event)); subscriptions-- }
     }
-    dispose() { this.disposed = true }
+    dispose() {
+      if (this.disposed) return
+      if (this.parent) this.parent.setChildren(this.parent.children.filter(child => child !== this))
+      const children = this.children
+      this.setChildren([])
+      this.disposed = true
+      for (const child of children) child.dispose()
+    }
   }
   class Window {
     constructor(options) { this.options = options; window = this }
-    setRoot(root) { this.root = root; return this }
+    setRoot(root) { root.attach(this); this.root = root; return this }
     open() {}
     addShortcut(key, modifiers, callback) {
       this.shortcut = callback

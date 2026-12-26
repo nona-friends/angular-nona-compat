@@ -42,6 +42,7 @@
             </select>
             <button (click)="screen.set('folders')">Folders</button>
             <button (click)="screen.set('create')">New item</button>
+            <button [disabled]="!results().length" (click)="screen.set('bulk')">Bulk actions</button>
           </n-row>
           <h3>{{ scope() }} · {{ results().length | pluralize:'item':'items' }}</h3>
           <bit-item-group *vaultRemountOn="scope()">
@@ -69,6 +70,10 @@
             <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
           </n-row>
         }
+        @case ('bulk') {
+          <vault-bulk [results]="results()" [folders]="folders()" [trash]="scope() === 'Trash'"
+            [archive]="scope() === 'Archive'" (changed)="applyBulk($event)" (cancelled)="back()" />
+        }
         @case ('settings') {
           <vault-settings [prefs]="prefs()" (saved)="savePreferences($event)" (cancelled)="back()" />
         }
@@ -82,14 +87,18 @@
               <button type="submit" [disabled]="!canSaveFolder()">{{ editingFolder() ? 'Save folder' : 'Add folder' }}</button>
             </n-row>
           </form>
-          @for (folder of folders(); track folder.id) {
+          @for (folder of folderRows(); track folder.id) {
             <n-row [gap]="8">
               <span>{{ folder.name }}</span>
               <button (click)="editingFolder.set(folder.id); folderName.set(folder.name)">Rename</button>
               <button (click)="removeFolder(folder.id)">Remove folder</button>
             </n-row>
           }
-          <button (click)="back()">Back to vault</button>
+          <n-row [gap]="8">
+            <button [disabled]="!folderOffset()" (click)="folderOffset.set(folderOffset() - 6)">Previous folders</button>
+            <button [disabled]="folderOffset() + 6 >= folders().length" (click)="folderOffset.set(folderOffset() + 6)">Next folders</button>
+            <button (click)="back()">Back to vault</button>
+          </n-row>
         }
         @case ('create') {
           <h2>Choose item type</h2>

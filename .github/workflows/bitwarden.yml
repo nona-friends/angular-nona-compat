@@ -5,6 +5,8 @@ on:
       - 'consumer/bitwarden/**'
       - 'src/**'
       - 'consumer-cli.mjs'
+      - 'test-gui.mjs'
+      - 'tsconfig.base.json'
       - 'ci/bitwarden-desktop.*'
       - 'ci/build-elf.sh'
       - 'matrix/21/**'
@@ -37,14 +39,8 @@ jobs:
       - name: Compile external consumer from the packed CLI
         run: |
           npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
-          npm run build:bitwarden -- out/upstream
+          npm run build:bitwarden -- out/upstream --elf
           npm run test:bitwarden
-      - name: Compile the tested application bundle with Nona v0.38.0
-        run: |
-          mkdir -p out/21
-          cp out/bitwarden/desktop.js out/21/probe.js
-          bash ci/build-elf.sh 21
-          cp out/21/probe out/bitwarden/desktop
       - name: Exercise GTK with native input on X11
         run: |
           docker run --rm -v "$PWD/out/bitwarden/desktop:/native:ro" \
@@ -66,7 +62,7 @@ jobs:
           git -C out/upstream archive --prefix=clients/ HEAD -- LICENSE.txt LICENSE_GPL.txt "${sources[@]}" > out/bitwarden/clients.tar
           gzip out/bitwarden/*.tar
           cd out/bitwarden
-          sha256sum desktop *.tar.gz > SHA256SUMS
+          sha256sum desktop *.tar.gz LICENSE*.txt > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-vault-ubuntu-x64

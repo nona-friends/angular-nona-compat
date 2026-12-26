@@ -48,9 +48,9 @@ def visible(name, role, *, sensitive=True):
                 yield node
 
 
-def find(name, role=pyatspi.ROLE_PUSH_BUTTON):
+def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True):
     def unique():
-        matches = list(visible(name, role))
+        matches = list(visible(name, role, sensitive=sensitive))
         return matches[0] if len(matches) == 1 else None
 
     return wait_for(f"unique enabled control {name}", unique)
@@ -97,17 +97,21 @@ def paste(name, value):
 
 
 def check_filtered(name):
-    find(name)
-    wait_for("filtered results", lambda: next(
-        visible("Mail", pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None
-    ) is None)
+    def filtered():
+        if next(visible("Mail", pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None) is not None:
+            return False
+        return len(list(visible(name, pyatspi.ROLE_PUSH_BUTTON))) == 1
+    wait_for("filtered results", filtered)
     print("Verified filtered result", name)
 
 
 click("Start sample session")
 click("Mail")
 find("Password", pyatspi.ROLE_PASSWORD_TEXT)
-find("Generate password")
+click("Generate password")
+find("Generated password", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+click("Use password")
+find("Password", pyatspi.ROLE_PASSWORD_TEXT)
 print("Verified protected AT-SPI PASSWORD_TEXT role")
 click("Cancel")
 paste("Search vault", "кален")

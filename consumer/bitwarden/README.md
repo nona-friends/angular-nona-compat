@@ -40,14 +40,17 @@ AT-SPI with X11 input. A successful logical test covers only the adapter.
 [Bitwarden clients at the pinned revision](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296)
 provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
-ellipsis and card formatting pipes, generator alphabets and limits, and
+ellipsis and card formatting pipes, custom field types and link IDs, generator alphabets and limits, and
 Desktop settings search. The adapter supplies an individual-vault view
 with numeric cipher types and the settings search entry interface.
 The preview implements its own session state, editor, generator sampling,
 layout and event handlers. It has no login or connection to a personal vault.
 
+Two type-only declarations in `sdk-types.d.ts` describe the numeric return
+types in the field enums. The preview does not load or emulate the SDK.
+
 The selected upstream source is under GPLv3. The build includes the upstream
-license notices. The native artifact workflow includes the corresponding
+license notices and the licenses of Angular, RxJS and tslib. The native artifact workflow includes the corresponding
 source alongside the binary. This consumer excludes the separately licensed
 directory and uses its own layout and window title. Bitwarden is a trademark
 of its respective owner.
@@ -60,8 +63,8 @@ baseline for porting, separate from the executable checks.
 
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
-| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folder creation, archive, trash, restore, permanent delete | Full-text search, bulk actions, attachments, password history, custom fields |
-| Items | Creation and filtering of all eight types, login edit and cancellation, note editing, card display | Full validation and field parity, SSH agent, passkeys, TOTP, reprompt |
+| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folder creation and paging, archive, trash, restore, permanent delete, bulk selection, move, trash and restore | Full-text search, attachments, password history |
+| Items | Creation and filtering of all eight types, login edit and cancellation, note editing, card display, text, hidden, Boolean and linked custom fields | Full validation and field parity, SSH agent, passkeys, TOTP, reprompt |
 | Generator | Password options, masking, apply, fail closed without randomness | Passphrases, usernames, policies and history |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
 | Authentication | Disposable test input only | Accounts, login, SSO, MFA, secure key storage, unlock, recovery, registration |

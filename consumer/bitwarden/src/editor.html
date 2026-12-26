@@ -4,12 +4,15 @@
   <form (submit)="save()">
     <h2>{{ draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
     <n-row [gap]="8">
-      <button type="button" [disabled]="!organizing" (click)="showPage(page)">Details</button>
-      <button type="button" [disabled]="organizing" (click)="revealed = ''; organizing = true">
+      <button type="button" [disabled]="tab === 'details'" (click)="showTab('details')">Details</button>
+      <button type="button" [disabled]="tab === 'organize'" (click)="showTab('organize')">
         Folder &amp; notes
       </button>
+      <button type="button" [disabled]="tab === 'custom'" (click)="showTab('custom')">Custom fields</button>
     </n-row>
-    @if (organizing) {
+    @if (tab === 'custom') {
+      <vault-custom-fields [cipherType]="draft.type" [fields]="customFields" (changed)="customFields = $event" />
+    } @else if (tab === 'organize') {
       <n-row [gap]="8">
         <label for="item-folder">Folder</label>
         <select id="item-folder" aria-label="Folder" (change)="draft.folderId = $any($event.target).value || null">
@@ -63,17 +66,17 @@
         </n-row>
       }
     }
-    @if (organizing || draft.type === types.SecureNote) {
+    @if (tab === 'organize' || (tab === 'details' && draft.type === types.SecureNote)) {
       <button type="button" (click)="toggleReveal('notes')">{{ revealed === 'notes' ? 'Hide notes' : 'Show notes' }}</button>
       @if (revealed === 'notes') {
         <textarea aria-label="Notes" [value]="draft.notes" (input)="draft.notes = $any($event.target).value"></textarea>
       }
     }
-    @if (!draft.name.trim()) {
-      <p>Enter an item name to save.</p>
+    @if (error) {
+      <p>{{ error }}</p>
     }
     <n-row [gap]="8">
-      <button type="submit" [disabled]="!draft.name.trim()">Save</button>
+      <button type="submit" [disabled]="!!error">Save</button>
       <button type="button" (click)="cancelled.emit()">Cancel</button>
     </n-row>
   </form>

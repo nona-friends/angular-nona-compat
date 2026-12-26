@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cp, mkdir, mkdtemp, readFile, writeFile, rm, copyFile, chmod } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, writeFile, rm, copyFile, chmod } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { resolve, basename, dirname, relative, isAbsolute } from 'node:path'
 import { createRequire } from 'node:module'
@@ -31,7 +31,13 @@ function run(command, args) {
 }
 try {
   const source = resolve(staging, 'src')
-  await cp(resolve(consumer, sourceDirectory), source, {recursive:true})
+  await cp(resolve(consumer, sourceDirectory), source, {
+    recursive: true,
+    async filter(path) {
+      if ((await lstat(path)).isSymbolicLink()) throw Error('Symlinks are unsupported in consumer source')
+      return true
+    }
+  })
   const compat = resolve(source, 'compat')
   await mkdir(compat)
   for (const name of ['tree.ts','runtime.ts','scene.ts','native.ts']) {

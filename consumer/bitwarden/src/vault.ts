@@ -9,9 +9,10 @@ import { EllipsisPipe } from '@bitwarden/angular/ellipsis.pipe';
 import { PluralizePipe } from '@bitwarden/angular/pluralize.pipe';
 import { newItem, sampleVault, type VaultItem, type Folder } from './model.js';
 import { ItemEditorComponent } from './editor.js';
+import { BulkComponent, type BulkChange, changeItems } from './bulk.js';
 import { SettingsComponent, type Preferences } from './settings.js';
 
-type Screen = 'start' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm';
+type Screen = 'start' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' | 'bulk';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 
 @Component({
@@ -19,7 +20,7 @@ type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
   selector: 'vault-desktop',
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
-    EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent],
+    EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -36,6 +37,8 @@ export class VaultDesktop {
   readonly page = signal(0);
   readonly descending = signal(false);
   readonly folderName = signal('');
+  readonly folderOffset = signal(0);
+  readonly folderRows = computed(() => this.folders().slice(this.folderOffset(), this.folderOffset() + 6));
   readonly editingFolder = signal('');
   readonly noFolder = NO_FOLDER;
   readonly types = Object.values(CipherType);
@@ -110,6 +113,7 @@ export class VaultDesktop {
   }
 
   back() {
+    this.folderOffset.set(0);
     this.selected.set(null);
     this.editingFolder.set('');
     this.folderName.set('');
@@ -182,6 +186,13 @@ export class VaultDesktop {
     this.activity();
   }
 
+  applyBulk(change: BulkChange) {
+    const matches = this.results();
+    this.items.update(items => changeItems(items, matches, change));
+    this.page.set(0);
+    this.back();
+  }
+
   readonly canSaveFolder = computed(() => {
     const name = this.folderName().trim().toLowerCase();
     return !!name && !this.folders().some(folder =>
@@ -195,12 +206,14 @@ export class VaultDesktop {
     this.folders.update(folders => id
       ? folders.map(folder => folder.id === id ? { id, name } : folder)
       : [...folders, { id: 'folder-' + ++this.sequence, name }]);
+    if (!id) this.folderOffset.set(6 * Math.floor((this.folders().length - 1) / 6));
     this.editingFolder.set('');
     this.folderName.set('');
   }
 
   removeFolder(id: string) {
     this.folders.update(folders => folders.filter(folder => folder.id !== id));
+    if (this.folderOffset() && !this.folderRows().length) this.folderOffset.update(start => start - 6);
     this.items.update(items => items.map(item => item.folderId === id ? { ...item, folderId: null } : item));
     if (this.folderId() === id) this.selectFolder('');
     if (this.editingFolder() === id) {

@@ -188,13 +188,20 @@ export class Scene {
     if (this.renderer.document.activeElement === node) this.renderer.document.activeElement = null;
     this.live.delete(node);
   }
-  private sync(node: TreeNode, seen: Set<TreeNode>, labels: Map<string, string>): NativeElement {
+  private sync(node: TreeNode, seen: Set<TreeNode>, labels: Map<string, string>,
+    replacements: RecordEntry[]): NativeElement {
     const kind = node === this.renderer.host ? 'column' : controlKind(node);
     let entry = this.live.get(node);
+    let reattach = false;
     if (entry && entry.kind !== kind) {
       // Never apply password changes to an ordinary entry, or expose a prior password as text.
       if (node.name === 'input' || node.name === 'n-input') {
         throw Error('Changing the native input kind requires separate template branches');
+      }
+      // dispose() destroys the entire native subtree. Detached children keep their window owner.
+      if (entry.children.length) {
+        entry.widget.setChildren([]);
+        reattach = true;
       }
       this.release(node, entry);
       entry.widget.dispose();
@@ -205,11 +212,12 @@ export class Scene {
     if (node.name === 'tui-textfield') {
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
-    const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels)) : [];
+    const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels, replacements)) : [];
     const props = properties(node, kind, labels);
     if (!entry) {
-      const widget = new this.gui.Element(kind, props, children);
+      const widget = new this.gui.Element(kind, props, reattach ? [] : children);
       const record: RecordEntry = {kind, widget, props, children, unsubscribe: []};
+      if (reattach && children.length) replacements.push(record);
       const on = (event: string, callback: Parameters<NativeElement['on']>[1]) =>
         record.unsubscribe.push(widget.on(event, callback));
       if (kind === 'button') on('activate', () => this.activateButton(node));
@@ -284,7 +292,11 @@ export class Scene {
     const seen = new Set<TreeNode>();
     const labels = new Map<string, string>();
     collectLabels(this.renderer.host, labels);
-    const root = this.sync(this.renderer.host, seen, labels);
+    const replacements: RecordEntry[] = [];
+    const root = this.sync(this.renderer.host, seen, labels, replacements);
+    // A new container must belong to the same window before it can accept retained children.
+    // sync visits children first, so restore nested replacements in reverse order.
+    for (const record of replacements.reverse()) record.widget.setChildren(record.children);
     for (const [node, record] of this.live) {
       if (seen.has(node)) continue;
       this.release(node, record);

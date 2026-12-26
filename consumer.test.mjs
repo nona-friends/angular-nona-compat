@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, copyFile, symlink, unlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
@@ -45,9 +45,30 @@ void openNative(process.getBuiltinModule('nona:gui'), App, 'consumer-app').then(
 });
 `)
 const cli = ['node_modules/angular-nona-compat/consumer-cli.mjs', major, 'src', 'main.ts', 'bundle.js']
+const mapping = target => writeFile(resolve(src, 'tsconfig.json'),
+  JSON.stringify({ compilerOptions: { paths: { '@example/*': [target] } } }))
+await mapping('../other/*')
+assert.match(run(process.execPath, [...cli, '--workspace'], directory, 1), /outside source directory/)
+await mapping('./lib/*')
+if (process.platform !== 'win32') {
+  const link = resolve(src, 'external')
+  await symlink('../package.json', link)
+  assert.match(run(process.execPath, [...cli, '--workspace'], directory, 1), /Symlinks are unsupported/)
+  await unlink(link)
+}
+await mkdir(resolve(src, 'lib'))
+await writeFile(resolve(src, 'lib/count.ts'), 'export const initialCount = 0;')
 for (const title of ['Первый', 'Второй']) {
   await writeFile(resolve(src,'app.html'), `<n-column native><n-text native>${title} {{ count() }}</n-text><n-button native (click)="add()">Добавить</n-button></n-column>`)
-  run(process.execPath, cli, directory)
+  if (title === 'Второй') {
+    const original = await readFile(resolve(src, 'main.ts'), 'utf8')
+    await writeFile(resolve(src, 'main.ts'), "import {initialCount} from '@example/count';\n" +
+      original.replace('signal(0)', 'signal(initialCount)'))
+    run(process.execPath, [...cli, '--workspace'], directory)
+    await writeFile(resolve(src, 'main.ts'), original)
+  } else {
+    run(process.execPath, cli, directory)
+  }
   const {gui, all, close} = createTestGui()
   const sandbox = {console, process:{getBuiltinModule: () => gui}, performance, setTimeout, clearTimeout, queueMicrotask}
   runInNewContext(await readFile(resolve(directory, 'bundle.js'), 'utf8'), sandbox)

@@ -2,6 +2,13 @@ import { CipherType } from '@bitwarden/common/vault/enums';
 
 export interface Folder { id: string; name: string }
 
+export interface CustomField {
+  name: string;
+  value: string;
+  type: 0 | 1 | 2 | 3;
+  linkedId?: number;
+}
+
 export interface VaultItem {
   id: string;
   type: CipherType;
@@ -9,6 +16,7 @@ export interface VaultItem {
   favorite: boolean;
   folderId: string | null;
   fields: Record<string, string>;
+  customFields?: CustomField[];
   notes: string;
   archived: boolean;
   deleted: boolean;
