@@ -7,7 +7,7 @@ import { ItemGroupComponent } from '@bitwarden/components/item/item-group.compon
 import { CardContentComponent } from '@bitwarden/components/card/card-content.component';
 import { EllipsisPipe } from '@bitwarden/angular/ellipsis.pipe';
 import { PluralizePipe } from '@bitwarden/angular/pluralize.pipe';
-import { newItem, sampleVault, type VaultItem, type Folder } from './model.js';
+import { newItem, recordChanges, sampleVault, type VaultItem, type Folder } from './model.js';
 import { ItemEditorComponent } from './editor.js';
 import { BulkComponent, type BulkChange, changeItems } from './bulk.js';
 import { SettingsComponent, type Preferences } from './settings.js';
@@ -149,7 +149,7 @@ export class VaultDesktop {
 
   save(item: VaultItem) {
     if (item.id) {
-      this.items.update(items => items.map(current => current.id === item.id ? item : current));
+      this.items.update(items => items.map(current => current.id === item.id ? recordChanges(current, item) : current));
       this.back();
     } else {
       this.items.update(items => [...items, { ...item, id: 'new-' + ++this.sequence }]);

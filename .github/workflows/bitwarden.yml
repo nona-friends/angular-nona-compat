@@ -16,6 +16,43 @@ on:
 permissions:
   contents: read
 jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Test the official SDK JS fallback without WebAssembly or browser globals
+        run: |
+          npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
+          mkdir -p out
+          curl -fsSL --retry 3 -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
+          node consumer/bitwarden/sdk/build.mjs
+      - name: Compile the same SDK probe to an ELF
+        run: bash ci/build-elf.sh sdk-probe
+      - name: Run the SDK in Ubuntu without Node
+        run: |
+          cd out/sdk-probe
+          docker run --rm --network none -v "$PWD/probe:/probe:ro" ubuntu:24.04 \
+            bash -ec '! command -v node && timeout 60 /probe' | tee sdk.log
+          grep -Fxq 'SDK initialized' sdk.log
+          grep -Fxq 'SDK client constructed' sdk.log
+          grep -Fxq 'SDK generator returned a valid length' sdk.log
+          grep -Fxq 'SDK closed' sdk.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-probe-receipts
+          if-no-files-found: ignore
+          path: |
+            out/sdk-probe/SHA256SUMS
+            out/sdk-probe/file.txt
+            out/sdk-probe/sdk.log
   desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 35

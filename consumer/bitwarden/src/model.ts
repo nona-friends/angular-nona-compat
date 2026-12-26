@@ -1,4 +1,4 @@
-import { CipherType } from '@bitwarden/common/vault/enums';
+import { CipherType, FieldType } from '@bitwarden/common/vault/enums';
 
 export interface Folder { id: string; name: string }
 
@@ -17,9 +17,26 @@ export interface VaultItem {
   folderId: string | null;
   fields: Record<string, string>;
   customFields?: CustomField[];
+  passwordHistory?: { password: string; lastUsedDate: string }[];
   notes: string;
   archived: boolean;
   deleted: boolean;
+}
+
+// Mirror the change rules in the pinned CipherService for this disposable session.
+export function recordChanges(before: VaultItem, after: VaultItem): VaultItem {
+  const previous = [...(before.passwordHistory ?? [])];
+  const remember = (password: string) => previous.unshift({ password, lastUsedDate: new Date().toISOString() });
+  if (before.type === CipherType.Login && after.type === CipherType.Login &&
+      before.fields.password && before.fields.password !== after.fields.password) {
+    remember(before.fields.password);
+  }
+  for (const field of before.customFields ?? []) {
+    if (field.type !== FieldType.Hidden || !field.name || !field.value) continue;
+    const matching = after.customFields?.find(f => f.type === FieldType.Hidden && f.name === field.name);
+    if (matching?.value !== field.value) remember(field.name + ': ' + field.value);
+  }
+  return { ...after, passwordHistory: previous.slice(0, 5) };
 }
 
 // The filter predicates only need the numeric, individual-vault view. SDK list

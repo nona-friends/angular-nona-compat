@@ -9,8 +9,24 @@
         Folder &amp; notes
       </button>
       <button type="button" [disabled]="tab === 'custom'" (click)="showTab('custom')">Custom fields</button>
+      @if (draft.passwordHistory?.length) {
+        <button type="button" [disabled]="tab === 'history'" (click)="showTab('history')">Password history</button>
+      }
     </n-row>
-    @if (tab === 'custom') {
+    @if (tab === 'history') {
+      @for (entry of draft.passwordHistory; track $index) {
+        <n-row [gap]="8">
+          <span>{{ entry.lastUsedDate }}</span>
+          @if (revealed === 'history-' + $index) {
+            <input type="text" [attr.aria-label]="'Previous value ' + ($index + 1)" [readOnly]="true" [value]="entry.password" />
+            <button type="button" (click)="revealed = ''">Hide previous</button>
+          } @else {
+            <input type="password" [attr.aria-label]="'Previous value ' + ($index + 1)" [readOnly]="true" [value]="entry.password" />
+            <button type="button" (click)="revealed = 'history-' + $index">Show previous</button>
+          }
+        </n-row>
+      }
+    } @else if (tab === 'custom') {
       <vault-custom-fields [cipherType]="draft.type" [fields]="customFields" (changed)="customFields = $event" />
     } @else if (tab === 'organize') {
       <n-row [gap]="8">

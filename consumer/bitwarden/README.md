@@ -57,13 +57,32 @@ of its respective owner.
 
 ## Coverage
 
+The separate SDK probe uses the official JavaScript fallback from
+[@bitwarden/sdk-internal](https://github.com/bitwarden/sdk-internal/tree/e5d44db24d3a9f49ada86a60b374036a38903b76).
+It checks the SHA-512 from the clients lockfile, creates a profile and client,
+generates a disposable test password, prints only status markers and frees
+the handles. This exercises no account or network service. The Node control
+exposes only Web Crypto randomness, text codecs and a logger to the SDK.
+Run the last two commands on Linux x86-64.
+
+```sh
+mkdir -p out
+curl -fsSL -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
+node consumer/bitwarden/sdk/build.mjs
+bash ci/build-elf.sh sdk-probe
+docker run --rm --network none -v "$PWD/out/sdk-probe/probe:/probe:ro" ubuntu:24.04 /probe
+```
+
+The probe is independent of the GUI. Only a completed ELF run verifies SDK
+compatibility with Nona. No SDK binary is distributed by this job.
+
 The static inventory lists 47 Desktop components and 79 route entries,
 including wrapper, outlet and settings declarations. These counts are a
 baseline for porting, separate from the executable checks.
 
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
-| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folder creation and paging, archive, trash, restore, permanent delete, bulk selection, move, trash and restore | Full-text search, attachments, password history |
+| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folder creation and paging, archive, trash, restore, permanent delete, bulk selection, move, trash and restore, last five changes to passwords and hidden fields | Full-text search, attachments, encrypted persistence |
 | Items | Creation and filtering of all eight types, login edit and cancellation, note editing, card display, text, hidden, Boolean and linked custom fields | Full validation and field parity, SSH agent, passkeys, TOTP, reprompt |
 | Generator | Password options, masking, apply, fail closed without randomness | Passphrases, usernames, policies and history |
 | Settings | Desktop search, validation and page size | Full security and device preferences |

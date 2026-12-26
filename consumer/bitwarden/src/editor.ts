@@ -117,7 +117,7 @@ export class ItemEditorComponent {
   typeName = '';
   fields: readonly Field[] = [];
   page = 0;
-  tab: 'details' | 'organize' | 'custom' = 'details';
+  tab: 'details' | 'organize' | 'custom' | 'history' = 'details';
   customFields: CustomField[] = [];
   generating = false;
   revealed = '';
@@ -138,7 +138,7 @@ export class ItemEditorComponent {
     this.page = page;
   }
 
-  showTab(tab: 'details' | 'organize' | 'custom') {
+  showTab(tab: ItemEditorComponent['tab']) {
     this.revealed = '';
     this.tab = tab;
   }
