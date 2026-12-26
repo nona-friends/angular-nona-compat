@@ -26,15 +26,19 @@ await copyFile(resolve(matrix,'package-lock.json'), resolve(directory,'package-l
 run(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 run(process.execPath, [npm, 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 const src = resolve(directory, 'src')
+const clipboardText = 'Проверка 🧪\nGTK\t42'
 await mkdir(src)
 await writeFile(resolve(src, 'main.ts'), `
-import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
-import { openNative } from 'angular-nona-compat';
-declare const process: {getBuiltinModule(name: string): any};
+import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, inject, signal } from '@angular/core';
+import { NATIVE_CLIPBOARD, openNative } from 'angular-nona-compat';
+declare const process: {getBuiltinModule(name: string): any; env?: Record<string, string>};
 @Directive({selector:'[native]',standalone:true})
 class Native {}
 @Component({standalone:true,selector:'consumer-app',imports:[Native],schemas:[CUSTOM_ELEMENTS_SCHEMA],templateUrl:'./app.html'})
 class App {
+  private readonly clipboard = inject(NATIVE_CLIPBOARD);
+  readonly clipboardTest = process.env?.NONA_CONSUMER_CLIPBOARD_TEST === '1';
+  copyFixture() { this.clipboard.writeText(${JSON.stringify(clipboardText)}); }
   count = signal(0);
   concealed = signal(false);
   expanded = signal(false);
@@ -79,6 +83,9 @@ for (const title of ['Первый', 'Второй']) {
     <button type="button" (click)="concealed.set(!concealed())">{{ concealed() ? 'Show choices' : 'Hide choices' }}</button>
     <p hidden>Static hidden text</p>
     <button type="button" (click)="expanded.set(!expanded())">{{ expanded() ? 'Hide rows' : 'Show rows' }}</button>
+    @if (clipboardTest && count() === 2 && !expanded()) {
+      <button type="button" (click)="copyFixture()">Copy test text</button>
+    }
     @if (expanded()) {
       @for (row of rows; track row) { <p>Record {{ row }}</p> }
       <button type="button" (click)="returnToTop()">Return to top</button>
@@ -99,8 +106,9 @@ for (const title of ['Первый', 'Второй']) {
   } else {
     run(process.execPath, cli, directory)
   }
-  const {gui, all, close} = createTestGui()
-  const sandbox = {console, process:{getBuiltinModule: () => gui}, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
+  const {gui, all, close, clipboard} = createTestGui()
+  const env = title === 'Второй' ? { NONA_CONSUMER_CLIPBOARD_TEST: '1' } : {}
+  const sandbox = {console, process:{getBuiltinModule: () => gui, env}, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
   runInNewContext(await readFile(resolve(directory, 'bundle.js'), 'utf8'), sandbox)
   const deadline = Date.now() + 5000
   while (!sandbox.consumer && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
@@ -160,6 +168,17 @@ for (const title of ['Первый', 'Второй']) {
   assert.equal(all('button')[1], toggle)
   assert.equal(all('button').at(-1), back)
   console.log('PASS installed scrollable window, return to start and retained controls', title)
+  assert.equal(clipboard.length, 0)
+  assert.ok(!all('button').some(button => button.props.text === 'Copy test text'))
+  all('button')[2].events.get('activate')({})
+  await sandbox.consumer.applied()
+  const copy = all('button').find(button => button.props.text === 'Copy test text')
+  if (title === 'Второй') {
+    assert.ok(copy)
+    copy.events.get('activate')({})
+    await sandbox.consumer.applied()
+    assert.deepEqual(clipboard, [clipboardText])
+  } else assert.equal(copy, undefined)
   close()
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
@@ -181,43 +200,52 @@ if (major === '21') {
   console.log('PASS transitive browser dependency rejected without replacing the previous bundle')
 }
 
-// Keep the GTK fixture and its ELF unchanged. Compile a separate external
-// template through the same installed CLI, with no browser or network globals.
+// Compile a separate form through the installed CLI, with no browser or network globals.
 const probe = resolve(directory, 'submit-probe')
 await mkdir(probe)
 await writeFile(resolve(probe, 'main.ts'), `
-import { Component, signal } from '@angular/core';
-import { openNative } from 'angular-nona-compat';
+import { Component, inject, signal } from '@angular/core';
+import { NATIVE_CLIPBOARD, openNative } from 'angular-nona-compat';
 declare const testGui: Parameters<typeof openNative>[0];
 @Component({standalone: true, selector: 'submit-probe', templateUrl: './form.html'})
 class SubmitProbe {
+  readonly clipboard = inject(NATIVE_CLIPBOARD);
   submissions = signal(0);
   clicks = 0;
   event?: Event;
   onForm = false;
-  submitted(event: Event, form: EventTarget) {
+  submitted(event: Event, form: EventTarget, value: string) {
     this.event = event;
     this.onForm = event.target === form;
+    this.clipboard.writeText(value);
     this.submissions.update(count => count + 1);
   }
 }
 Object.assign(globalThis, { ready: openNative(testGui, SubmitProbe, 'submit-probe') });
 `)
 await writeFile(resolve(probe, 'form.html'), `
-  <form #form (submit)="submitted($event, form)" (click)="clicks = clicks + 1">
-    <input type="text" aria-label="Value" (input)="form.requestSubmit()" />
+  <form #form (submit)="submitted($event, form, field.value)" (click)="clicks = clicks + 1">
+    <input #field type="text" aria-label="Value" (input)="form.requestSubmit()" />
     <button type="submit" (click)="clicks = clicks + 1">Submit</button>
     <p>Submitted {{ submissions() }}</p>
   </form>`)
-run(process.execPath, [cli[0], major, 'submit-probe', 'main.ts', 'submit.js'], directory)
-const {gui, all, close} = createTestGui()
-const sandbox = {testGui: gui, console, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
-runInNewContext(await readFile(resolve(directory, 'submit.js'), 'utf8'), sandbox)
-const app = await sandbox.ready
-assert.ok(app, 'AOT submit probe bootstrapped')
+run(process.execPath, [cli[0], major, 'submit-probe', 'main.ts', 'submit.js', '--no-platform-browser'], directory)
+const submitBundle = await readFile(resolve(directory, 'submit.js'), 'utf8')
+async function openProbe() {
+  const port = createTestGui()
+  const sandbox = {testGui: port.gui, console, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
+  runInNewContext(submitBundle, sandbox)
+  const app = await sandbox.ready
+  assert.ok(app, 'AOT submit probe bootstrapped')
+  return {...port, app}
+}
+// Independent Angular platforms running the same installed bundle.
+const {app, all, close, clipboard} = await openProbe()
+const other = await openProbe()
 try {
   const field = all('entry')[0]
   assert.equal(app.instance.submissions(), 0)
+  assert.equal(clipboard.length, 0)
   for (const expected of [1, 2]) {
     field.events.get('input')({text: String(expected)})
     await app.applied()
@@ -226,11 +254,49 @@ try {
     assert.equal(app.instance.event.submitter, null)
     assert.equal(app.instance.onForm, true)
     assert.equal(app.instance.clicks, 0)
+    assert.equal(clipboard.length, expected)
+    assert.equal(clipboard.at(-1), String(expected))
     assert.equal(all('text')[0].props.text.trim(), 'Submitted ' + expected)
   }
-} finally {
+  assert.equal(other.clipboard.length, 0)
+  other.all('entry')[0].events.get('input')({text: 'Другое окно 🔒'})
+  await other.app.applied()
+  assert.deepEqual(other.clipboard, ['Другое окно 🔒'])
+  all('button')[0].events.get('activate')({})
+  await app.applied()
+  assert.equal(app.instance.clicks, 2) // submit button and bubbling form click
+  assert.equal(app.instance.event.submitter.name, 'button')
+  assert.equal(app.instance.event.submitter.closest('form'), app.instance.event.target)
+  assert.equal(app.instance.submissions(), 3)
+  assert.deepEqual(clipboard, ['1', '2', '2'])
+  const writer = app.instance.clipboard
+  const nativeWindow = field.owner
+  nativeWindow.writeClipboardText = undefined
+  assert.throws(() => writer.writeText('unsupported'), /Window\.writeClipboardText/)
+  assert.equal(clipboard.length, 3)
+  delete nativeWindow.writeClipboardText
+  writer.writeText('')
+  const limit = '🧪'.repeat(524288) // Exactly 1,048,576 UTF-16 code units.
+  writer.writeText(limit)
+  assert.equal(clipboard.length, 5)
+  assert.equal(clipboard[3], '')
+  assert.ok(clipboard[4] === limit)
+  for (const invalid of [null, undefined, 42, {}, 'x\0y', '\ud800', 'a\udc00', '\ud800x', limit + 'a']) {
+    assert.throws(() => writer.writeText(invalid))
+    assert.equal(clipboard.length, 5)
+  }
   close()
+  assert.ok(app.app.destroyed)
+  assert.throws(() => writer.writeText('closed'))
+  assert.equal(clipboard.length, 5)
+  other.app.instance.clipboard.writeText(clipboardText)
+  assert.deepEqual(other.clipboard, ['Другое окно 🔒', clipboardText])
+} finally {
+  if (!app.app.destroyed) close()
+  other.close()
 }
-assert.ok(app.app.destroyed)
+assert.throws(() => other.app.instance.clipboard.writeText('closed'))
+assert.equal(other.clipboard.length, 2)
 console.log('PASS installed AOT #form.requestSubmit() without a synthetic click')
+console.log('PASS installed clipboard, UTF-16 limits, isolated Angular windows and teardown')
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

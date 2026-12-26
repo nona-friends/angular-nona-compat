@@ -22,6 +22,12 @@ interface EditorItem extends VaultItem {
   };
 }
 
+export function permitsTeamCode(item: VaultItem) {
+  const details = (item as EditorItem)[metadata];
+  return !!item.organizationId && details?.organizationId === item.organizationId &&
+    details.id === item.id && details.type === CipherType.Login && details.organizationUseTotp === true;
+}
+
 const payload = {
   [CipherType.Login]: 'login',
   [CipherType.SecureNote]: 'secureNote',

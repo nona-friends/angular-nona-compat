@@ -45,6 +45,27 @@ the native heading role. Use separate Angular branches to switch an entry
 between masked and visible states. Single-line readonly fields are disabled.
 Multiline fields use the native text view's editable flag.
 
+To write text from a user action, inject the clipboard provided by
+`openNative` into the component.
+
+```ts
+import { inject } from '@angular/core';
+import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
+
+// Inside the component
+private readonly clipboard = inject(NATIVE_CLIPBOARD);
+copyLabel(label: string) { this.clipboard.writeText(label); }
+```
+
+Each provider delegates to its open Nona window. The system clipboard
+is shared with other applications. Writes before opening or during and
+after teardown throw, as does a missing `Window.writeClipboardText`.
+The API accepts primitive strings up to 1,048,576 UTF-16 code units,
+including the empty string. NUL and unpaired surrogates are rejected.
+There is no read operation, automatic clearing or browser fallback.
+Warn users before copying sensitive text. Clipboard managers can keep it
+after a window closes.
+
 For a tall form or a wide desktop view, opt in to Nona's scrollable column.
 Choose a minimum content width in logical pixels. The window can then be
 smaller than the form on either axis.

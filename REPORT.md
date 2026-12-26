@@ -65,6 +65,31 @@ with status 0 on each input. The traces reached linking. These
 cross-compilation checks did not execute the files or include the SDK.
 See the [reproducer and input hashes](consumer/bitwarden/sdk/COMPILER.md).
 
+## Native clipboard and Desktop actions
+
+The Windows installed-package controls used Angular 18.2.14, 19.2.25,
+20.3.36, 21.2.27 and 22.3.3 with the logical GUI test adapter.
+Each `npm run test:consumer -- <major>` passed the native provider
+tests in two separate Angular application contexts. The adapter recorded
+synthetic writes in memory. The tests covered malformed UTF-16, NUL,
+the size limit, missing window support and teardown. The Angular 21
+renderer tests and both Desktop AOT builds also exited 0.
+
+`npm run test:bitwarden` passed field selection on eight sample item
+types, quick actions, session consent, the sharing row layout and stale
+callbacks. A focused SDK profile test covered wrong password, cancellation,
+the pinned username and password protection flags, successful verification
+and locking with a pending action. A loopback test reproduced a stale
+selection after a lost write reply. The regression passed after the fix.
+Copying stays blocked until a full sync restores a confirmed snapshot.
+See the [field tests](consumer/bitwarden/copy.test.mjs) and
+[server test](consumer/bitwarden/server.test.mjs).
+
+These tests do not use the Windows system clipboard. The private X11
+drivers check UTF-8 bytes in the independent application and a synthetic
+username in Desktop. Their Linux results are pending. Nona 0.38 does
+not expose the selection check needed for conditional auto-clear.
+
 ## Standalone Desktop HTTP transport
 
 On Windows the unmodified Nona 0.38.0 source compiler at

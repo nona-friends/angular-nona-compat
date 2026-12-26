@@ -6,6 +6,7 @@ import { createTestGui } from '../../test-gui.mjs'
 import { exerciseBackupData } from './backup-data.test.mjs'
 import { exerciseSwitcher } from './switcher.test.mjs'
 import { exercisePin } from './pin.test.mjs'
+import { exerciseProtectedCopy } from './copy.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
 const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
@@ -14,7 +15,7 @@ const secret = 'isolated fixture only 42'
 const doc = 'Закрытый блокнот'
 const file = directory + '/nona-bitwarden-test-v1-' + alias + '.enc'
 async function launch() {
-  const { gui, all, close, shortcut } = createTestGui()
+  const { gui, all, close, shortcut, clipboard } = createTestGui()
   let inactivity
   const context = {
     testGui: gui, WebAssembly: undefined, TextEncoder, TextDecoder,
@@ -66,6 +67,8 @@ async function launch() {
     assert.equal(client.instance.importFormat(), null)
     assert.equal(client.instance.files().length, 0)
     assert.equal(client.instance.verifiedAction, undefined)
+    assert.equal(client.instance.copyRequest(), null)
+    assert.equal(client.instance.copyMenu(), null)
     assert.equal(find('password', 'Test password').props.text.length, 0)
     assert.equal(all('textview').length, 0)
     assert.ok(!find('button', doc))
@@ -76,7 +79,7 @@ async function launch() {
     await client.instance.settled()
     await client.applied()
   }
-  return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut,
+  return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut, clipboard,
     prepareBackup: context.prepareBackup, profileMenu: context.profileMenu }
 }
 
@@ -281,6 +284,7 @@ try {
   await ui.enter('Search vault', 'hiddenuser', 'entry')
   assert.equal(ui.client.instance.results().length, 0)
   await ui.enter('Search vault', 'Private fixture', 'entry')
+  await exerciseProtectedCopy(ui, secret)
   await ui.click('Private fixture')
   assert.ok(!ui.find('password', 'Password') && ui.find('button', 'Verify password'))
   await ui.verify('incorrect test password')

@@ -225,7 +225,7 @@ edit, hide or disable a text, add private notes, set expiry and deletion
 times and an access limit, search by name or delete it. The ordinary list
 and editor omit access IDs and keys. Open an active Send and choose
 **Show test link** to request a link explicitly. **Hide link** removes
-the read-only link view. The app does not copy or clear the system
+the read-only link view. This action does not write or clear the system
 clipboard. Use disposable test data in a private session only.
 
 On the start screen of a second instance connected to the same loopback
@@ -411,6 +411,33 @@ Only the signed-in account, up to 1,000 items and 1,000 referenced folders
 per batch are supported. The encrypted request and resulting sync snapshot
 must each fit 8 MiB. Multi-collection and cross-account imports are pending.
 
+### Copying fields
+
+Use **Copy** next to a saved item and choose a field. The first use
+shows a warning even when only one field is available. Selecting a field
+and completing any password prompt allows direct actions until lock or
+the end of that session. The button stays disabled on empty items.
+SSH keys always use the picker. The trash has no copy action.
+
+In **Settings → General**, choose **Show quick copy actions in vault**
+and save to display separate buttons for logins and cards. The default
+is a combined button. This choice lasts across profiles in the same
+window until exit. It does not grant clipboard access in another session.
+
+Use synthetic values only. Other programs can read the system clipboard.
+The Nona 0.38.0 window API only writes text. It cannot check whether
+another app has replaced the selection. The port leaves the selection
+untouched on timeout, lock and exit. Clear test data manually in the
+isolated session. Desktop's conditional auto-clear is still missing.
+
+For items with password confirmation enabled, the pinned protection
+table determines which fields need verification. A pending operation
+keeps the field name and record ID. The app checks the active session
+and record again before writing. If a write to the server loses its
+reply, sync before copying. Copying a verification code requires an
+explicit entitlement on a matching organization login. The default
+fixture grants none. The action never copies the authenticator seed.
+
 ### Search and shortcuts
 
 In **Settings**, choose **General**, **Security** or **All settings**.
@@ -492,6 +519,10 @@ ellipsis and card formatting pipes, custom field types and link IDs, the
 EFF word list, Send deletion presets, generator limits, EmailCalculator, import vendor and
 format tables, item type counts, Desktop settings state and search,
 and the password hint and registration request classes.
+The build extracts the action types and per-field protection flags from
+[the pinned copy service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/vault/src/services/copy-cipher-field.service.ts).
+It removes event reporting metadata in the generated copy. The field
+picker, formatting and native write use the port's own components.
 The configuration classes also come from the pinned Git objects. The
 build changes one local variable annotation in its temporary copy of
 `BaseResponse` from `string` to `string | null` to type its existing
@@ -618,9 +649,9 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 31 | 48 |
+| Route entries | 32 | 47 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 30 | 17 |
+| Desktop components | 31 | 16 |
 | External route components | 10 | 9 |
 
 The map describes functional overlap. The account switcher appears in
@@ -634,9 +665,9 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
-| Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
+| Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |
-| Settings | Section navigation, cross-section search, validation, switches, timeout presets, custom minutes and page size | Routed pages, full security and device preferences |
+| Settings | Section navigation, cross-section search, validation, quick copy, switches, timeout presets, custom minutes and page size | Persistent global display settings, routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic Authenticator challenge, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |

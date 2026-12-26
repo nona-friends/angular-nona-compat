@@ -30,6 +30,7 @@ const modules = {
   // abstract class declares two function properties without initializers.
   'libs/importer/src/services/import-api.service.abstraction.ts': 'upstream/importer/services/import-api.service.abstraction.d.ts',
   'libs/vault/src/utils/vault-filter-predicates.ts': 'upstream/vault/utils/vault-filter-predicates.ts',
+  'libs/vault/src/services/copy-cipher-field.service.ts': 'upstream/vault/copy-fields.ts',
   'libs/vault/src/pipes/credit-card-number.pipe.ts': 'upstream/vault/pipes/credit-card-number.pipe.ts',
   'libs/vault/src/directives/remount-on.directive.ts': 'upstream/vault/directives/remount-on.directive.ts',
   'libs/angular/src/platform/pipes/ellipsis.pipe.ts': 'upstream/angular/ellipsis.pipe.ts',
@@ -157,6 +158,20 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (path === 'libs/vault/src/services/copy-cipher-field.service.ts') {
+      // Keep the original action types and protection table. Desktop's event
+      // reporting service and browser clipboard implementation stay outside.
+      const text = source.toString('utf8')
+      const start = text.indexOf('export type CopyAction =')
+      const end = text.indexOf('@Injectable({')
+      const segment = text.slice(start, end)
+      if (start < 0 || end <= start || segment.split('const CopyActions:').length !== 2 ||
+          segment.split('event: EventType.').length !== 11) throw Error('Review copy action metadata')
+      source = '// Modified for Nona on 2026-12-26. Export field metadata without event reporting.\n' +
+        segment.replace('event?: EventType;', '').replace(/event: EventType\.\w+,?/g, '')
+          .replace('const CopyActions:', 'export const CopyActions:')
+      if (source.includes('EventType')) throw Error('Unexpected copy event dependency')
+    }
     if (path === 'libs/common/src/models/response/base.response.ts') {
       // The upstream file opts out of strict null checks. Preserve its runtime
       // and make the local annotation describe its existing initializer.

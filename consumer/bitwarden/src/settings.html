@@ -66,6 +66,11 @@
         <vault-settings-switch [label]="result.label" [checked]="confirmTrash()"
           (checkedChange)="confirmTrash.set($event)" />
       }
+      @case ('quickCopy') {
+        <vault-settings-switch [label]="result.label" [checked]="quickDraft()"
+          (checkedChange)="quickDraft.set($event)" />
+        <span>Applies to login and card rows across profiles until the application closes.</span>
+      }
     }
   } @empty {
     <p>No matching settings.</p>

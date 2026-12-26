@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 export function createTestGui() {
   let window
   let subscriptions = 0
+  const clipboard = []
   class Element {
     constructor(kind, props, children) {
       this.kind = kind
@@ -89,6 +90,8 @@ export function createTestGui() {
     constructor(options) { this.options = options; window = this; this.shortcuts = new Map() }
     setRoot(root) { root.attach(this); this.root = root; return this }
     open() {}
+    // Record even unexpected calls. Validation and teardown belong to the adapter.
+    writeClipboardText(text) { clipboard.push(text) }
     addShortcut(key, modifiers, callback) {
       const id = key + '/' + modifiers
       assert.ok(!this.shortcuts.has(id))
@@ -107,6 +110,7 @@ export function createTestGui() {
   const all = kind => window.root ? walk(window.root).filter(node => node.kind === kind) : []
   return {
     gui: {Element, Window},
+    clipboard,
     all,
     shortcut: (key = 114, modifiers = 4) => window.shortcuts.get(key + '/' + modifiers)(),
     focused: () => window.focused,

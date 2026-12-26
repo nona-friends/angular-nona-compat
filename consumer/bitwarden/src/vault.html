@@ -187,8 +187,14 @@
                     <button (click)="membership(item)">{{ item.organizationId ? 'Assign collections' : 'Share item' }}</button>
                   }
                   <button (click)="remove(item)">Move to trash</button>
+                  @if (!separateCopyRow(item)) {
+                    <vault-copy-actions [item]="item" [quick]="false" (requested)="beginCopy(item, $event)" />
+                  }
                 }
               </n-row>
+              @if (!item.deleted && separateCopyRow(item)) {
+                <vault-copy-actions [item]="item" [quick]="quickCopy()" (requested)="beginCopy(item, $event)" />
+              }
             } @empty {
               <p>No matching items.</p>
             }
@@ -229,6 +235,17 @@
         @case ('generator') {
           <vault-generator (generated)="generated('password', $event)"
             (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
+        }
+        @case ('copy') {
+          @if (copyMenu(); as menu) {
+            <h2>Copy from {{ menu.name | ellipsis:48 }}</h2>
+            <p>Use synthetic data only. Other apps can read the clipboard. Locking and closing do not clear it.</p>
+            <p>Choosing a field allows direct copy actions until this vault locks or the session ends.</p>
+            @for (option of menu.options; track option.field) {
+              <button type="button" (click)="copyField(option.field)">{{ option.label }}</button>
+            }
+          }
+          <button type="button" (click)="back()">Cancel</button>
         }
         @case ('verify') {
           <vault-account [alias]="alias()" [reprompt]="true" [busy]="busy()"
@@ -279,7 +296,7 @@
             [archive]="scope() === 'Archive'" (changed)="applyBulk($event)" (cancelled)="back()" />
         }
         @case ('settings') {
-          <vault-settings [prefs]="prefs()" [local]="!!alias() && !server()" [hasPin]="pinRemaining() > 0"
+          <vault-settings [prefs]="prefs()" [local]="!!alias() && !server()" [hasPin]="pinRemaining() > 0" [quickCopy]="quickCopy()"
             (pinAction)="pinSettings($event)" (saved)="savePreferences($event)" (cancelled)="back()" />
         }
         @case ('pin-setup') {

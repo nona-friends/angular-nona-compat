@@ -15,6 +15,7 @@ const source = (file, anchor) => link('consumer/bitwarden/src/' + file, anchor);
 const vault = anchor => source('vault.ts', anchor);
 const logical = anchor => link('consumer/bitwarden/test.mjs', anchor);
 const profile = anchor => link('consumer/bitwarden/profile.test.mjs', anchor);
+const copy = anchor => link('consumer/bitwarden/copy.test.mjs', anchor);
 const pin = anchor => link('consumer/bitwarden/pin.test.mjs', anchor);
 const server = anchor => link('consumer/bitwarden/server.test.mjs', anchor);
 const sharing = anchor => link('consumer/bitwarden/sharing.test.mjs', anchor);
@@ -45,18 +46,22 @@ function scenarioMap() {
       [profile('const unlock = async value'), pin("await ui.click('Use PIN')"), server('assert.ok(aborted)')],
       [gtk('click("x11fixture")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
     'vault.list': partial(
-      'Browse, search and edit personal and shared items. Offline bulk operations, manual V2 sync and revision polling on the test server.',
-      'Incremental updates, push notifications, reconnect and full Desktop scheduling, server bulk actions, policy, attachments and full table interaction.',
+      'Browse, search, edit and copy fields with per-field reprompt. Offline bulk operations, manual V2 sync and revision polling on the test server.',
+      'Conditional clipboard clearing, incremental updates, push notifications, reconnect and full Desktop scheduling, server bulk actions, policy, attachments and full table interaction.',
       [vault('readonly results = computed('), source('search.ts', 'export function compileSearch('),
         source('editor.ts', 'export class ItemEditorComponent'), vault('  applyBulk('),
         source('server.ts', 'async sync(prefs:'), source('remote-data.ts', 'export function parseSync('),
-        vault('private scheduleSync('), source('server.ts', 'async needsRefresh(')],
+        vault('private scheduleSync('), source('server.ts', 'async needsRefresh('),
+        source('copy.ts', 'export class CopyButtons'), vault('  private requestWrite(')],
       [logical("await click('A to Z')"), link('consumer/bitwarden/search.test.mjs', 'const search = async (text'),
         profile('new Set(snapshot.map(item => item.type)).size'), server('const writes = count('),
         link('consumer/bitwarden/background-sync.test.mjs', 'PASS revision checks, remote trash'),
+        copy('export async function exerciseCopy('), copy('export async function exerciseProtectedCopy('),
+        server('PASS copy unavailable until a lost write reply has been reconciled'),
         link('ci/bitwarden-revision.test.py', 'def test_epoch_milliseconds_and_stable_reads(')],
       [gtk('click("Mail")'), gtk('check_filtered("Календарь")'), remoteGtk('click("Sync now")'),
-        gtk('Verified X11 wheel scrolling and Ctrl+F search recovery in a small window')]),
+        gtk('Verified X11 wheel scrolling and Ctrl+F search recovery in a small window'),
+        gtk('Verified vault copy on private X11')]),
     'vault.scopes': partial(
       'Show favorites, personal archive and trash. Filter by personal vault or a test team.',
       'Vault ID navigation, multiple selections and saved filter restoration.',
@@ -205,7 +210,13 @@ function scenarioMap() {
       [source('settings.ts', '  navigate(section:')],
       [logical("await click('Open timeout')"), logical("await click('Back to results')")],
       [gtk('click("General")'), gtk('click("Security")')]),
-    'settings.general': missing('Desktop appearance, startup, favicon and quick-copy options.'),
+    'settings.general': missing('Desktop appearance and startup options.'),
+    'settings.display': partial(
+      'Find, cancel or save the quick copy setting for login and card rows across profiles until application exit.',
+      'Persistent global preferences, favicons and full vault display settings.',
+      [source('settings.html', "@case ('quickCopy')"), source('copy.ts', 'export function expandedCopy(')],
+      [copy("await click('Open quick copy')")],
+      [gtk('Verified saved quick copy actions on login rows')]),
     'settings.unlock': partial(
       'Search, enroll, change or disable local PIN unlock behind a password prompt.',
       'Biometric configuration, restart options, policy and server accounts.',
@@ -294,7 +305,8 @@ const groups = {
   'import.destination': ['ImportDestinationDesktop'],
   'settings.search': ['SettingsSearch'],
   'settings.timeout': ['SettingsDialog', 'SettingsPage', 'SessionTimeoutSettingsSection'],
-  'settings.general': ['AppearanceSettingsSection', 'StartupSettingsSection', 'VaultDisplaySettingsSection'],
+  'settings.general': ['AppearanceSettingsSection', 'StartupSettingsSection'],
+  'settings.display': ['VaultDisplaySettingsSection'],
   'settings.layout': ['SettingsNav', 'SettingsLayout'],
   'settings.controls': ['SettingsSelect', 'SettingsSwitch'],
   'settings.card': ['SettingsSelectCard'],
@@ -379,7 +391,7 @@ function routeRules(byComponent) {
   add('/settings', 'SettingsLayout');
   add('/settings', null, 'routing.guard');
   add('/settings/security', 'SettingsPage', 'settings.timeout');
-  add('/settings/general', 'SettingsPage', 'settings.general');
+  add('/settings/general', 'SettingsPage', 'settings.display');
   add('/import', 'ImportShellDesktop');
   add('/import', 'ImportSourceSelectDesktop', undefined, 'primary', true);
   add('/import/:importType', 'ImportControlsDesktop', undefined, 'primary', true);

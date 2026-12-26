@@ -51,6 +51,11 @@ const settings: readonly (SettingsSearchEntry & { action: string })[] = [
     keywords: ['display', 'email', 'login', 'vault list'],
   },
   {
+    id: 'quickCopy', page: 'general', labelKey: 'Show quick copy actions in vault', action: 'Open quick copy',
+    descriptionKey: 'Show separate clipboard buttons for login and card fields until the application closes.',
+    keywords: ['clipboard', 'quick copy', 'vault display'],
+  },
+  {
     id: 'confirmTrash', page: 'general', labelKey: 'Confirm before moving to trash', action: 'Open trash',
     keywords: ['delete', 'remove', 'confirmation'],
   },
@@ -101,7 +106,9 @@ export class SettingsComponent {
   readonly local = input(false);
   readonly hasPin = input(false);
   readonly pinAction = output<'setup' | 'remove'>();
-  readonly saved = output<Preferences>();
+  readonly quickCopy = input(false);
+  readonly quickDraft = linkedSignal(() => this.quickCopy());
+  readonly saved = output<Preferences & { quickCopy: boolean }>();
   readonly cancelled = output<void>();
   readonly section = signal<Section>('all');
   readonly selected = signal<SettingsSearchEntry | null>(null);
@@ -121,7 +128,7 @@ export class SettingsComponent {
   readonly confirmTrash = linkedSignal(() => this.prefs().confirmTrash);
   readonly dirty = computed(() => this.pageSize() !== String(this.prefs().pageSize) ||
     this.showUsername() !== this.prefs().showUsername || this.lockMinutes() !== String(this.prefs().lockMinutes) ||
-    this.confirmTrash() !== this.prefs().confirmTrash);
+    this.confirmTrash() !== this.prefs().confirmTrash || this.quickDraft() !== this.quickCopy());
 
   readonly results = computed(() => {
     const query = this.searching() ? this.query().trim() : '';
@@ -162,6 +169,7 @@ export class SettingsComponent {
     this.saved.emit({
       pageSize: Number(this.pageSize()),
       showUsername: this.showUsername(),
+      quickCopy: this.quickDraft(),
       lockMinutes: Number(this.lockMinutes()),
       confirmTrash: this.confirmTrash(),
     });

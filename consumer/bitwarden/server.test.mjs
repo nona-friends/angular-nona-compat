@@ -41,7 +41,7 @@ for (const [method, url] of [['GET', 'http://127.0.0.1:43211/api/accounts/profil
 delete process.env.NONA_BITWARDEN_TEST_PORT
 
 async function exercise(port) {
-  const { gui, all, close } = createTestGui()
+  const { gui, all, close, clipboard } = createTestGui()
   const calls = []
   let fault, paused, hintReply, denyUpdate = false, denyHint = false, aborted = false, closed = 0
   const signupPath = '/identity/accounts/register/send-verification-email'
@@ -547,8 +547,15 @@ async function exercise(port) {
     await click('Save')
     assert.equal(count('POST /api/ciphers'), writes)
     await click('Cancel')
+    await click('Copy password from ' + login)
+    assert.ok(vault.screen() === 'list' && vault.alert().includes('Sync') && !clipboard.length,
+      'Pending server writes must block copying from a stale snapshot')
     await click('Sync now')
     assert.ok(item(note)?.notes === restored && vault.items().length === 2)
+    await click('Copy password from ' + login)
+    await click('Copy password')
+    assert.ok(clipboard.length === 1 && clipboard.at(-1) === 'ONLY_SYNTHETIC_updated')
+    console.log('PASS copy unavailable until a lost write reply has been reconciled')
     for (const damage of [
       data => { data.ciphers[0].data = 'invalid encrypted payload' },
       data => { data.profile.email = 'other@example.invalid' },

@@ -17,6 +17,7 @@ export interface NativeWindow {
   setRoot(root: NativeElement): NativeWindow;
   open(): void;
   focus?(): void;
+  writeClipboardText?(text: string): unknown;
   dispose(): void;
   addShortcut(keyval: number, modifiers: number, callback: () => void): () => void;
 }

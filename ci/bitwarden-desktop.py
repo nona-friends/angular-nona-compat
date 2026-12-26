@@ -171,6 +171,44 @@ def check_small_window_scroll():
     print("Verified X11 wheel scrolling and Ctrl+F search recovery in a small window")
 
 
+def check_copy_actions():
+    # The X server is private to this job. Never log the clipboard bytes.
+    def synthetic_username():
+        result = subprocess.run(
+            ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
+        return result.returncode == 0 and result.stdout == b"alex@example.invalid"
+
+    if synthetic_username():
+        raise AssertionError("Unexpected initial selection")
+    click("Copy from Mail")
+    find("Copy from Mail", pyatspi.ROLE_HEADING, sensitive=False)
+    if synthetic_username():
+        raise AssertionError("Opening the field picker must not copy a field")
+    click("Copy username")
+    wait_for("synthetic username on the private clipboard", synthetic_username)
+    print("Verified vault copy on private X11")
+
+    click("Settings")
+    paste("Search settings", "quick copy")
+    click("Open quick copy")
+    label = "Show quick copy actions in vault"
+    roles = [pyatspi.ROLE_CHECK_BOX, pyatspi.ROLE_TOGGLE_BUTTON]
+    if hasattr(pyatspi, "ROLE_SWITCH"):
+        roles.append(pyatspi.ROLE_SWITCH)
+    role = wait_for("quick copy toggle", lambda: next((
+        r for r in roles if next(visible(label, r), None) is not None), None))
+    click(label, role)
+    click("Save settings")
+    find("Copy username from Mail")
+    find("Copy verification code from Mail", sensitive=False)
+    click("Settings")
+    click(label, role)
+    click("Save settings")
+    find("Copy from Mail")
+    print("Verified saved quick copy actions on login rows")
+
+
 def check_filtered(name):
     def filtered():
         if next(visible("Mail", pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None) is not None:
@@ -310,6 +348,7 @@ if phase == "reopen":
 find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
 click("Start sample session")
 check_small_window_scroll()
+check_copy_actions()
 click("Mail")
 find("Password", pyatspi.ROLE_PASSWORD_TEXT)
 click("Generate password")

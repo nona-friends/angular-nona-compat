@@ -27,6 +27,7 @@ if [[ ${1:-} != --in-xvfb ]]; then
     -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb
 fi
 
+[[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 wm=$!
 cleanup() {

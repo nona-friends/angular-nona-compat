@@ -4,8 +4,9 @@ import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseUiLimits } from './ui-limits.test.mjs'
 import { exerciseGeneratorAliases } from './generator-alias.test.mjs'
+import { exerciseCopy } from './copy.test.mjs'
 
-const { gui, all, close, shortcut, focused } = createTestGui()
+const { gui, all, close, shortcut, focused, clipboard } = createTestGui()
 let randomAvailable = true
 const context = {
   testGui: gui, performance, queueMicrotask, setTimeout, clearTimeout,
@@ -386,6 +387,7 @@ try {
   await click('Start sample session')
   assert.ok(hasText('All items · 6 items'))
   assert.equal(all('password').length, 0)
+  await exerciseCopy({client, all, find, click, input, dispatch, clipboard})
   for (const name of ['window','document','Element']) assert.equal(context[name], undefined)
 } finally {
   close()

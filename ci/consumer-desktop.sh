@@ -1,20 +1,23 @@
 #!/bin/bash
 set -euxo pipefail
-if [ -z "${DISPLAY:-}" ]; then
+if [ "${1:-}" != "--in-xvfb" ]; then
+  # This container fixture must never use an inherited desktop selection.
+  test -z "${DISPLAY:-}"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends xvfb xauth openbox libgtk-4-1 fonts-dejavu-core xdotool dbus-x11 python3-pyatspi at-spi2-core scrot > /tmp/packages
+  apt-get install -y -qq --no-install-recommends xvfb xauth openbox libgtk-4-1 fonts-dejavu-core xdotool xclip dbus-x11 python3-pyatspi at-spi2-core scrot > /tmp/packages
   for exe in node nodejs npm chromium firefox electron; do
     if command -v "$exe"; then exit 1; fi
   done
   dpkg-query -W libgtk-4-1
   ldd /native
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout 90 dbus-run-session -- xvfb-run -a bash /ci/consumer-desktop.sh
+  exec timeout 90 dbus-run-session -- xvfb-run -a bash /ci/consumer-desktop.sh --in-xvfb
 fi
+[[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
-/native > /receipts/events.log &
+NONA_CONSUMER_CLIPBOARD_TEST=1 /native > /receipts/events.log &
 pid=$!
 trap 'status=$?; if [ "$status" != 0 ]; then scrot -o /receipts/failure.png || true; kill "$pid" 2>/dev/null || true; fi; cat /receipts/events.log' EXIT
 timeout 20 bash -c 'until grep -Fxq ready /receipts/events.log; do kill -0 "$1" || exit 1; sleep .05; done' _ "$pid"
@@ -116,9 +119,26 @@ find("Второй 2", pyatspi.ROLE_LABEL, clickable=True)
 find("Hide rows", pyatspi.ROLE_PUSH_BUTTON)
 find("Selected choice-297", pyatspi.ROLE_LABEL)
 subprocess.run(["scrot","-o","/receipts/accepted.png"],check=True)
+click(find("Hide rows", pyatspi.ROLE_PUSH_BUTTON, clickable=True))
+# Compare exact UTF-8 bytes inside the disposable X server. Do not forward
+# selection contents to the shell, diagnostics or the receipt directory.
+def copied():
+    result = subprocess.run(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
+    return result.returncode == 0 and result.stdout == "Проверка 🧪\nGTK\t42".encode("utf-8")
+
+if copied():
+    raise AssertionError("Unexpected clipboard write before the copy action")
+click(find("Copy test text", pyatspi.ROLE_PUSH_BUTTON, clickable=True))
+deadline = time.monotonic() + 10
+while not copied():
+    if time.monotonic() >= deadline:
+        raise AssertionError("Private X11 clipboard did not match the test fixture")
+    time.sleep(.05)
 subprocess.run(["xdotool","key","alt+F4"],check=True)
 print("PASS installed consumer ELF, GTK selection, hidden restore, native wheel and return to start")
 PY
 wait "$pid"
 grep -Fx 'closed' /receipts/events.log
 test ! -d "/proc/$pid"
+echo 'PASS installed consumer native ELF clipboard on private X11'

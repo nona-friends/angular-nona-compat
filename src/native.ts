@@ -1,8 +1,29 @@
-import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
+import { Component, Directive, CUSTOM_ELEMENTS_SCHEMA, InjectionToken, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
 import { createNativeApplication } from './runtime.js';
 import { configurePlatform, scheduling } from './scheduling.js';
 import { TreeNode, TreeRenderer } from './tree.js';
-import { Scene, type Gui } from './scene.js';
+import { Scene, type Gui, type NativeWindow } from './scene.js';
+
+export interface NativeClipboard {
+  writeText(text: string): void;
+}
+export const NATIVE_CLIPBOARD = new InjectionToken<NativeClipboard>('Nona native clipboard');
+
+function validateClipboardText(text: string) {
+  if (typeof text !== 'string') throw new TypeError('Native clipboard requires a primitive string');
+  // A well-formed string at this limit also fits Nona's 3,145,728-byte UTF-8 packet.
+  if (text.length > 1_048_576) throw new RangeError('Native clipboard allows 1048576 UTF-16 code units');
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit === 0) throw new TypeError('Native clipboard text cannot contain NUL');
+    if (unit < 0xd800 || unit > 0xdfff) continue;
+    const next = text.charCodeAt(i + 1);
+    if (unit >= 0xdc00 || !(next >= 0xdc00 && next <= 0xdfff)) {
+      throw new TypeError('Native clipboard text cannot contain an unpaired surrogate');
+    }
+    i++;
+  }
+}
 
 @Directive({selector: '[nativeControl]', standalone: true})
 class NativeControl {}
@@ -56,11 +77,26 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   let request = () => {};
   const host = new TreeNode('element', hostName);
   const renderer = new TreeRenderer(host, () => request());
-  const {app, destroy} = await createNativeApplication(renderer, scheduling, typeof providers === 'function' ? providers(renderer) : providers);
+  let clipboardWindow: NativeWindow | undefined;
+  const clipboard: NativeClipboard = {
+    writeText(text) {
+      const target = clipboardWindow;
+      if (!target) throw Error('Native clipboard requires an open window');
+      const write = target.writeClipboardText;
+      if (typeof write !== 'function') throw Error('Native clipboard requires Window.writeClipboardText');
+      validateClipboardText(text);
+      write.call(target, text);
+    },
+  };
+  const {app, destroy} = await createNativeApplication(renderer, scheduling, [
+    ...(typeof providers === 'function' ? providers(renderer) : providers),
+    {provide: NATIVE_CLIPBOARD, useValue: clipboard},
+  ]);
   const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth);
   function close() {
     if (closed) return;
     closed = true;
+    clipboardWindow = undefined;
     try { destroy(); } finally { scene.dispose(); }
   }
   request = () => {
@@ -74,6 +110,7 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     const instance = app.bootstrap(component, host.name).instance;
     await app.whenStable();
     scene.open();
+    if (!closed) clipboardWindow = scene.window;
     opened = true;
     return {app, instance, renderer, close,
       scrollToStart: () => scene.scrollToStart(),

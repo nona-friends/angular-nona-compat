@@ -93,6 +93,7 @@ export class ServerAccount {
   private invalidMembership = false;
   get sessionRemaining() { return Math.max(0, this.expires - Date.now()); }
   get mustLock() { return this.revoked || this.invalidMembership || this.sessionRemaining === 0; }
+  get canCopy() { return !this.cancelled && !this.disposed && !this.mustLock && !this.needsSync; }
 
   private constructor(readonly alias: string, private readonly origin: string) {
     this.email = alias + '@example.invalid';

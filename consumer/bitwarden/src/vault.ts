@@ -1,4 +1,6 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, untracked, viewChild, type ElementRef } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, signal, untracked, viewChild, type ElementRef } from '@angular/core';
+import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
+import { CopyButtons, copyOptions, copyValue, expandedCopy, needsConfirmation, type CopyField } from './copy.js';
 import { CipherType } from '@bitwarden/common/vault/enums';
 import { matchesFavorite, matchesFolder, matchesType, matchesVault, matchesSharedFolder,
   NO_FOLDER, MY_VAULT } from '@bitwarden/vault/utils/vault-filter-predicates';
@@ -47,7 +49,7 @@ import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
-  'authenticator';
+  'authenticator' | 'copy';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -59,7 +61,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
-    AuthLayoutComponent],
+    AuthLayoutComponent, CopyButtons],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -150,6 +152,24 @@ export class VaultDesktop {
   private destroyed = false;
   storage?: ProfileStorage;
   readonly selected = signal<VaultItem | null>(null);
+  private readonly clipboard = inject(NATIVE_CLIPBOARD);
+  private clipboardAllowed = false;
+  readonly quickCopy = signal(false);
+  separateCopyRow(item: VaultItem) {
+    // Keep room for the owner and protection label next to the actions.
+    return expandedCopy(item, this.quickCopy()) ||
+      (!!this.server() && !!this.collections().length && !item.archived && !item.organizationId);
+  }
+  readonly copyRequest = signal<{ id: string; field?: CopyField } | null>(null);
+  readonly copyMenu = computed(() => {
+    const request = this.copyRequest();
+    if (!request) return null;
+    const item = this.visible().find(row => row.id === request.id);
+    if (!item || item.deleted) return null;
+    const options = copyOptions(item).filter(option => option.enabled &&
+      (!request.field || request.field === option.field));
+    return { name: item.name, options };
+  });
   readonly scopes: Scope[] = ['All items', 'Favorites', 'Archive', 'Trash'];
   readonly scope = signal<Scope>('All items');
   readonly query = signal('');
@@ -783,6 +803,7 @@ export class VaultDesktop {
   }
 
   end() {
+    this.clipboardAllowed = false;
     if (this.screen() === 'receive' && this.busy()) cancelRequests('recipient');
     this.clearRegistration();
     this.initialAlias.set('');
@@ -831,6 +852,8 @@ export class VaultDesktop {
   }
 
   private clearTask() {
+    this.copyRequest.set(null);
+    untracked(() => this.copyMenu());
     this.displayedLink.set('');
     this.receivedSend.set(null);
     this.switchMenu.set(null);
@@ -989,6 +1012,54 @@ export class VaultDesktop {
     else open();
   }
 
+  private copyAllowed() {
+    const profile = this.profile;
+    if (!(profile instanceof ServerAccount) || profile.canCopy) return true;
+    if (profile.mustLock) this.lock();
+    else this.alert.set('Sync before copying. The last server change is unconfirmed.');
+    return false;
+  }
+
+  beginCopy(item: VaultItem, field?: CopyField) {
+    if (this.destroyed || this.screen() !== 'list' || this.busy() || this.switchMenu() ||
+        item.deleted || !this.visible().includes(item) || !this.copyAllowed()) return;
+    const options = copyOptions(item);
+    if (!options.some(option => option.enabled && (!field || option.field === field))) return;
+    this.alert.set('');
+    if (field && this.clipboardAllowed) { this.requestWrite(item.id, field); return; }
+    this.copyRequest.set({ id: item.id, field });
+    this.screen.set('copy');
+  }
+
+  copyField(field: CopyField) {
+    const request = this.copyRequest();
+    if (this.destroyed || this.busy() || this.screen() !== 'copy' || !request ||
+        !this.copyMenu()?.options.some(option => option.field === field)) return;
+    this.back();
+    this.requestWrite(request.id, field);
+  }
+
+  private requestWrite(id: string, field: CopyField) {
+    const item = this.visible().find(row => row.id === id);
+    if (!item || item.deleted) return;
+    const profile = this.profile;
+    const revision = item.revisionDate;
+    const write = () => {
+      if (this.destroyed || this.busy() || this.switchMenu() || this.screen() !== 'list' ||
+          this.profile !== profile) return;
+      if (!this.copyAllowed()) return;
+      const current = this.visible().find(row => row.id === id);
+      if (!current || current.revisionDate !== revision || current.deleted) return;
+      try {
+        this.clipboard.writeText(copyValue(current, field));
+        this.clipboardAllowed = true;
+        this.alert.set('Copied to the system clipboard. It is not cleared automatically.');
+      } catch { this.alert.set('Could not copy this field.'); }
+    };
+    if (needsConfirmation(item, field)) this.verify(write);
+    else write();
+  }
+
   escape() {
     if (this.screen() === 'authenticator') { this.completeChallenge(null); return; }
     if (this.busy()) return;
@@ -1066,8 +1137,11 @@ export class VaultDesktop {
     }
   }
 
-  savePreferences(prefs: Preferences) {
-    this.change({ prefs }, () => { this.page.set(0); this.back(); this.activity(); });
+  savePreferences({ quickCopy, ...prefs }: Preferences & { quickCopy: boolean }) {
+    this.change({ prefs }, () => {
+      this.quickCopy.set(quickCopy);
+      this.page.set(0); this.back(); this.activity();
+    });
   }
 
   applyBulk(change: BulkChange) {
