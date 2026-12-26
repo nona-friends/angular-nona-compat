@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
+import { exerciseTeamCode } from './copy.test.mjs'
 import { exerciseSends } from './send.test.mjs'
 import { exerciseSendLink } from './send-link.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
@@ -41,7 +42,7 @@ for (const [method, url] of [['GET', 'http://127.0.0.1:43211/api/accounts/profil
 delete process.env.NONA_BITWARDEN_TEST_PORT
 
 async function exercise(port) {
-  const { gui, all, close, clipboard } = createTestGui()
+  const { gui, all, close, clipboard, shortcut } = createTestGui()
   const calls = []
   let fault, paused, hintReply, denyUpdate = false, denyHint = false, aborted = false, closed = 0
   const signupPath = '/identity/accounts/register/send-verification-email'
@@ -465,6 +466,11 @@ async function exercise(port) {
     assert.ok(!find('button', 'Bulk actions') && !find('button', 'Export vault'))
     assert.ok(count('POST /identity/accounts/register/finish') === 1 && count('GET /api/sync') === 1)
     console.log('PASS SDK V2 registration, password login, unlock and empty sync')
+    if (process.argv[2] === '--team-code') {
+      await exerciseTeamCode({vault, client, click, enter, find, item, clipboard, shortcut, locked,
+        nextSnapshot: configure => { fault = configure }})
+      return
+    }
     if (process.argv[2] === '--send-link') {
       await exerciseSendLink({ bundle, port, vault, click, enter, change, find, locked })
       return

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseUiLimits } from './ui-limits.test.mjs'
 import { exerciseGeneratorAliases } from './generator-alias.test.mjs'
-import { exerciseCopy } from './copy.test.mjs'
+import { exerciseCopy, exerciseCopyShortcuts } from './copy.test.mjs'
 
 const { gui, all, close, shortcut, focused, clipboard } = createTestGui()
 let randomAvailable = true
@@ -388,6 +388,7 @@ try {
   assert.ok(hasText('All items · 6 items'))
   assert.equal(all('password').length, 0)
   await exerciseCopy({client, all, find, click, input, dispatch, clipboard})
+  await exerciseCopyShortcuts({client, all, find, click, input, control, clipboard})
   for (const name of ['window','document','Element']) assert.equal(context[name], undefined)
 } finally {
   close()

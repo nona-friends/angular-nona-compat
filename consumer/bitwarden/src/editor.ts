@@ -1,4 +1,4 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output, type SimpleChanges } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output, signal, type SimpleChanges } from '@angular/core';
 import { CipherType, toCipherTypeName } from '@bitwarden/common/vault/enums';
 import { CreditCardNumberPipe } from '@bitwarden/vault/pipes/credit-card-number.pipe';
 import { UriMatchType } from '@bitwarden/sdk-internal';
@@ -130,7 +130,7 @@ export class ItemEditorComponent {
   addresses: LoginAddress[] = [];
   position = 0;
   customFields: CustomField[] = [];
-  generating = false;
+  readonly generating = signal(false);
   revealed = '';
 
   ngOnChanges(changes: SimpleChanges) {
@@ -145,7 +145,7 @@ export class ItemEditorComponent {
     this.customFields = (item.customFields ?? []).map(field => ({ ...field }));
     this.typeName = toCipherTypeName(item.type)?.replace(/([a-z])([A-Z])/g, '$1 $2') ?? '';
     this.fields = fieldsByType[item.type];
-    this.generating = false;
+    this.generating.set(false);
     this.showPage(0);
   }
 
@@ -161,7 +161,7 @@ export class ItemEditorComponent {
 
   escape() {
     this.revealed = '';
-    if (this.generating) this.generating = false;
+    if (this.generating()) this.generating.set(false);
     else this.showPage(0);
   }
 
@@ -210,7 +210,7 @@ export class ItemEditorComponent {
 
   usePassword(password: string) {
     this.draft.fields['password'] = password;
-    this.generating = false;
+    this.generating.set(false);
   }
 
   save() {

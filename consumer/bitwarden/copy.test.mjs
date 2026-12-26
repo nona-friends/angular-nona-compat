@@ -103,6 +103,65 @@ export async function exerciseCopy({client, all, find, click, input, dispatch, c
   console.log('PASS copy options across eight types, session consent, saved quick actions, stale controls and no seed disclosure')
 }
 
+export async function exerciseCopyShortcuts({client, all, find, click, input, control, clipboard}) {
+  const initial = clipboard.length
+  await click('End session')
+  await click('Start sample session')
+  const bindings = find('entry', 'Search vault').owner.shortcuts
+  const bound = key => bindings.get(key.charCodeAt(0) + '/4')
+  const unbound = () => assert.ok(!bound('u') && !bound('p') && !bound('t'))
+  unbound()
+  await control('n')
+  await input('Username', 'draft@example.invalid')
+  unbound()
+  await click('Cancel')
+  await click('Mail')
+  assert.ok(bound('p') && bound('u') && !bound('t'))
+  const stale = bound('p')
+  await input('Username', 'draft@example.invalid')
+  await input('Password', 'unsaved fixture', 'password')
+  await control('p')
+  assert.ok(find('button', 'Copy password') && !all('password').length)
+  unbound()
+  assert.equal(clipboard.length, initial)
+  await click('Cancel')
+  assert.ok(find('entry', 'Username').props.text === 'draft@example.invalid')
+  assert.ok(find('password', 'Password').props.text === 'unsaved fixture')
+  await control('p')
+  await click('Copy password')
+  assert.ok(clipboard.length === initial + 1 && clipboard.at(-1) === 'Synthetic only')
+  assert.ok(find('password', 'Password').props.text === 'unsaved fixture')
+  await control('u')
+  assert.ok(clipboard.length === initial + 2 && clipboard.at(-1) === 'alex@example.invalid')
+  await click('Generate password')
+  unbound()
+  await click('Use password')
+  assert.ok(bound('p'))
+  const retired = new WeakRef(client.instance.editor())
+  await click('Cancel')
+  unbound()
+  // Node-only check. Reading the view query here would itself release a
+  // stale cached editor and mask the regression. Never print the object.
+  if (globalThis.gc) {
+    let released = false
+    for (let turn = 0; turn < 5 && !released; turn++) {
+      await new Promise(setImmediate)
+      globalThis.gc()
+      released = retired.deref() === undefined
+    }
+    assert.ok(released, 'Closed editor is still reachable')
+    console.log('PASS closed login editor and unsaved draft released on cancellation')
+  }
+  await click('Project board')
+  assert.ok(bound('u') && !bound('p') && !bound('t'))
+  stale()
+  await client.applied()
+  assert.equal(clipboard.length, initial + 2)
+  await click('Cancel')
+  unbound()
+  console.log('PASS scoped login shortcuts use saved fields, preserve drafts and release on generator, navigation and consent')
+}
+
 export async function exerciseProtectedCopy(ui, password) {
   const {clipboard, click, verify, find} = ui
   const invoke = async label => {
@@ -127,5 +186,72 @@ export async function exerciseProtectedCopy(ui, password) {
   await ui.unlock(password)
   assert.equal(clipboard.length, initial + 2)
   await ui.enter('Search vault', 'Private fixture', 'entry')
+  await click('Private fixture')
+  assert.ok(!find('password', 'Test password').owner.shortcuts.has('112/4'))
+  await verify(password)
+  ui.shortcut(112, 4)
+  await ui.client.applied()
+  assert.equal(clipboard.length, initial + 2)
+  await click('Copy password')
+  assert.ok(clipboard.length === initial + 3 && clipboard.at(-1) === 'synthetic_csv_cell')
+  assert.ok(find('password', 'Password') && !find('button', 'Verify password'))
+  await click('Cancel')
   console.log('PASS pinned per-field reprompt, rejection, cancellation, successful copy and lock')
+}
+
+export async function exerciseTeamCode({vault, client, click, enter, find, item, clipboard,
+  shortcut, locked, nextSnapshot}) {
+  const name = 'Test team login'
+  const key = 'JBSWY3DPEHPK3PXP' // Public test input only
+  const commands = find('button', 'Sync now').owner.shortcuts
+  const combination = '116/4'
+  await click('Shared folders')
+  await click('Create test team')
+  await enter('Shared folder name', 'Test codes')
+  await click('Add shared folder')
+  await click('Folder · Test codes')
+  await click('New item')
+  await click('Login')
+  await enter('Name', name)
+  await enter('Authenticator key', key, 'password')
+  await click('Save')
+  const team = vault.teams()[0].id
+  assert.ok(item(name)?.organizationId === team)
+  assert.equal(find('button', 'Copy from ' + name).props.enabled, false)
+  await click(name)
+  assert.ok(!commands.has(combination))
+  await click('Cancel')
+  // One isolated fixture snapshot offers team verification codes. Keep
+  // normal server data unchanged so the subsequent sync revokes access.
+  nextSnapshot(data => {
+    const row = data.ciphers.find(row => row.id === item(name).id)
+    assert.ok(row && row.organizationId === team && row.organizationUseTotp === false)
+    row.organizationUseTotp = true
+  })
+  await click('Sync now')
+  assert.equal(vault.alert(), 'Sync complete')
+  const action = 'Copy verification code from ' + name
+  await click(action)
+  assert.equal(clipboard.length, 0)
+  await click('Copy verification code')
+  assert.ok(clipboard.length === 1 && /^\d{6}$/.test(clipboard[0]))
+  await click(name)
+  const stale = commands.get(combination)
+  assert.equal(typeof stale, 'function')
+  await enter('Authenticator key', '', 'password')
+  shortcut(116, 4)
+  await client.applied()
+  assert.ok(clipboard.length === 2 && /^\d{6}$/.test(clipboard[1]))
+  assert.ok(find('password', 'Authenticator key').props.text === '')
+  await click('Cancel')
+  await click('Sync now')
+  assert.ok(!find('button', action))
+  await click(name)
+  assert.ok(!commands.has(combination))
+  stale()
+  await client.applied()
+  await click('Lock vault')
+  locked()
+  assert.equal(clipboard.length, 2)
+  console.log('PASS SDK code copy with a synthetic team grant, Ctrl+T, draft isolation and revocation')
 }

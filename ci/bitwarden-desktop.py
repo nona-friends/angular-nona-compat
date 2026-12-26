@@ -207,6 +207,19 @@ def check_copy_actions():
     click("Save settings")
     find("Copy from Mail")
     print("Verified saved quick copy actions on login rows")
+    click("Mail")
+    paste("Name", "Draft name")
+    # Pasting replaced the selection with the disposable draft marker.
+    if synthetic_username():
+        raise AssertionError("Missing test selection before shortcut")
+    xdo("key", "ctrl+u")
+    wait_for("saved username from Ctrl+U", synthetic_username)
+    find("Copied to the system clipboard. It is not cleared automatically.",
+         pyatspi.ROLE_LABEL, sensitive=False)
+    wait_text("Name", "Draft name")
+    click("Cancel")
+    find("Copy from Mail")
+    print("Verified native Ctrl+U copies the saved username and retains the draft")
 
 
 def check_filtered(name):

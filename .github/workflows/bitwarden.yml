@@ -131,6 +131,7 @@ jobs:
           npm run test:server -- --authenticator | tee out/bitwarden/receipts/authenticator.log
           npm run test:server -- --authenticator --close-after-submit | tee out/bitwarden/receipts/authenticator-close.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
+          npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log
           npm run test:server -- --send-link | tee out/bitwarden/receipts/send-link.log
           npm run test:server | tee out/bitwarden/receipts/server.log
       - uses: actions/checkout@v4

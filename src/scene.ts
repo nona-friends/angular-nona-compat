@@ -212,7 +212,7 @@ export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private scroller?: NativeElement;
   private closed = false;
-  private readonly shortcuts: (() => void)[] = [];
+  private readonly shortcuts = new Set<() => void>();
   readonly window: NativeWindow;
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
     private readonly request: () => void, onClose: () => void, options: Props,
@@ -480,13 +480,25 @@ export class Scene {
     this.window.open();
   }
   addShortcut(keyval: number, modifiers: number, callback: () => void) {
-    this.shortcuts.push(this.window.addShortcut(keyval, modifiers, callback));
+    if (this.closed) throw Error('Cannot register a shortcut on a closed window');
+    if (typeof callback !== 'function') throw new TypeError('Shortcut callback must be a function');
+    let active = true;
+    const remove = this.window.addShortcut(keyval, modifiers, () => {
+      if (active && !this.closed) callback();
+    });
+    const off = () => {
+      if (!active) return;
+      active = false;
+      this.shortcuts.delete(off);
+      remove();
+    };
+    this.shortcuts.add(off);
+    return off;
   }
   dispose() {
     if (this.closed) return;
     this.closed = true;
-    for (const off of this.shortcuts) off();
-    this.shortcuts.length = 0;
+    for (const off of Array.from(this.shortcuts)) off();
     for (const [node, record] of this.live) {
       if (!this.renderer.host.contains(node)) this.renderer.destroyNode(node);
       this.release(node, record);

@@ -1,3 +1,15 @@
+<ng-template #copyPicker>
+  @if (copyMenu(); as menu) {
+    <h2>Copy from {{ menu.name | ellipsis:48 }}</h2>
+    @if (screen() === 'edit') { <p>This copies the saved value. Unsaved edits stay in your draft.</p> }
+    <p>Use synthetic data only. Other apps can read the clipboard. Locking and closing do not clear it.</p>
+    <p>Choosing a field allows direct copy actions until this vault locks or the session ends.</p>
+    @for (option of menu.options; track option.field) {
+      <button type="button" (click)="copyField(option.field)">{{ option.label }}</button>
+    }
+  }
+  <button type="button" (click)="cancelCopy()">Cancel</button>
+</ng-template>
 <bit-page (click)="activity()" (input)="activity()" (change)="activity()" (keydown.escape)="escape()">
   <n-column [padding]="16" [gap]="8">
     @if (alert() && screen() !== 'receive') { <p>{{ alert() }}</p> }
@@ -237,15 +249,7 @@
             (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
         }
         @case ('copy') {
-          @if (copyMenu(); as menu) {
-            <h2>Copy from {{ menu.name | ellipsis:48 }}</h2>
-            <p>Use synthetic data only. Other apps can read the clipboard. Locking and closing do not clear it.</p>
-            <p>Choosing a field allows direct copy actions until this vault locks or the session ends.</p>
-            @for (option of menu.options; track option.field) {
-              <button type="button" (click)="copyField(option.field)">{{ option.label }}</button>
-            }
-          }
-          <button type="button" (click)="back()">Cancel</button>
+          <ng-container [ngTemplateOutlet]="copyPicker" />
         }
         @case ('verify') {
           <vault-account [alias]="alias()" [reprompt]="true" [busy]="busy()"
@@ -336,8 +340,9 @@
         @case ('edit') {
           @if (selected(); as item) {
             @if (teams().length) { <p>Owned by {{ ownerName(item) }}</p> }
-            <vault-editor [item]="item" [folders]="folders()" [canReprompt]="!!alias()"
+            <vault-editor [hidden]="!!copyRequest()" [item]="item" [folders]="folders()" [canReprompt]="!!alias()"
               (saved)="save($event)" (cancelled)="back()" />
+            @if (copyRequest()) { <ng-container [ngTemplateOutlet]="copyPicker" /> }
           }
         }
         @case ('confirm') {

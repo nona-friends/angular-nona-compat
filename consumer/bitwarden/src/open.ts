@@ -2,6 +2,7 @@ import { openNative } from 'angular-nona-compat';
 import { effect } from '@angular/core';
 import { CipherType } from '@bitwarden/common/vault/enums';
 import { VaultDesktop } from './vault.js';
+import type { CopyField } from './copy.js';
 import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 
 export type DesktopGui = Parameters<typeof openNative>[0];
@@ -33,7 +34,19 @@ export async function openDesktop(gui: DesktopGui) {
       view.pinPrompt();
       view.displayedLink();
       view.receivedSend();
+      view.copyRequest();
       app.scrollToStart();
+    }, { injector: app.app.injector });
+    // These accelerators consume native keystrokes. Release them during
+    // prompts, on other pages and for fields that the saved login lacks.
+    const copyKeys: [string, CopyField][] = [['u', 'username'], ['p', 'password'], ['t', 'totp']];
+    effect(onCleanup => {
+      const fields = view.editorCopyFields();
+      for (const [key, field] of copyKeys) {
+        if (fields.includes(field)) {
+          onCleanup(app.addShortcut(key.charCodeAt(0), 4, () => view.copySavedField(field)));
+        }
+      }
     }, { injector: app.app.injector });
     // There is only one unlocked vault at a time.
     app.addShortcut('l'.charCodeAt(0), 4, () => view.lock());

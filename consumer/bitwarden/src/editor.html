@@ -1,6 +1,6 @@
-@if (generating) {
+@if (generating()) {
   <vault-generator (generated)="usePassword($event)"
-    (usernameGenerated)="draft.fields['username'] = $event; generating = false" (cancelled)="generating = false" />
+    (usernameGenerated)="draft.fields['username'] = $event; generating.set(false)" (cancelled)="generating.set(false)" />
 } @else {
   <form (submit)="save()">
     <h2>{{ draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
@@ -95,7 +95,7 @@
             </button>
           }
           @if (field.key === 'password') {
-            <button type="button" (click)="revealed = ''; generating = true">Generate password</button>
+            <button type="button" (click)="revealed = ''; generating.set(true)">Generate password</button>
           }
         </n-row>
         @if (field.key === 'number' && revealed === 'number' && draft.fields['number']) {

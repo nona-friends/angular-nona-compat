@@ -26,6 +26,14 @@ jobs:
           node-version: 22.22.3
       - if: matrix.major != 18
         run: npm run test:consumer -- ${{ matrix.major }}
+      - if: matrix.major == 21
+        name: Run the installed AOT command probe in an isolated Ubuntu ELF
+        run: bash ci/consumer-commands.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.major == 21
+        with:
+          name: angular-command-probe-receipts
+          path: out/native-commands/receipts/
       - if: matrix.major == 18
         run: npm run test:consumer -- 18 --elf
       - if: matrix.major == 18

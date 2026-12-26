@@ -1,5 +1,6 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, signal, untracked, viewChild, type ElementRef } from '@angular/core';
 import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
+import { NgTemplateOutlet } from '@angular/common';
 import { CopyButtons, copyOptions, copyValue, expandedCopy, needsConfirmation, type CopyField } from './copy.js';
 import { CipherType } from '@bitwarden/common/vault/enums';
 import { matchesFavorite, matchesFolder, matchesType, matchesVault, matchesSharedFolder,
@@ -61,7 +62,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
-    AuthLayoutComponent, CopyButtons],
+    AuthLayoutComponent, CopyButtons, NgTemplateOutlet],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -161,6 +162,17 @@ export class VaultDesktop {
       (!!this.server() && !!this.collections().length && !item.archived && !item.organizationId);
   }
   readonly copyRequest = signal<{ id: string; field?: CopyField } | null>(null);
+  private readonly editor = viewChild(ItemEditorComponent);
+  readonly editorCopyFields = computed<CopyField[]>(() => {
+    // Read even outside edit mode. The lazy view query must see removal
+    // of the editor so it can drop its cached instance and unsaved fields.
+    const editor = this.editor();
+    if (this.screen() !== 'edit' || this.busy() || this.switchMenu() || this.copyRequest()) return [];
+    const item = this.selected();
+    if (!item?.id || item.type !== CipherType.Login || !editor || editor.generating() ||
+        editor.item() !== item || !this.visible().includes(item)) return [];
+    return copyOptions(item).filter(option => option.enabled).map(option => option.field);
+  });
   readonly copyMenu = computed(() => {
     const request = this.copyRequest();
     if (!request) return null;
@@ -851,9 +863,13 @@ export class VaultDesktop {
     this.transact(() => profile.lock(), 'Could not finish SDK lock. The client was closed.', 'lock');
   }
 
-  private clearTask() {
+  private clearCopy() {
     this.copyRequest.set(null);
     untracked(() => this.copyMenu());
+  }
+
+  private clearTask() {
+    this.clearCopy();
     this.displayedLink.set('');
     this.receivedSend.set(null);
     this.switchMenu.set(null);
@@ -1031,12 +1047,46 @@ export class VaultDesktop {
     this.screen.set('copy');
   }
 
+  copySavedField(field: CopyField) {
+    this.copyFromEditor(field, false);
+  }
+
+  private copyFromEditor(field: CopyField, confirmed: boolean) {
+    if (this.destroyed || !this.editorCopyFields().includes(field) || !this.copyAllowed()) return;
+    // edit() verifies the password before mounting a protected record.
+    // Only that same saved instance can be used here, never the mutable draft.
+    const item = this.selected()!;
+    this.activity();
+    this.alert.set('');
+    if (confirmed || this.clipboardAllowed) this.writeField(item, field);
+    else this.copyRequest.set({ id: item.id, field });
+  }
+
+  cancelCopy() {
+    if (this.screen() === 'edit') this.clearCopy();
+    else if (this.screen() === 'copy') this.back();
+  }
+
   copyField(field: CopyField) {
     const request = this.copyRequest();
-    if (this.destroyed || this.busy() || this.screen() !== 'copy' || !request ||
+    if (this.destroyed || this.busy() || !request ||
         !this.copyMenu()?.options.some(option => option.field === field)) return;
+    if (this.screen() === 'edit') {
+      this.clearCopy();
+      if (request.id === this.selected()?.id && request.field === field) this.copyFromEditor(field, true);
+      return;
+    }
+    if (this.screen() !== 'copy') return;
     this.back();
     this.requestWrite(request.id, field);
+  }
+
+  private writeField(item: VaultItem, field: CopyField) {
+    try {
+      this.clipboard.writeText(copyValue(item, field));
+      this.clipboardAllowed = true;
+      this.alert.set('Copied to the system clipboard. It is not cleared automatically.');
+    } catch { this.alert.set('Could not copy this field.'); }
   }
 
   private requestWrite(id: string, field: CopyField) {
@@ -1050,11 +1100,7 @@ export class VaultDesktop {
       if (!this.copyAllowed()) return;
       const current = this.visible().find(row => row.id === id);
       if (!current || current.revisionDate !== revision || current.deleted) return;
-      try {
-        this.clipboard.writeText(copyValue(current, field));
-        this.clipboardAllowed = true;
-        this.alert.set('Copied to the system clipboard. It is not cleared automatically.');
-      } catch { this.alert.set('Could not copy this field.'); }
+      this.writeField(current, field);
     };
     if (needsConfirmation(item, field)) this.verify(write);
     else write();
@@ -1078,7 +1124,9 @@ export class VaultDesktop {
         else if (this.importFormat()) this.openImport();
         else this.back();
         break;
-      case 'edit': break; // The editor handles its nested generator and tabs.
+      case 'edit':
+        if (this.copyRequest()) this.clearCopy();
+        break; // The editor handles its nested generator and tabs.
       default: this.back();
     }
   }

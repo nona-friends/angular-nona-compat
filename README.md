@@ -123,8 +123,22 @@ widgets stay private. For ordinary entries and text views use `(input)`
 for text, including input method edits. GTK owns Tab traversal and activation.
 These delayed Angular events cannot cancel native editing. To consume a key
 before default handling use the window shortcut API, for example
-`app.addShortcut(102, 4, focusSearch)` for Ctrl+F. The scene unregisters
-these shortcuts on close.
+`app.addShortcut(102, 4, focusSearch)` for Ctrl+F. The returned function
+unregisters the shortcut. Calling it again is safe, including after the
+window closes. Closing also removes all remaining bindings. For a command
+that applies only to an open editor, register it in an Angular effect.
+
+```ts
+effect(onCleanup => {
+  if (editorOpen()) {
+    onCleanup(app.addShortcut(102, 4, focusSearch));
+  }
+}, { injector: app.app.injector });
+```
+
+Use GDK key values and modifier masks. Nona 0.38 accepts up to 32
+registrations per window. Releasing the binding when a view closes
+restores native handling of that key in other views.
 
 ## Ticket workspace
 

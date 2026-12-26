@@ -231,6 +231,10 @@ await writeFile(resolve(probe, 'form.html'), `
   </form>`)
 run(process.execPath, [cli[0], major, 'submit-probe', 'main.ts', 'submit.js', '--no-platform-browser'], directory)
 const submitBundle = await readFile(resolve(directory, 'submit.js'), 'utf8')
+if (major === '21') {
+  const {prepareCommands} = await import('./ci/prepare-commands.mjs')
+  await prepareCommands(submitBundle)
+}
 async function openProbe() {
   const port = createTestGui()
   const sandbox = {testGui: port.gui, console, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
@@ -299,4 +303,50 @@ assert.throws(() => other.app.instance.clipboard.writeText('closed'))
 assert.equal(other.clipboard.length, 2)
 console.log('PASS installed AOT #form.requestSubmit() without a synthetic click')
 console.log('PASS installed clipboard, UTF-16 limits, isolated Angular windows and teardown')
+
+async function exerciseShortcuts() {
+  const {app, all, close} = await openProbe()
+  const shortcuts = all('entry')[0].owner.shortcuts
+  let calls = 0
+  const register = () => app.addShortcut(114, 4, () => { calls++ })
+  try {
+    assert.equal(shortcuts.size, 0)
+    let previous
+    for (let i = 0; i < 100; i++) {
+      const off = register()
+      assert.equal(typeof off, 'function')
+      // Stale handles must not affect a new registration of the same key.
+      if (previous) {
+        previous.off()
+        previous.callback()
+      }
+      assert.equal(calls, i)
+      assert.equal(shortcuts.size, 1)
+      const callback = shortcuts.get('114/4')
+      callback()
+      assert.equal(calls, i + 1)
+      off()
+      off()
+      assert.equal(shortcuts.size, 0)
+      callback()
+      assert.equal(calls, i + 1)
+      previous = {off, callback}
+    }
+    const off = register()
+    const callback = shortcuts.get('114/4')
+    callback()
+    assert.equal(calls, 101)
+    close()
+    assert.equal(shortcuts.size, 0)
+    callback()
+    off()
+    assert.equal(calls, 101)
+    assert.throws(register)
+    assert.equal(shortcuts.size, 0)
+  } finally {
+    if (!app.app.destroyed) close()
+  }
+}
+await exerciseShortcuts()
+console.log('PASS installed shortcut reuse, stale callbacks and window teardown')
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

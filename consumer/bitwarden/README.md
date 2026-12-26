@@ -36,6 +36,7 @@ node consumer/bitwarden/sdk/http.test.mjs
 npm run test:server -- --authenticator
 npm run test:server -- --authenticator --close-after-submit
 npm run test:server -- --background
+npm run test:server -- --team-code
 npm run test:server -- --send-link
 ```
 
@@ -73,6 +74,11 @@ login after account creation and check sign-in without another registration.
 The `--background` test invokes the actual scheduled callbacks without a
 five-minute sleep. It exercises an unchanged revision, a server-side delete
 and restore, an open editor, an interrupted request and revoked access.
+The `--team-code` test creates a disposable organization, shared folder
+and encrypted login. One synthetic sync response grants that item access
+to verification codes. It exercises the copy button and Ctrl+T using the
+saved record while the editor holds an empty draft key. The next full
+sync removes the test grant and the command.
 For a manual test, start the following command in a separate terminal.
 
 ```sh
@@ -485,6 +491,15 @@ the active profile. Escape clears the list query or leaves a secondary
 screen. In the editor it closes the generator or returns to details,
 keeping the draft.
 
+In an open saved login, Ctrl+U copies the stored username and Ctrl+P
+the stored password. Ctrl+T requires an eligible verification code.
+The app binds only available actions. The generator, confirmation
+prompts and new records have none of these bindings. The first-use
+dialog keeps unsaved changes in the editor. The commands always use
+the saved record. Opening a protected login requires verification,
+which stays valid for that editor only. See the
+[Desktop commands](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/vault/app/vault-v3/vault.component.ts).
+
 ### Storage and build details
 
 The offline profile uses the pinned SDK's default KDF, wrapped user key,
@@ -674,7 +689,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, limits, expiry, local link and anonymous SDK recipient | Authenticated recipients, files, external links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |
-| Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
+| Keyboard | Search focus, Escape, settings, generator, note creation, lock and saved login copy actions including a synthetic team code | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job

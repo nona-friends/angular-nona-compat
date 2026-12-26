@@ -90,6 +90,59 @@ drivers check UTF-8 bytes in the independent application and a synthetic
 username in Desktop. Their Linux results are pending. Nona 0.38 does
 not expose the selection check needed for conditional auto-clear.
 
+The same five installed-package configurations passed 100 cycles of
+registering and removing a shortcut. A retained callback had no effect
+after removal, replacement or close. The Angular 21 Desktop control
+verified Ctrl+U and Ctrl+P on a saved login with unsaved changes, first
+use, cancellation and release during generation and navigation. The
+focused local profile test required password confirmation before the
+shortcut became available. The separate `npm run test:server -- --team-code`
+check used an isolated V2 session, encrypted organization login and
+one synthetic snapshot with a team TOTP grant. Both the picker and
+Ctrl+T copied a six-digit SDK code. The next sync removed the binding.
+Invoking a retired callback did not record a new clipboard write.
+The X11 driver also specifies a Ctrl+U test with a synthetic name edit.
+
+One earlier control retained the login editor after Cancel. A weak
+reference released only after an explicit read of the parent's lazy
+view query. Reading that query before the screen guard now lets Angular
+observe the editor's removal. The focused probe and
+`npm run test:bitwarden` both observed the instance become unreachable
+without a manual query refresh. This is a Node 22.22.3 check with
+`--expose-gc`. It gives no guarantee of memory erasure or native GC timing.
+The Angular 18 Taiga UI regression also passed the settings selection,
+save, reopen and teardown checks in the logical adapter.
+
+## Standalone Angular command probe
+
+Run `npm run test:consumer -- 21` with Node 22.22.3 and npm.
+[The fixture](ci/prepare-commands.mjs) embeds the same compiled external
+form used in the installed-package test. It runs Angular 21.2.27 with the
+in-memory test window, without a VM, SDK, DOM, GTK or system clipboard.
+It registers and removes a shortcut 100 times. A new shortcut sends
+synthetic text to the form, checks one submission and one clipboard
+write, then closes the window and exercises the retired callbacks.
+
+On Ubuntu with Docker, run `bash ci/consumer-commands.sh` from the
+repository root. The [external consumer job](.github/workflows/consumer.yml)
+checks the expected marker and compares the Node and ELF logs. It
+publishes input and binary checksums, both logs and exit status in
+`angular-command-probe-receipts`. The Linux run is pending.
+
+On Windows the source compiler from Nona 0.38.0 at
+`3a785121c27273241c9b92d2efe42c8dbde96958` ran under Node 26.9.0.
+It built both targets from `out/native-commands/probe.js` using
+`node dist/cli.js build <input> -o <binary> --target <target>`.
+The table records one build. Generated bundle paths can differ between
+temporary consumer directories.
+
+| Output | Bytes | SHA-256 | Observation |
+| --- | ---: | --- | --- |
+| Angular 21.2.27 submit.js | 773287 | `55ae58dfc11c0f80dc0f1bb595302a8f88b5e3647ad077ba86356b5bc835665a` | Installed AOT build |
+| probe.js | 774793 | `77bfc1453e714f94e77a238b011891c9d1e88d6ac8a94adbd09549839f38cac6` | Node control exited 0 |
+| win32-x64 PE | 29006848 | `d0d9a2fe7f6eeb40b369de623413b755050afc12bfdfb5a5b6fc5b75e96e5153` | Native process exited 0 with the expected marker |
+| linux-x64 ELF | 28479488 | `74665d598f8735c9330a94d471d622bc4f6343fcfea76323e298a75b334d4b52` | Cross-build and x86-64 header verified only |
+
 ## Standalone Desktop HTTP transport
 
 On Windows the unmodified Nona 0.38.0 source compiler at
@@ -381,15 +434,18 @@ fully clipped controls is a separate open check. No Wayland run is claimed.
 
 ## Scheduling repeated builds
 
-The external consumer and ELF workflows group development pushes by
-workflow and branch. The Taiga and Desktop workflows group PR runs by
+The external consumer, ELF, GTK counter, ticket workspace and workspace
+acceptance workflows group development pushes by workflow and branch.
+The Taiga and Desktop workflows group PR runs by
 workflow and pull request. In each group the running job continues and
 only the newest additional run waits. Default-branch pushes, manual runs
 and the tag release workflow use separate groups. See
 [GitHub's concurrency rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 The YAML check compared triggers, permissions, jobs and matrices to
-the previous revision. Hosted results still need to match the candidate
-commit.
+the previous revision for the grouped push workflows. Only the two extra
+Angular 21 probe steps and the new concurrency settings were excluded
+from that comparison.
+Hosted results still need to match the candidate commit.
 
 ## Build and Node witness
 
