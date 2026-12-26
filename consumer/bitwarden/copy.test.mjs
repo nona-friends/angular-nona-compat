@@ -56,15 +56,19 @@ export async function exerciseCopy({client, all, find, click, input, dispatch, c
   // Synthetic records let us cover all field menus independently of the
   // editors. Each field is selected via the rendered Angular control.
   const model = vault.items().find(item => item.name === 'Mail')
-  // With sharing enabled, six fixed-width buttons cannot fit next to the
-  // metadata at the default content width. Keep Copy in its own row.
+  // Six fixed-width actions would overflow the list beside the sidebar.
+  // Keep the metadata and Copy on their own lines above and below the actions.
   vault.items.set([model])
   vault.server.set('login')
   vault.collections.set([{id:'group', organizationId:'team', name:'Test'}])
   await client.applied()
   const shareRow = find('button', 'Share item').parent
-  assert.ok(!shareRow.children.includes(find('button', 'Copy from Mail')))
-  assert.ok(shareRow.children.some(child => child.kind === 'text'))
+  const siblings = shareRow.parent.children
+  const rowIndex = siblings.indexOf(shareRow)
+  const details = siblings[rowIndex - 1]
+  assert.ok(details.kind === 'text' && details.props.width === 'fill' && details.props.text.startsWith('Login'))
+  assert.equal(find('button', 'Copy from Mail').parent, siblings[rowIndex + 1])
+  assert.equal(shareRow.children.filter(child => child.kind === 'button').length, 5)
   assert.ok(shareRow.children.reduce((width, child) =>
     width + (typeof child.props.width === 'number' ? child.props.width : 0), 0)
     + (shareRow.children.length - 1) * shareRow.props.gap <= 840)

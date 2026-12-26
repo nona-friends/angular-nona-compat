@@ -70,6 +70,27 @@ There is no read operation, automatic clearing or browser fallback.
 Warn users before copying sensitive text. Clipboard managers can keep it
 after a window closes.
 
+To put a navigation column beside resizable content, use a fixed width
+for the first column and `fill` for the remaining space.
+
+```html
+<n-row width="fill" [gap]="16">
+  <n-column [width]="172" [padding]="6">
+    <button (click)="openSettings()">Settings</button>
+  </n-column>
+  <n-column width="fill">
+    <label for="filter">Search</label>
+    <input id="filter" type="search" />
+  </n-column>
+</n-row>
+```
+
+On `n-row` and `n-column`, the `width` property accepts a finite number
+from 0 through 1,048,576 logical pixels, `auto` or `fill`. A literal
+`width="172"` also works. CSS units and percentages are rejected.
+Set the binding to `null` or `undefined` to restore `auto` on the same
+widget. Ordinary HTML containers keep their existing layout behavior.
+
 For a tall form or a wide desktop view, opt in to Nona's scrollable column.
 Choose a minimum content width in logical pixels. The window can then be
 smaller than the form on either axis.

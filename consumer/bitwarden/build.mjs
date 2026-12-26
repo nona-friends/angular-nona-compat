@@ -19,6 +19,8 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 }
 
 const modules = {
+  'apps/desktop/src/app/layout/desktop-side-nav.component.html': 'upstream/layout/desktop-side-nav.component.html',
+  'apps/desktop/src/app/layout/header/desktop-header.component.html': 'upstream/layout/header/desktop-header.component.html',
   'libs/unlock/src/unlock-method.enum.ts': 'upstream/unlock-method.enum.ts',
   'libs/common/src/vault/enums/cipher-type.ts': 'upstream/common/cipher-type.ts',
   'libs/common/src/platform/misc/wordlist.ts': 'upstream/common/wordlist.ts',

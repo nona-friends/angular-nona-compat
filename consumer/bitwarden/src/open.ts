@@ -10,7 +10,7 @@ export type DesktopGui = Parameters<typeof openNative>[0];
 export async function openDesktop(gui: DesktopGui) {
   const app = await openNative(gui, VaultDesktop, 'vault-desktop',
     { title: testOrigin() ? 'Vault workspace · Isolated service' : 'Vault workspace · Offline preview',
-      width: 980, height: 740, scroll: { minWidth: 960 } });
+      width: 1180, height: 820, scroll: { minWidth: 1148 } });
   const view = app.instance as VaultDesktop;
   // Match the Linux accelerators from the pinned Desktop main menu. Nona
   // uses GDK keyvals and modifier masks. A shortcut consumes the original key.

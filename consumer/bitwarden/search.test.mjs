@@ -79,6 +79,10 @@ try {
     }
   }))
   const name = 'Étage Ёж'
+  await search('кален', 'Календарь')
+  const protection = all('text').find(widget => widget.props.text === 'Protected · Login')
+  assert.ok(protection && protection.parent.kind === 'column')
+  assert.ok(all('text').every(widget => !widget.props.text.includes('unlisteduser')))
   await search('>name:mail')
   await search('etage еж', name)
   await search('>name:еж', name)

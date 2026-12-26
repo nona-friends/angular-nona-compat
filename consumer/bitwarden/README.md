@@ -538,6 +538,25 @@ email** uses a random name or a manually entered test hostname such as
 Applying a generated username leaves the drafted password intact. The
 generator contacts no provider and sets up no forwarding.
 
+### List navigation
+
+**Hide navigation** gives the list the space occupied by the sidebar.
+**Show navigation** brings it back without resetting the query, current
+page, filters or sort order. Leaving the session restores the expanded
+layout. The header keeps **Lock vault** and, for server sessions, **Sync
+now** available when navigation is hidden. The sidebar offers the vault
+sections, generator, folders and settings. Server sessions add Send and
+shared folders. Offline profiles have an account switcher. Import and
+export need a profile and the private test directory.
+
+The AOT build uses the original
+[side navigation](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/layout/desktop-side-nav.component.html)
+and [header](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/layout/header/desktop-header.component.html)
+HTML. The [native Angular components](src/desktop-nav.ts) project the
+title, commands and account action. Titles come from the current session
+and list scope. There is no Router, avatar image, branded artwork, product
+tour or navigation away from unsaved edits via the sidebar.
+
 From the list, Ctrl+F focuses search, Ctrl+G opens the generator, Ctrl+N
 starts a login and Ctrl+, opens settings. Ctrl+Shift with L, C, I, S or K
 opens a login, card, identity, note or SSH key respectively. Ctrl+L locks
@@ -575,7 +594,8 @@ installed project is removed after compilation.
 A separate test entry opens the same component with a controlled GUI adapter.
 The GTK job uses the production entry and observes live controls through
 AT-SPI with X11 input. A successful logical test covers only the adapter.
-The native view sets a minimum content width of 960 logical pixels. The
+The initial window is 1180 by 820 logical pixels. The content minimum
+is 1148, including the 172-pixel sidebar and a 16-pixel gap. The
 small-window test resizes the sample, uses wheel input on the list and
 login editor and checks that Ctrl+F restores the existing search field.
 
@@ -720,7 +740,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 34 | 45 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 31 | 16 |
+| Desktop components | 33 | 14 |
 | External route components | 11 | 8 |
 
 The map describes functional overlap. The account switcher appears in
@@ -733,6 +753,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
+| Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field | Routed navigation, breadcrumbs, avatar and product tour |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |

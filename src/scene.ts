@@ -78,6 +78,17 @@ function text(node: TreeNode): string {
 function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
 }
+function layoutWidth(node: TreeNode): number | 'auto' | 'fill' {
+  // Attribute values arrive as text. Property bindings use Nona's native types.
+  const bound = node.properties.has('width');
+  const value = bound ? node.properties.get('width') : node.attributes.get('width');
+  // Updates merge into the retained element, so dropping a binding needs an explicit reset.
+  if (value == null || value === 'auto') return 'auto';
+  if (value === 'fill') return 'fill';
+  const pixels = !bound && typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : value;
+  if (typeof pixels === 'number' && Number.isFinite(pixels) && pixels >= 0 && pixels <= 1048576) return pixels;
+  throw new RangeError(node.name + ' width requires a number from 0 to 1048576 logical pixels, "auto" or "fill"');
+}
 function isInline(node: TreeNode): boolean {
   return node.kind !== 'element' || node.ownHidden || (inline.has(node.name) && node.children.every(isInline));
 }
@@ -205,7 +216,7 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
   if (kind === 'entry' || kind === 'password') return {text: node.value,
     accessibleName: accessibleName(node, labels), enabled: !node.disabled && !node.readOnly, height: 40};
   return {gap: Number(property(node, 'gap') ?? (node.name === 'form' ? 10 : 0)), padding: Number(property(node, 'padding') ?? (node.name === 'tui-island' ? 20 : 0)),
-    align: 'stretch'};
+    align: 'stretch', ...(node.name === 'n-column' || node.name === 'n-row' ? {width: layoutWidth(node)} : {})};
 }
 
 export class Scene {

@@ -25,6 +25,7 @@ import { AuthenticatorComponent } from './authenticator.js';
 import { NewDeviceVerificationComponent } from './device-verification.js';
 import type { LoginStep, ResendCode } from './two-factor.js';
 import { AuthLayoutComponent, type AuthPage } from './auth-layout.js';
+import { DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo } from './desktop-nav.js';
 import { AuthRoute } from './upstream/angular/auth-route.constant.js';
 import { SwitcherComponent } from './switcher.js';
 import { profileMenu } from './session-profiles.js';
@@ -64,7 +65,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
-    NewDeviceVerificationComponent,
+    NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
     AuthLayoutComponent, CopyButtons, NgTemplateOutlet],
   templateUrl: './vault.html',
 })
@@ -167,7 +168,7 @@ export class VaultDesktop {
   private clipboardAllowed = false;
   readonly quickCopy = signal(false);
   separateCopyRow(item: VaultItem) {
-    // Keep room for the owner and protection label next to the actions.
+    // Keep at most five 160-pixel buttons on a single line.
     return expandedCopy(item, this.quickCopy()) ||
       (!!this.server() && !!this.collections().length && !item.archived && !item.organizationId);
   }
@@ -194,6 +195,11 @@ export class VaultDesktop {
   });
   readonly scopes: Scope[] = ['All items', 'Favorites', 'Archive', 'Trash'];
   readonly scope = signal<Scope>('All items');
+  readonly navigationOpen = signal(true);
+  readonly desktopTitle = computed(() => {
+    const title = this.server() ? this.alias() + ' · Test server' : this.alias() ? this.alias() + ' · Offline vault' : 'Sample vault';
+    return this.screen() === 'list' ? title + ' · ' + this.scope() : title;
+  });
   readonly query = signal('');
   private readonly searchInput = viewChild<ElementRef<{ focus(): void }>>('searchInput');
   readonly folderId = signal('');
@@ -869,6 +875,7 @@ export class VaultDesktop {
 
   end() {
     this.clipboardAllowed = false;
+    this.navigationOpen.set(true);
     if (this.screen() === 'receive' && this.busy()) cancelRequests('recipient');
     this.clearRegistration();
     this.initialAlias.set('');

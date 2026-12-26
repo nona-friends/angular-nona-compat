@@ -87,6 +87,10 @@ for (const title of ['Первый', 'Второй']) {
       <button type="button" (click)="copyFixture()">Copy test text</button>
     }
     @if (expanded()) {
+      <n-row native width="fill" [gap]="8">
+        <n-column native [width]="count() === 1 ? 172 : 144"><n-text native>Records</n-text></n-column>
+        <n-column native width="fill"><n-text native>{{ rows.length }}</n-text></n-column>
+      </n-row>
       @for (row of rows; track row) { <p>Record {{ row }}</p> }
       <button type="button" (click)="returnToTop()">Return to top</button>
     }
@@ -159,6 +163,11 @@ for (const title of ['Первый', 'Второй']) {
   all('button')[2].events.get('activate')({})
   await sandbox.consumer.applied()
   assert.equal(all('text').at(-1).props.text, 'Record 24')
+  const row = all('row')[0]
+  const [fixed, fluid] = row.children
+  assert.equal(row.props.width, 'fill')
+  assert.equal(fixed.props.width, 172)
+  assert.equal(fluid.props.width, 'fill')
   root.viewport = {scrollX: 0, scrollY: 780, viewportWidth: 480, viewportHeight: 400, maxScrollX: 0, maxScrollY: 1010}
   const back = all('button').find(node => node.props.text === 'Return to top')
   back.events.get('activate')({})
@@ -167,6 +176,12 @@ for (const title of ['Первый', 'Второй']) {
   assert.equal(all('text')[0].props.text.trim(), title + ' 2')
   assert.equal(all('button')[1], toggle)
   assert.equal(all('button').at(-1), back)
+  assert.equal(row, all('row')[0])
+  assert.equal(fixed, row.children[0])
+  assert.equal(fixed.props.width, 144)
+  assert.equal(fluid, row.children[1])
+  assert.equal(fluid.props.width, 'fill')
+  console.log('PASS installed fixed and fill columns with retained widgets', title)
   console.log('PASS installed scrollable window, return to start and retained controls', title)
   assert.equal(clipboard.length, 0)
   assert.ok(!all('button').some(button => button.props.text === 'Copy test text'))

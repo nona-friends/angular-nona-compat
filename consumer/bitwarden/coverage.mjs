@@ -213,7 +213,15 @@ function scenarioMap() {
     'autofill.ssh': missing('Approve an SSH agent request.'),
     'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
     'desktop.messaging': missing('Verify a native messaging connection.'),
-    'desktop.navigation': missing('Desktop sidebar, account avatar and routed header.'),
+    'desktop.navigation': partial(
+      'Project local and server actions into the pinned side navigation and header. Preserve list state on collapse.',
+      'No Router, tour, linked icons, breadcrumbs, or navigation from active editors.',
+      [source('desktop-nav.ts', 'export class DesktopSideNavComponent'), source('desktop-nav.ts', 'export class DesktopHeaderComponent'),
+        source('vault.html', '<app-side-nav '), vault('  readonly desktopTitle = computed(')],
+      [logical('PASS Desktop navigation and header projection'), profile('PASS offline sidebar switcher projection'),
+        server('PASS server list keeps sync and lock')],
+      [gtk('click("Hide navigation")'), gtk('click("Show navigation")'), gtk('Verified X11 navigation right edge')]),
+    'desktop.avatar': missing('Account avatar rendering and profile images.'),
     'settings.layout': partial(
       'Browse General and Security, search across sections and return to the previous results with the draft intact.',
       'Desktop sidebar, route navigation, breadcrumbs and deep links.',
@@ -299,7 +307,8 @@ function scenarioMap() {
 // Even reused Desktop components are partial when host controls or behavior differ.
 const groups = {
   'desktop.workspace': ['App', 'DesktopLayout'],
-  'desktop.navigation': ['Avatar', 'DesktopSideNav', 'DesktopHeader'],
+  'desktop.navigation': ['DesktopSideNav', 'DesktopHeader'],
+  'desktop.avatar': ['Avatar'],
   'desktop.messaging': ['VerifyNativeMessagingDialog'],
   'profile.lock': ['Lock'],
   'vault.list': ['Vault', 'VaultListTable'],

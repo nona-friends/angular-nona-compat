@@ -171,6 +171,80 @@ def check_small_window_scroll():
     print("Verified X11 wheel scrolling and Ctrl+F search recovery in a small window")
 
 
+def check_navigation():
+    # Use the unlocked offline list at its restored size. Keep the same query
+    # throughout so filtering cannot account for a change in the layout.
+    query = "GTK поиск"
+    paste("Search vault", query)
+    full_size = window_size()
+    menu = ("All items", "Favorites", "Archive", "Trash", "Generator",
+            "Folders", "Settings", "Switch account", "Import data", "Export vault")
+    roles = {name: pyatspi.ROLE_PUSH_BUTTON for name in (*menu, "Hide navigation", "Show navigation", "Lock vault")}
+    roles.update({"Vault": pyatspi.ROLE_HEADING, "Search vault": pyatspi.ROLE_TEXT})
+
+    def layout(opened, original_x=None):
+        toggle = "Hide navigation" if opened else "Show navigation"
+        required = {toggle, "Lock vault", "Search vault"}
+        if opened:
+            required.update(("Vault", *menu))
+        bounds = {}
+        for app in desktop:
+            if app.get_process_id() != pid:
+                continue
+            for node in walk(app):
+                name = node.name
+                if roles.get(name) != node.getRole():
+                    continue
+                # Even a disabled or clipped menu must leave the tree when hidden.
+                if name not in required or name in bounds:
+                    return False
+                state = node.getState()
+                if not state.contains(pyatspi.STATE_SHOWING):
+                    return False
+                if name in (toggle, "Lock vault", "Search vault") and not state.contains(pyatspi.STATE_SENSITIVE):
+                    return False
+                box = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+                if (box.width <= 0 or box.height <= 0 or
+                        not 0 <= box.x + box.width // 2 < full_size[0] or
+                        not 0 <= box.y + box.height // 2 < full_size[1]):
+                    return False
+                bounds[name] = box
+        if bounds.keys() != required or window_size() != full_size:
+            return False
+        search = bounds["Search vault"]
+        header_bottom = max(bounds[label].y + bounds[label].height for label in (toggle, "Lock vault"))
+        if search.y < header_bottom:
+            return False
+        if not opened:
+            # The fixed-width label stays the same size. The field takes
+            # the space released by the navigation column and its gap.
+            return search.x if search.x < original_x and search.width > original_width else False
+        heading = bounds["Vault"]
+        rows = sorted((bounds[name] for name in menu), key=lambda box: box.y)
+        right = max(box.x + box.width for box in [heading, *rows])
+        if (heading.y < header_bottom or right > search.x or
+                rows[0].y < heading.y + heading.height or
+                any(a.y + a.height > b.y for a, b in zip(rows, rows[1:])) or
+                max(row.x for row in rows) >= min(row.x + row.width for row in rows)):
+            return False
+        if original_x is not None and search.x != original_x:
+            return False
+        return search.x, right, search.width
+
+    start, edge, original_width = wait_for("left navigation beside the vault search", lambda: layout(True))
+    click("Hide navigation")
+    hidden = wait_for("navigation removed and search shifted left", lambda: layout(False, start))
+    wait_text("Search vault", query)
+    click("Show navigation")
+    restored, _, restored_width = wait_for("navigation and search position restored", lambda: layout(True, start))
+    if restored_width != original_width:
+        raise AssertionError("The restored search field changed width")
+    wait_text("Search vault", query)
+    click("Clear search")
+    wait_text("Search vault", "")
+    print(f"Verified X11 navigation right edge {edge}, search x {start} -> {hidden} -> {restored}, lock available")
+
+
 def check_copy_actions():
     # The X server is private to this job. Never log the clipboard bytes.
     def synthetic_username():
@@ -463,7 +537,12 @@ test_password("Test password")
 test_password("Confirm test password")
 click("Create profile")
 find("Lock vault", timeout=180)
+check_navigation()
 click("New item")
+wait_for("list navigation controls removed from item creation", lambda: all(
+    next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None) is None
+    for name in ("Hide navigation", "Show navigation")
+))
 click("Secure note")
 paste("Name", "Private native note")
 click("Save")

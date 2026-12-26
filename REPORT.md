@@ -179,6 +179,32 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Desktop navigation and layout
+
+The [list](consumer/bitwarden/src/vault.html) now projects actions through
+the pinned Desktop header and side navigation HTML. The installed Angular
+21.2.27 build compiled both templates with the [native components](consumer/bitwarden/src/desktop-nav.ts).
+The Windows logical tests kept the same search field and filtered Cyrillic
+result across hide and show, rejected events from retired buttons and
+restored navigation on a new session. The offline SDK profile projected
+its switcher. The isolated V2 registration test kept sync and lock active
+with the sidebar closed and omitted the offline switcher. Copy, protected
+labels, search, editor, settings and CSV regressions passed.
+
+The inventory found partial equivalents for 34 of 79 route entries, 33
+of 47 Desktop components and 11 of 19 external targets. The two new
+components do not add routes. The sidebar omits the product tour and
+avatar. The header title comes from the current session and list scope.
+
+The [installed consumer](consumer.test.mjs) changed column width from
+172 to 144 logical pixels on Angular 18.2.14, 19.2.25, 20.3.36, 21.2.27
+and 22.3.3 on Windows. The [renderer test](native.test.mjs) covered width
+resets and invalid values. The independent Angular 18 Taiga UI 4.76.0
+selection, save, reopen and teardown check passed with its browser peer
+present. Desktop excludes browser imports. All these runs used a test
+window. The [X11 driver](ci/bitwarden-desktop.py) still needs a GTK run
+to verify physical focus, clipping, search position and scroll recovery.
+
 ## Isolated Desktop forms
 
 The [form-only build](consumer/bitwarden/README.md#checking-just-the-sign-in-forms)
@@ -192,8 +218,10 @@ reported `platform-browser: absent`.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
-| AOT input to Nona | 760673 | `dddd10d9886921da632dd2e02ccee1b6ce79e38c695009584e7923ca85ba64cb` |
-| Linux x86-64 ELF | 36642816 | `1f556067642dd113c0e8a399f71b78ad1e7feeda2779f8f0cff02e6c585610a9` |
+| AOT input at 6c864f7 | 760673 | `dddd10d9886921da632dd2e02ccee1b6ce79e38c695009584e7923ca85ba64cb` |
+| Linux x86-64 ELF at 6c864f7 | 36642816 | `1f556067642dd113c0e8a399f71b78ad1e7feeda2779f8f0cff02e6c585610a9` |
+| AOT input with native layout widths | 761269 | `b20c1eaabf43f6c95475fc26413f98fad01e1f3a95f6d68275afcb69aa593aa2` |
+| Linux x86-64 ELF with native layout widths | 36651008 | `3b3d68536d87408cfb60ba8f6c9914c8b7bb694867ee26688f90233be6f547cc` |
 
 The same Nona 0.38.0 source compiler cross-built the ELF. Only the
 header has been checked on Windows. A separate Windows check wrapped

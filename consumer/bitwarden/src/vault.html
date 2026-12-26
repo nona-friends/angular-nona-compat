@@ -109,123 +109,134 @@
         </ng-container>
       </vault-auth-layout>
     } @else {
-      <n-row [gap]="8">
-        <h1>{{ server() ? alias() + ' · Test server' : alias() ? alias() + ' · Offline vault' : 'Sample vault' }}</h1>
+      <app-header [title]="desktopTitle()">
+        <ng-container slot="title-prefix">
+          @if (screen() === 'list') {
+            <button type="button" [disabled]="busy()" [attr.aria-expanded]="navigationOpen()"
+              (click)="navigationOpen.set(!navigationOpen())">{{ navigationOpen() ? 'Hide navigation' : 'Show navigation' }}</button>
+          }
+        </ng-container>
         @if (screen() === 'list' && server()) {
           <button [disabled]="busy()" (click)="sync()">Sync now</button>
-          <button [disabled]="busy()" (click)="screen.set('send')">Send</button>
         }
-        @if (screen() === 'list') { <button [disabled]="busy()" (click)="screen.set('generator')">Generator</button> }
         @if (alias()) {
-          @if (screen() === 'list' && !server()) {
-            <button [disabled]="busy()" (click)="openSwitcher()">Switch account</button>
-          }
           <button (click)="lock()">Lock vault</button>
         } @else {
           <button (click)="end()">End session</button>
         }
-      </n-row>
+      </app-header>
       <fieldset [disabled]="busy()" [attr.gap]="8">
       @switch (screen()) {
         @case ('list') {
-          <n-row [gap]="8">
-            @for (name of scopes; track name) {
-              <button [disabled]="scope() === name" (click)="show(name)">{{ name }}</button>
+          <n-row width="fill" [gap]="16">
+            @if (navigationOpen()) {
+              <n-column [width]="172" [padding]="6">
+                <app-side-nav [accountSwitch]="!!alias() && !server()" [busy]="busy()" (switched)="openSwitcher()">
+                  <bit-nav-logo>Vault</bit-nav-logo>
+                  @for (name of scopes; track name) {
+                    <button [disabled]="scope() === name" (click)="show(name)">{{ name }}</button>
+                  }
+                  @if (server()) { <button (click)="screen.set('send')">Send</button> }
+                  <button (click)="screen.set('generator')">Generator</button>
+                  @if (alias() && storage?.persistent) {
+                    <button (click)="openImport()">Import data</button>
+                    <button (click)="openExport()">Export vault</button>
+                  }
+                  <button (click)="screen.set('folders')">Folders</button>
+                  @if (server()) { <button (click)="screen.set('shared')">Shared folders</button> }
+                  <button (click)="screen.set('settings')">Settings</button>
+                </app-side-nav>
+              </n-column>
             }
-            <button (click)="screen.set('settings')">Settings</button>
-          </n-row>
-          @if (server()) {
-            <n-row [gap]="8">
-              <button (click)="screen.set('shared')">Shared folders</button>
-              @if (teams().length && scope() !== 'Archive') {
-                <label for="owner-filter">Vault</label>
-                <select id="owner-filter" [value]="owner()" (change)="filterOwner($any($event.target).value)">
-                  <option value="">All vaults</option>
-                  <option [value]="personal">My vault</option>
-                  @for (team of teams(); track team.id) { <option [value]="team.id">{{ team.name }}</option> }
-                </select>
-                @if (owner() && owner() !== personal) {
-                  <label for="shared-filter">Shared folder</label>
-                  <select id="shared-filter" [value]="sharedId()" (change)="filterShared($any($event.target).value)">
-                    <option value="">All shared folders</option>
-                    @for (folder of teamFolders(); track folder.id) {
-                      <option [value]="folder.id">Folder · {{ folder.name }}</option>
-                    }
+            <n-column width="fill" [gap]="8">
+              @if (server() && teams().length && scope() !== 'Archive') {
+                <n-row [gap]="8">
+                  <label for="owner-filter">Vault</label>
+                  <select id="owner-filter" [value]="owner()" (change)="filterOwner($any($event.target).value)">
+                    <option value="">All vaults</option>
+                    <option [value]="personal">My vault</option>
+                    @for (team of teams(); track team.id) { <option [value]="team.id">{{ team.name }}</option> }
                   </select>
-                }
-              }
-            </n-row>
-            @if (!canCreate()) { <p>Choose a shared folder before adding an organization item.</p> }
-          }
-          <n-row [gap]="8">
-            <label for="search">Search vault</label>
-            <input #searchInput id="search" type="search" placeholder="Name or &gt;name:mail" [value]="query()" (input)="search($any($event.target).value)" />
-            <button [disabled]="!query()" (click)="search('')">Clear search</button>
-            <button (click)="descending.set(!descending())">{{ descending() ? 'Z to A' : 'A to Z' }}</button>
-          </n-row>
-          @if (searchPlan().error) { <p>{{ searchPlan().error }}</p> }
-          <n-row [gap]="8">
-            <select aria-label="Filter by type" (change)="filterType($any($event.target).value)">
-              <option value="" [selected]="!type()">All types</option>
-              @for (kind of types; track kind) {
-                <option [value]="kind" [selected]="kind === type()">{{ typeLabels[kind] }}</option>
-              }
-            </select>
-            <select aria-label="Filter by folder" (change)="selectFolder($any($event.target).value)">
-              <option value="" [selected]="!folderId()">All folders</option>
-              <option [value]="noFolder" [selected]="folderId() === noFolder">No folder</option>
-              @for (folder of folders(); track folder.id) {
-                <option [value]="folder.id" [selected]="folder.id === folderId()">{{ folder.name }}</option>
-              }
-            </select>
-            <button (click)="screen.set('folders')">Folders</button>
-            <button [disabled]="!canCreate()" (click)="screen.set('create')">New item</button>
-            @if (!server()) {
-              <button [disabled]="!results().length" (click)="screen.set('bulk')">Bulk actions</button>
-            }
-          </n-row>
-          <h3>{{ scope() }} · {{ results().length | pluralize:'item':'items' }}</h3>
-          <bit-item-group *vaultRemountOn="scope()">
-            @for (item of visible(); track item.id) {
-              <n-row [gap]="6">
-                @if (item.deleted) {
-                  <span>{{ teams().length ? ownerName(item) + ' · ' : '' }}{{ item.name | ellipsis:32 }}</span>
-                  <button (click)="move(item, {deleted: false})">Restore</button>
-                  <button (click)="remove(item)">Delete forever</button>
-                } @else {
-                  <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
-                  <span>{{ teams().length ? ownerName(item) + ' · ' : '' }}{{ typeLabels[item.type] }} {{ item.reprompt ? 'Protected' : prefs().showUsername ? (item.fields['username'] || '' | ellipsis:24) : '' }}</span>
-                  <button (click)="move(item, {favorite: !item.favorite})">{{ item.favorite ? 'Unfavorite' : 'Favorite' }}</button>
-                  @if (!item.organizationId) {
-                    <button (click)="move(item, {archived: !item.archived})">{{ item.archived ? 'Unarchive' : 'Archive item' }}</button>
+                  @if (owner() && owner() !== personal) {
+                    <label for="shared-filter">Shared folder</label>
+                    <select id="shared-filter" [value]="sharedId()" (change)="filterShared($any($event.target).value)">
+                      <option value="">All shared folders</option>
+                      @for (folder of teamFolders(); track folder.id) {
+                        <option [value]="folder.id">Folder · {{ folder.name }}</option>
+                      }
+                    </select>
                   }
-                  @if (server() && collections().length && !item.archived) {
-                    <button (click)="membership(item)">{{ item.organizationId ? 'Assign collections' : 'Share item' }}</button>
+                </n-row>
+                @if (!canCreate()) { <p>Choose a shared folder before adding an organization item.</p> }
+              }
+              <n-row [gap]="8">
+                <n-column [width]="120"><label for="search">Search vault</label></n-column>
+                <n-column width="fill">
+                  <input #searchInput id="search" type="search" placeholder="Name or &gt;name:mail" [value]="query()" (input)="search($any($event.target).value)" />
+                </n-column>
+                <button [disabled]="!query()" (click)="search('')">Clear search</button>
+                <button (click)="descending.set(!descending())">{{ descending() ? 'Z to A' : 'A to Z' }}</button>
+              </n-row>
+              @if (searchPlan().error) { <p>{{ searchPlan().error }}</p> }
+              <n-row [gap]="8">
+                <select aria-label="Filter by type" (change)="filterType($any($event.target).value)">
+                  <option value="" [selected]="!type()">All types</option>
+                  @for (kind of types; track kind) {
+                    <option [value]="kind" [selected]="kind === type()">{{ typeLabels[kind] }}</option>
                   }
-                  <button (click)="remove(item)">Move to trash</button>
-                  @if (!separateCopyRow(item)) {
-                    <vault-copy-actions [item]="item" [quick]="false" (requested)="beginCopy(item, $event)" />
+                </select>
+                <select aria-label="Filter by folder" (change)="selectFolder($any($event.target).value)">
+                  <option value="" [selected]="!folderId()">All folders</option>
+                  <option [value]="noFolder" [selected]="folderId() === noFolder">No folder</option>
+                  @for (folder of folders(); track folder.id) {
+                    <option [value]="folder.id" [selected]="folder.id === folderId()">{{ folder.name }}</option>
                   }
+                </select>
+                <button [disabled]="!canCreate()" (click)="screen.set('create')">New item</button>
+                @if (!server()) {
+                  <button [disabled]="!results().length" (click)="screen.set('bulk')">Bulk actions</button>
                 }
               </n-row>
-              @if (!item.deleted && separateCopyRow(item)) {
-                <vault-copy-actions [item]="item" [quick]="quickCopy()" (requested)="beginCopy(item, $event)" />
-              }
-            } @empty {
-              <p>No matching items.</p>
-            }
-          </bit-item-group>
-          <n-row [gap]="8">
-            <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
-            <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
-            <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
+              <h3>{{ scope() }} · {{ results().length | pluralize:'item':'items' }}</h3>
+              <bit-item-group *vaultRemountOn="scope()">
+                @for (item of visible(); track item.id) {
+                  @if (!item.deleted) {
+                    <span>{{ item.reprompt ? 'Protected · ' : '' }}{{ typeLabels[item.type] }}{{ teams().length ? ' · ' + (ownerName(item) | ellipsis:32) : '' }}{{ !item.reprompt && prefs().showUsername && item.fields['username'] ? ' · ' + (item.fields['username'] | ellipsis:24) : '' }}</span>
+                  }
+                  <n-row [gap]="6">
+                    @if (item.deleted) {
+                      <span>{{ teams().length ? ownerName(item) + ' · ' : '' }}{{ item.name | ellipsis:32 }}</span>
+                      <button (click)="move(item, {deleted: false})">Restore</button>
+                      <button (click)="remove(item)">Delete forever</button>
+                    } @else {
+                      <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
+                      <button (click)="move(item, {favorite: !item.favorite})">{{ item.favorite ? 'Unfavorite' : 'Favorite' }}</button>
+                      @if (!item.organizationId) {
+                        <button (click)="move(item, {archived: !item.archived})">{{ item.archived ? 'Unarchive' : 'Archive item' }}</button>
+                      }
+                      @if (server() && collections().length && !item.archived) {
+                        <button (click)="membership(item)">{{ item.organizationId ? 'Assign collections' : 'Share item' }}</button>
+                      }
+                      <button (click)="remove(item)">Move to trash</button>
+                      @if (!separateCopyRow(item)) {
+                        <vault-copy-actions [item]="item" [quick]="false" (requested)="beginCopy(item, $event)" />
+                      }
+                    }
+                  </n-row>
+                  @if (!item.deleted && separateCopyRow(item)) {
+                    <vault-copy-actions [item]="item" [quick]="quickCopy()" (requested)="beginCopy(item, $event)" />
+                  }
+                } @empty {
+                  <p>No matching items.</p>
+                }
+              </bit-item-group>
+              <n-row [gap]="8">
+                <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
+                <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
+                <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
+              </n-row>
+            </n-column>
           </n-row>
-          @if (alias() && storage?.persistent) {
-            <n-row [gap]="8">
-              <button (click)="openImport()">Import data</button>
-              <button (click)="openExport()">Export vault</button>
-            </n-row>
-          }
         }
         @case ('shared') {
           <vault-shared-folders [teams]="teams()" [collections]="collections()" [items]="items()"

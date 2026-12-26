@@ -472,6 +472,13 @@ async function exercise(port) {
     assert.ok(!find('button', 'Bulk actions') && !find('button', 'Export vault'))
     assert.ok(count('POST /identity/accounts/register/finish') === 1 && count('GET /api/sync') === 1)
     console.log('PASS SDK V2 registration, password login, unlock and empty sync')
+    assert.ok(find('button', 'Shared folders') && find('button', 'Send') && !find('button', 'Switch account'))
+    await click('Hide navigation')
+    assert.ok(!find('button', 'Shared folders') && !find('button', 'Send'))
+    assert.ok(find('button', 'Sync now') && find('button', 'Lock vault'))
+    await click('Show navigation')
+    assert.ok(find('button', 'Shared folders') && find('button', 'Send') && !find('button', 'Switch account'))
+    console.log('PASS server list keeps sync and lock outside the collapsible navigation')
     if (process.argv[2] === '--team-code') {
       await exerciseTeamCode({vault, client, click, enter, find, item, clipboard, shortcut, locked,
         nextSnapshot: configure => { fault = configure }})
