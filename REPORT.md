@@ -39,6 +39,15 @@ does not identify a compiler phase. No SDK executable was tested.
 The [other job in that run](https://github.com/nona-friends/angular-nona-compat/actions/runs/51942489657/job/160595975955)
 exercised an earlier GTK sample without the SDK.
 
+The revised probe passed its eight ordered status checks in the Node
+22.22.3 VM on Windows. The input produced by
+`node consumer/bitwarden/sdk/build.mjs out/sdk-source/sdk.tgz` measured
+31827546 bytes with SHA-256
+`93b86aaf6da308d4c077690c7e27aaa4b54213f12fe1e835603898fde2711a22`.
+The build and control exited 0. The SDK still needs Linux compiler and
+runtime receipts. The hosted job now compares the entire ELF output
+to the control log and records the container exit separately.
+
 On Windows the Nona 0.38.0 source compiler and its instrumented copy
 produced identical x86-64 ELF files for a small script and for an
 independent Angular 21.2.27 AOT application. Both compiler runs exited
@@ -74,7 +83,7 @@ session deadline each locked the application and cleared its shared data.
 The test drove the deadline callback directly. It did not wait an hour.
 The timeout screen cleared the vault before returning to password login.
 An [isolated hint request](ci/bitwarden-hint.test.py) checked only a
-single in-memory receipt. All five Python tests passed, including server
+single in-memory receipt. All thirteen Python tests passed, including server
 rejection of an expired session and an old token after reauthentication. Through the
 Angular form, registration used a fixed reminder and the pinned SDK.
 Opening the hint screen removed the password control and its value.
@@ -83,6 +92,34 @@ from a simulated service error and displayed the same acknowledgement
 for known and unknown aliases. A pending request disabled alias edits.
 The lock screen restricted hints to the current alias. Escape and Cancel
 both restored the most recent valid alias to sign-in. No email was sent.
+
+The registration test used the pinned request model, an isolated service
+with email verification disabled and the SDK's V2 password registration
+method. The Angular form rejected 204, null, malformed and failed replies
+before collecting a password. It accepted only the latest one-time token
+for the chosen alias. The fixture tested replacement, expiry, failed
+validation and reuse after completion. The application never included
+the token in another API request. A separate run rejected the first
+password login after the successful finish. The client returned to sign-in
+with an empty password. One registration and two login attempts produced
+one successful sync, followed by lock and clean shutdown.
+
+An additional expiration test first reproduced a stale account menu when
+the registration deadline elapsed. The repaired client closed the menu,
+ignored the stale switch action and discarded the pending signup. A late
+deadline callback for an earlier alias left a new registration intact.
+
+The installed Angular 21.2.27 account check exercised the pinned
+configuration service through the anonymous loopback endpoint. Both
+registration actions disappeared when the fixture disabled registration,
+required mail, omitted a field, sent the wrong type or returned HTTP 503.
+Sign-in remained available. A successful refresh restored signup. The
+server enforced registration policy again at completion.
+The broader synthetic sync, sharing and import suite passed after the
+two registration steps were introduced. The latest settings and menu
+changes have targeted registration and recovery coverage on Windows.
+The complete hosted run on this revision is still outstanding.
+
 The original 403 test exposed a missing response URL in the SDK error
 path. The transport now uses the validated loopback request URL and
 rejects redirected or mismatched responses. The rerun exited 0.

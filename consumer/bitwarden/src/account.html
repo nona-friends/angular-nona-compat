@@ -14,7 +14,8 @@
   }
   @if (!alias() && !exporting()) {
     <label for="alias">Profile alias</label>
-    <input id="alias" placeholder="Lowercase letters, digits, - or _" [value]="name()" (input)="name.set($any($event.target).value)" />
+    <input id="alias" placeholder="Lowercase letters, digits, - or _" [value]="name()"
+      [disabled]="server() === 'register'" (input)="name.set($any($event.target).value)" />
   }
   <label for="master">Test password</label>
   <input id="master" type="password" [value]="password()" (input)="password.set($any($event.target).value)" />
@@ -34,6 +35,8 @@
     <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ exporting() || reprompt() ? 'Cancel' : 'Back to profiles' }}</button>
     @if (server() === 'login') {
       <button type="button" [disabled]="busy()" (click)="requestHint()">Get password hint</button>
+    } @else if (server() === 'register') {
+      <button type="button" [disabled]="busy()" (click)="restarted.emit()">Change registration alias</button>
     }
   </n-row>
 </form>

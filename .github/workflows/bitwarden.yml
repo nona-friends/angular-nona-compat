@@ -55,13 +55,12 @@ jobs:
       - name: Run the SDK in Ubuntu without Node
         run: |
           cd out/sdk-probe
+          status=0
           docker run --rm --network none -v "$PWD/probe:/probe:ro" ubuntu:24.04 \
-            bash -ec 'if command -v node || command -v npm; then exit 1; fi; timeout 60 /probe' | tee sdk.log
-          grep -Fxq 'SDK initialized' sdk.log
-          grep -Fxq 'SDK client constructed' sdk.log
-          grep -Fxq 'SDK views refreshed after growth' sdk.log
-          grep -Fxq 'SDK generator returned a valid length' sdk.log
-          grep -Fxq 'SDK closed' sdk.log
+            bash -ec 'if command -v node || command -v npm; then exit 1; fi; timeout 60 /probe' | tee sdk.log || status=$?
+          printf 'run_exit=%s\n' "$status" | tee receipts/runtime-exit.txt
+          test "$status" = 0
+          cmp control.log sdk.log
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
@@ -71,6 +70,7 @@ jobs:
           path: |
             out/sdk-probe/SHA256SUMS
             out/sdk-probe/file.txt
+            out/sdk-probe/control.log
             out/sdk-probe/sdk.log
             out/sdk-probe/receipts/
   desktop:
@@ -101,6 +101,7 @@ jobs:
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
+          npm run test:server -- --registration-recovery | tee out/bitwarden/receipts/registration-recovery.log
           npm run test:server | tee out/bitwarden/receipts/server.log
       - uses: actions/checkout@v4
         with:

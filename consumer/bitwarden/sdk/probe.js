@@ -2,10 +2,12 @@ import { init, ManagedSettingsClient, PasswordManagerClient } from './package/in
 import * as fallback from './package/bitwarden_wasm_internal_bg.wasm.js'
 
 if (typeof document !== 'undefined' || typeof window !== 'undefined') throw Error('Unexpected browser')
+console.log('SDK fallback loaded')
 init(fallback)
 console.log('SDK initialized')
 const profile = new ManagedSettingsClient()
 try {
+  console.log('SDK settings constructed')
   if (profile.get('synthetic') !== undefined) throw Error('Unexpected profile')
   const client = new PasswordManagerClient({}, undefined, profile)
   console.log('SDK client constructed')

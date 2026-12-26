@@ -17,9 +17,12 @@ import { exportPersonal } from './protected-export.js';
 import type { Preferences } from './settings.js';
 import { validAlias } from './storage.js';
 import { registrationHint } from './auth-help.js';
+import type { RegistrationTicket } from './registration.js';
 import { assertItemsFit, assertSendsFit } from './ui-limits.js';
 import { changeCollection, checkAssignment, openCollections,
   type Team, type SharedFolder, type Assignment, type SharedCommand } from './sharing.js';
+
+export class RegisteredWithoutSession extends Error {}
 
 export interface ServerData extends VaultData {
   sends: SendView[];
@@ -73,6 +76,7 @@ export class ServerAccount {
   private accountId = '';
   private token = '';
   private expires = 0;
+  private registrationAccepted = false;
   private unlockData?: MasterPasswordUnlockData;
   private account?: AccountV2;
   private cancelled = false;
@@ -95,22 +99,24 @@ export class ServerAccount {
     }, this.settings);
   }
 
-  static async connect(alias: string, password: string, create: boolean, prefs: Preferences,
-                       signal: AbortSignal, includeHint = false) {
+  static async connect(alias: string, password: string, prefs: Preferences, signal: AbortSignal,
+                       ticket?: RegistrationTicket, includeHint = false) {
     const origin = testOrigin();
     if (!origin || signal.aborted || !validAlias(alias) || !password ||
-        (create && (password.length < 12 || (includeHint && password === registrationHint)))) {
+        (ticket && (ticket.alias !== alias || ticket.origin !== origin || ticket.expiresAt <= Date.now() ||
+          password.length < 12 || (includeHint && password === registrationHint)))) {
       throw Error('Invalid test account');
     }
     const profile = new ServerAccount(alias, origin);
     const stop = () => profile.cancel();
     signal.addEventListener('abort', stop, { once: true });
     try {
-      await profile.authenticate(password, create, includeHint);
+      await profile.authenticate(password, ticket, includeHint);
       const data = await profile.sync(prefs);
       return { profile, data };
     } catch (error) {
       profile.dispose();
+      if (profile.registrationAccepted) throw new RegisteredWithoutSession();
       throw error;
     } finally { signal.removeEventListener('abort', stop); }
   }
@@ -125,7 +131,7 @@ export class ServerAccount {
     return this.token;
   }
 
-  private async authenticate(password: string, create: boolean, includeHint: boolean) {
+  private async authenticate(password: string, ticket: RegistrationTicket | undefined, includeHint: boolean) {
     const platform = this.client.platform();
     try {
       const state = platform.state();
@@ -143,17 +149,18 @@ export class ServerAccount {
     try {
       const kdf = suite.default_kdf_for_new_account();
       if (!suite.is_kdf_compliant(kdf)) throw Error('Unsupported SDK defaults');
-      if (create) {
+      if (ticket) {
         const registration = auth.registration();
         try {
           await registration.post_keys_for_user_password_registration({
             email, salt: email, master_password: password,
             master_password_hint: includeHint ? registrationHint : undefined,
-            email_verification_token: undefined, sales_assisted_token: undefined, organization_user_id: undefined,
+            email_verification_token: ticket.token, sales_assisted_token: undefined, organization_user_id: undefined,
             org_invite_token: undefined, org_sponsored_free_family_plan_token: undefined,
             accept_emergency_access_invite_token: undefined, accept_emergency_access_id: undefined,
             provider_invite_token: undefined, provider_user_id: undefined, open_org_invite: undefined,
           });
+          this.registrationAccepted = true;
         } finally { registration.free(); }
         this.active();
       }

@@ -12,7 +12,9 @@ const limit = 8 * 1024 * 1024
 const requests = new Set()
 const allowed = [
   /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
+  /^POST \/identity\/accounts\/register\/send-verification-email$/,
   /^GET \/api\/(?:accounts\/profile|sync\?excludeDomains=true)$/,
+  /^GET \/api\/config$/,
   /^POST \/api\/accounts\/password-hint$/,
   /^POST \/api\/(?:sends|ciphers|folders)$/,
   /^POST \/api\/(?:fixture\/organizations|ciphers\/create)$/,
@@ -113,6 +115,38 @@ export async function sdkFetch(request) {
     init.signal?.removeEventListener('abort', abort)
     requests.delete(controller)
   }
+}
+
+export async function readServerConfig(origin, signal) {
+  if (!origin || origin !== testOrigin()) throw Error('Unknown test service')
+  const response = await sdkFetch(new SdkRequest(origin + '/api/config', { method: 'GET', signal }))
+  if (signal.aborted || response.status !== 200 || response.bytes.length > 4096) {
+    throw Error('No test server configuration')
+  }
+  const data = JSON.parse(await response.text())
+  // Keep server-supplied service URLs out of the client. The loopback
+  // fixture owns just these settings, with no cloud identity or tokens.
+  if (!data?.settings || Object.keys(data).length !== 1 || Object.keys(data.settings).length !== 2 ||
+      typeof data.settings.disableUserRegistration !== 'boolean' ||
+      typeof data.settings.enableEmailVerification !== 'boolean') throw Error('Unknown test server settings')
+  return data
+}
+
+export async function postRegistrationStart(origin, request, signal) {
+  if (!origin || origin !== testOrigin() || typeof request?.email !== 'string' ||
+      !/^[a-z0-9_-]{1,32}@example\.invalid$/.test(request.email) || request.name !== null ||
+      request.receiveMarketingEmails !== false) throw Error('Expected a synthetic registration')
+  const response = await sdkFetch(new SdkRequest(origin + '/identity/accounts/register/send-verification-email', {
+    method: 'POST', headers: [['content-type', 'application/json']],
+    body: JSON.stringify({ email: request.email, name: request.name, receiveMarketingEmails: false }), signal,
+  }))
+  if (signal.aborted) throw Error('Cancelled registration')
+  if (response.status === 204) return null
+  if (response.status !== 200 || response.bytes.length > 256) throw Error('Could not begin registration')
+  const ticket = JSON.parse(await response.text())
+  if (ticket === null) return null
+  if (typeof ticket !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(ticket)) throw Error('Unexpected test response')
+  return ticket
 }
 
 export async function postPasswordHint(origin, request, signal) {

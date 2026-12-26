@@ -17,6 +17,7 @@ from urllib.parse import parse_qs
 
 LIMIT = 8 * 1024 * 1024
 SESSION_SECONDS = 3600
+VERIFICATION_SECONDS = 300
 KDF = {"kdfType": 0, "iterations": 600000}
 TEST_EMAIL = re.compile(r"[a-z0-9_-]{1,32}@example\.invalid")
 TEST_HINT = "Synthetic reminder"
@@ -516,6 +517,8 @@ def text_send(body, old):
 
 class Fixture(HTTPServer):
     account = None
+    disable_user_registration = False
+    _verification = None
     # One in-process receipt. No mail transport, address, message or HTTP reader.
     _hint_delivered = False
 
@@ -523,6 +526,51 @@ class Fixture(HTTPServer):
         delivered = self._hint_delivered
         self._hint_delivered = False
         return delivered
+
+    def service_actions(self):
+        # Drop expired material even while serve_forever is idle. The finish
+        # path also checks the deadline at acceptance, independent of polling.
+        pending = self._verification
+        if pending and time.monotonic() >= pending[2]:
+            self._verification = None
+
+    def registration_denial(self):
+        if self.account is not None:
+            return 409
+        return 403 if self.disable_user_registration else None
+
+    def start_registration(self, body):
+        require(set(body) == {"email", "name", "receiveMarketingEmails"})
+        require(TEST_EMAIL.fullmatch(body["email"]) and body["name"] is None
+                and body["receiveMarketingEmails"] is False)
+        denial = self.registration_denial()
+        if denial is not None:
+            self._verification = None
+            return denial, {}
+        # A loopback-only fixture. Return the opaque value directly instead of
+        # sending email. A second request replaces the single pending signup.
+        value = secrets.token_urlsafe(32)
+        self._verification = body["email"], value, time.monotonic() + VERIFICATION_SECONDS
+        return 200, value
+
+    def finish_registration(self, body):
+        denial = self.registration_denial()
+        if denial is not None:
+            self._verification = None
+            return denial, {}
+        value = body["emailVerificationToken"]
+        require(isinstance(value, str) and value.isascii())
+        candidate = registration(body)
+        # The fixture preserves opaque SDK metadata. A copied verification
+        # token must not survive there or appear in future login/sync replies.
+        require(len(value) == 43 and value not in json.dumps(candidate))
+        self.service_actions()
+        pending = self._verification
+        require(pending and pending[0] == candidate["profile"]["email"]
+                and secrets.compare_digest(pending[1], value))
+        self._verification = None
+        self.account = candidate
+        return 200, {}
 
     def handle_error(self, request, client_address):
         pass  # Never print requests, payloads or exception details.
@@ -572,11 +620,21 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         method, path = self.command, self.path
         account = self.server.account
-        if method == "POST" and path == "/identity/accounts/register/finish":
-            if account:
-                return 409, {}
-            self.server.account = registration(self.body())
-            return 200, {}
+        if method == "GET" and path == "/api/config":
+            require("Authorization" not in self.headers and "Cookie" not in self.headers)
+            return 200, {"settings": {
+                "disableUserRegistration": self.server.registration_denial() is not None,
+                "enableEmailVerification": False,
+            }}
+        if method == "POST" and path in ("/identity/accounts/register/send-verification-email",
+                                         "/identity/accounts/register/finish"):
+            body = self.body()
+            require("Authorization" not in self.headers and "Cookie" not in self.headers)
+            if path.endswith("/send-verification-email"):
+                require(len(self.headers.get_all("Content-Type", [])) == 1
+                        and self.headers.get_content_type() == "application/json")
+                return self.server.start_registration(body)
+            return self.server.finish_registration(body)
         if method == "POST" and path == "/identity/accounts/prelogin/password":
             if not account or self.body()["email"].strip().lower() != account["profile"]["email"]:
                 return 400, {}

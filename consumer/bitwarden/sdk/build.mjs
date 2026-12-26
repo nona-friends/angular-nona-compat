@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -22,15 +22,25 @@ const outfile = resolve(out, 'probe.js')
 const result = await build({
   entryPoints: [resolve(out, 'main.js')], outfile, bundle: true, format: 'iife',
   platform: 'neutral', target: 'es2022', metafile: true, minifyWhitespace: true,
+  banner: { js: "console.log('SDK bundle entered');" },
 })
 if (Object.keys(result.metafile.inputs).some(path => path.endsWith('.wasm') || path.includes('/node/'))) {
   throw Error('Expected the JS fallback only')
 }
+const expected = [
+  'SDK bundle entered', 'SDK fallback loaded', 'SDK initialized', 'SDK settings constructed',
+  'SDK client constructed', 'SDK views refreshed after growth',
+  'SDK generator returned a valid length', 'SDK closed',
+]
 const markers = []
 const context = {
   WebAssembly: undefined, crypto: { getRandomValues: array => globalThis.crypto.getRandomValues(array) },
   TextEncoder, TextDecoder,
-  console: { log(line) { markers.push(line); console.log(line) } },
+  console: { log(line) {
+    if (line !== expected[markers.length]) throw Error('Unexpected SDK output')
+    markers.push(line)
+    console.log(line)
+  } },
 }
 try {
   runInNewContext(await readFile(outfile, 'utf8'), context, { timeout: 30000 })
@@ -38,4 +48,5 @@ try {
   console.error('SDK control failed', error.name)
   process.exitCode = 1
 }
-if (markers.at(-1) !== 'SDK closed') process.exitCode = 1
+if (markers.length !== expected.length) process.exitCode = 1
+if (!process.exitCode) await writeFile(resolve(out, 'control.log'), markers.join('\n') + '\n')

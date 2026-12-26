@@ -18,9 +18,14 @@
         <button (click)="start()">Start sample session</button>
         @if (available) {
           <h2>Isolated server · Synthetic accounts only</h2>
+          @if (signupState() === 'unknown') { <p>Registration settings unavailable. You can still sign in.</p> }
+          @if (signupState() === 'disabled') { <p>This test service does not allow another local registration.</p> }
           <n-row [gap]="8">
-            <button (click)="choose('', 'register')">Register on test server</button>
+            @if (signupState() === 'enabled') {
+              <button (click)="choose('', 'register')">Register on test server</button>
+            }
             <button (click)="choose('', 'login')">Sign in to test server</button>
+            <button [disabled]="signupState() === 'checking'" (click)="refreshSignup()">Refresh server settings</button>
           </n-row>
         }
         @if (storage) {
@@ -33,6 +38,9 @@
           }
         }
       </bit-card-content>
+    } @else if (screen() === 'signup') {
+      <vault-registration-start [busy]="busy()" (requested)="beginRegistration($event)"
+        (login)="registrationLogin($event)" (cancelled)="end()" />
     } @else if (screen() === 'hint') {
       <vault-hint [(alias)]="hintAlias" [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event)"
         (cancelled)="returnToLogin()" />
@@ -45,8 +53,12 @@
           <vault-pin [alias]="alias()" [setup]="false" [remaining]="pinRemaining()" [busy]="busy()" [expectedLength]="pinLength()"
             (submitted)="unlockWithPin($event)" (cancelled)="usePin(false)" />
         } @else {
-          <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="hintAlias()"
+          <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="initialAlias()"
+            (restarted)="choose('', 'register')"
             (hintRequested)="openHint($event)" (submitted)="authenticate($event)" (cancelled)="end()" />
+          @if (server() === 'login' && !alias() && signupState() === 'enabled') {
+            <aside><button (click)="choose('', 'register')">Create test account</button></aside>
+          }
           @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
         }
       </fieldset>

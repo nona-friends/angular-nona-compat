@@ -37,6 +37,15 @@ const modules = {
   'libs/ui/common/src/di/safe-injection-token.ts': 'upstream/ui-common/safe-injection-token.ts',
   'libs/common/src/auth/models/request/password-hint.request.ts': 'upstream/common/password-hint.request.ts',
 }
+for (const file of ['models/response/base.response.ts', 'platform/services/config/config-api.service.ts',
+  'platform/abstractions/config/config-api.service.abstraction.ts', 'platform/models/response/server-config.response.ts',
+  'platform/models/domain/server-settings.ts', 'platform/services/default-server-settings.service.ts']) {
+  modules['libs/common/src/' + file] = 'upstream/common/' + file
+}
+for (const file of ['register-send-verification-email.request.ts', 'register-start-open-org-invite.request.ts',
+  'open-org-invite.request.ts']) {
+  modules['libs/common/src/auth/models/request/registration/' + file] = 'upstream/registration/' + file
+}
 for (const file of ['definitions/setting-definition.ts', 'definitions/settings-state.service.ts',
   'search/settings-search-entry.ts', 'search/search-settings.ts']) {
   modules['apps/desktop/src/app/accounts/settings/' + file] = 'upstream/settings/' + file
@@ -124,7 +133,17 @@ async function compile() {
   for (const [path, target] of Object.entries(modules)) {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
-    await writeFile(destination, git('show', revision + ':' + path), { flag: 'wx' })
+    let source = git('show', revision + ':' + path)
+    if (path === 'libs/common/src/models/response/base.response.ts') {
+      // The upstream file opts out of strict null checks. Preserve its runtime
+      // and make the local annotation describe its existing initializer.
+      const before = 'let otherCasePropertyName: string = null;'
+      const text = source.toString('utf8')
+      if (text.split(before).length !== 2) throw Error('Unexpected response base class')
+      source = '// Modified for strict null checking on 2026-12-26.\n' +
+        text.replace(before, 'let otherCasePropertyName: string | null = null;')
+    }
+    await writeFile(destination, source, { flag: 'wx' })
   }
   for (const file of ['LICENSE.txt', 'LICENSE_GPL.txt']) {
     await writeFile(resolve(output, file), git('show', revision + ':' + file))

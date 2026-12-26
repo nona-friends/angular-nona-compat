@@ -1,4 +1,4 @@
-// Only the transport contract used by ImportApiService. The caller supplies it.
+// Transport subset shared by ConfigApiService and ImportApiService.
 export interface ApiService {
-  send(method: 'POST', path: string, payload: unknown, authenticated: boolean, hasResponse: boolean): Promise<unknown>;
+  send(method: 'POST' | 'GET', path: string, payload: unknown, authenticated: boolean | string, hasResponse: boolean): Promise<unknown>;
 }

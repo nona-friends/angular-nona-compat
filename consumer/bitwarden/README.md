@@ -55,6 +55,8 @@ controlled GUI adapter. The application never starts the service. The
 Linux X11 workflow also runs an independent session through the ELF.
 For a short registration, sign-in and lock check run
 `npm run test:server -- --registration` after rebuilding the consumer.
+Use `npm run test:server -- --registration-recovery` to reject the first
+login after account creation and check sign-in without another registration.
 For a manual test, start the following command in a separate terminal.
 
 ```sh
@@ -69,6 +71,31 @@ one account. No external address, link delivery or public account is supported.
 Treat all local processes as trusted. This fixture uses HTTP, has no TLS
 or server authentication and checks shapes and an opaque verifier only.
 It cannot establish interoperability with an actual Bitwarden deployment.
+
+Only the explicit loopback mode reads `GET /api/config` on startup.
+The pinned `ConfigApiService`, `ServerConfigResponse`, `ServerSettings`
+and `DefaultServerSettingsService` determine whether to offer registration.
+The fixture accepts one account. **Register on test server** and the
+**Create test account** link from sign-in are available while registration
+is allowed and verification by email is disabled. A missing or malformed
+configuration hides both actions. Sign-in stays available. Use **Refresh
+server settings** to retry. The adapter accepts only two boolean settings
+and rejects extra service URLs.
+
+**Continue registration** follows the pinned Desktop
+[registration start flow](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/angular/src/auth/registration/registration-start/registration-start.component.ts)
+for a server with email verification disabled. **Already registered? Sign in**
+takes a valid alias directly to sign-in. The initial request contains the
+test address, a null name and no marketing opt-in. No password is requested
+until the fixture returns a one-time token bound to that address. The
+in-memory token expires after five minutes. Starting over replaces it.
+A 204 or null response indicates a mail-based flow which stops here.
+There is no mail delivery, verification link or claim of verified ownership.
+
+**Change registration alias** clears the pending password and token.
+The SDK submits the current token during registration. The client never
+retries a finish automatically. If registration succeeds but sign-in
+fails, it returns to sign-in with only the alias filled in.
 
 Registration offers **Add synthetic password hint**. Enabling it sends
 the fixed text “Synthetic reminder” to the test service. There is no
@@ -360,7 +387,12 @@ provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
 ellipsis and card formatting pipes, custom field types and link IDs, the
 EFF word list, Send deletion presets, generator limits, import vendor and
-format tables, item type counts, Desktop settings state and search.
+format tables, item type counts, Desktop settings state and search,
+and the password hint and registration request classes.
+The configuration classes also come from the pinned Git objects. The
+build changes one local variable annotation in its temporary copy of
+`BaseResponse` from `string` to `string | null` to type its existing
+null initializer under strict checking. The generated behavior is unchanged.
 The pinned `SettingsStateService` resolves a local General and Security
 catalogue injected through `SETTINGS_STATE_PAGES`. The importer
 uses the client's format identifiers, extensions, API service, both import
@@ -396,7 +428,8 @@ the SDK calls needed here. Nona provides the HTTP transport through
 `globalThis.fetch`. No browser globals are installed. Each request checks
 the explicit loopback port and method and path allowlist, rejects redirects
 and uses a 15-second timeout and an 8 MiB response bound. The client uses
-this transport for profile, full sync, folder removal, fixture team setup,
+this transport for server settings, registration start, password hints,
+profile, full sync, folder removal, fixture team setup,
 collection administration and batch import. The SDK owns the other write requests.
 The fixture issues unique whole-second revisions to
 match the [SDK V2 edit serialization](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-vault/src/cipher/cipher.rs).
@@ -456,10 +489,10 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 20 | 59 |
+| Route entries | 23 | 56 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 29 | 18 |
-| External route components | 5 | 14 |
+| External route components | 8 | 11 |
 
 The map describes functional overlap. The account switcher appears in
 sixteen original route declarations. Only the lock screen header counts
@@ -475,7 +508,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Settings | Section navigation, cross-section search, validation, switches, timeout presets, custom minutes and page size | Routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
-| Isolated V2 account | Registration, fixed hint request, password login, eight personal types, folder edits, full sync, invalid snapshots, interrupted requests, session expiry, lock and sign-in | External providers, SSO, MFA, device keys and automatic sync |
+| Isolated V2 account | Two-step registration, fixed hint request, password login, eight personal types, folder edits, full sync, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, MFA, device keys and automatic sync |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |

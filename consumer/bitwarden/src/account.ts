@@ -19,6 +19,7 @@ export class AccountGate {
   readonly initialAlias = input('');
   readonly includeHint = signal(false);
   readonly hintRequested = output<string>();
+  readonly restarted = output<void>();
   readonly submitted = output<Credentials>();
   readonly cancelled = output<void>();
   readonly name = linkedSignal(() => this.initialAlias());
@@ -34,6 +35,7 @@ export class AccountGate {
     if (this.busy() || this.hintMatchesPassword()) return false;
     if (this.alias()) return this.password().length > 0;
     if (this.server() === 'login') return validAlias(this.name()) && this.password().length > 0;
+    if (this.server() === 'register' && this.name() !== this.initialAlias()) return false;
     return (this.exporting() || validAlias(this.name())) &&
       this.password().length >= 12 && this.password() === this.confirmation();
   }

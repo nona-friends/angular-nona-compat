@@ -26,7 +26,8 @@ import { prepareCsv } from './csv-import.js';
 import { GeneratorComponent } from './generator.js';
 import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
-import { ServerAccount, type ServerData } from './server.js';
+import { RegisteredWithoutSession, ServerAccount, type ServerData } from './server.js';
+import { RegistrationStart, registrationAllowed, startRegistration, type RegistrationTicket } from './registration.js';
 import { SendComponent, type Submission } from './send.js';
 import { MembershipComponent } from './membership.js';
 import { SharedFoldersComponent } from './shared-folders.js';
@@ -39,7 +40,7 @@ import { PasswordHintGate, AuthenticationTimeout, requestHint } from './auth-hel
 import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
-type Screen = 'start' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
+type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'shared' | 'membership' | 'pin-setup';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
@@ -51,7 +52,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
-    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout],
+    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -61,6 +62,12 @@ export class VaultDesktop {
   readonly prefs = signal<Preferences>(defaults);
   readonly alias = signal('');
   readonly hintAlias = signal('');
+  readonly initialAlias = signal('');
+  private registration?: RegistrationTicket;
+  private registrationDeadline?: ReturnType<typeof setTimeout>;
+  readonly signupState = signal<'checking' | 'enabled' | 'disabled' | 'unknown'>('unknown');
+  private configRequest?: AbortController;
+  private configReady = Promise.resolve();
   readonly accounts = signal<string[]>([]);
   readonly recent = signal<string[]>([]);
   private readonly pins = new Map<string, { access: SessionPin; remaining: number; length: number }>();
@@ -161,9 +168,24 @@ export class VaultDesktop {
       this.accounts.set(storage.names());
       this.storage = storage;
     } catch { this.alert.set('Private test storage unavailable. Check the directory and permissions.'); }
+    if (this.available) this.refreshSignup();
+  }
+
+  refreshSignup() {
+    if (!this.available || this.destroyed || this.screen() !== 'start' || this.configRequest) return;
+    const request = this.configRequest = new AbortController();
+    this.signupState.set('checking');
+    this.configReady = registrationAllowed(request.signal).then(allowed => {
+      if (!request.signal.aborted) this.signupState.set(allowed ? 'enabled' : 'disabled');
+    }).catch(() => {
+      if (!request.signal.aborted) this.signupState.set('unknown');
+    }).finally(() => {
+      if (this.configRequest === request) this.configRequest = undefined;
+    });
   }
 
   async settled() {
+    await this.configReady;
     // A failed shared refresh may queue a lock before the first operation returns.
     let current;
     do { current = this.pending; await current; } while (current !== this.pending);
@@ -195,13 +217,53 @@ export class VaultDesktop {
   }
 
   choose(alias: string, server: 'register' | 'login' | null = null) {
+    if (server === 'register' && this.signupState() !== 'enabled') return;
+    this.switchMenu.set(null);
+    this.clearRegistration();
+    this.initialAlias.set('');
     this.hintAlias.set('');
     this.server.set(server);
     this.alias.set(alias);
     this.pinRemaining.set(server ? 0 : this.pins.get(alias)?.remaining ?? 0);
     this.pinPrompt.set(this.pinRemaining() > 0);
     this.alert.set('');
-    this.screen.set('account');
+    this.screen.set(server === 'register' ? 'signup' : 'account');
+  }
+
+  private clearRegistration() {
+    this.registration = undefined;
+    clearTimeout(this.registrationDeadline);
+    this.registrationDeadline = undefined;
+  }
+
+  registrationLogin(alias: string) {
+    if (this.busy() || this.profile || this.screen() !== 'signup') return;
+    this.choose('', 'login');
+    if (validAlias(alias)) this.initialAlias.set(alias);
+  }
+
+  beginRegistration(alias: string) {
+    if (!this.available || this.signupState() !== 'enabled' || this.profile || this.busy() || this.screen() !== 'signup' ||
+        this.server() !== 'register' || !validAlias(alias)) return;
+    const connection = this.connecting = new AbortController();
+    this.transact(async () => {
+      try {
+        const ticket = await startRegistration(alias, connection.signal);
+        if (this.destroyed || connection.signal.aborted || this.screen() !== 'signup') return;
+        if (!ticket) {
+          this.alert.set('This server requires email verification. The isolated client cannot receive mail.');
+          return;
+        }
+        this.registration = ticket;
+        this.initialAlias.set(alias);
+        this.screen.set('account');
+        this.registrationDeadline = setTimeout(() => {
+          if (this.registration !== ticket || this.busy()) return;
+          this.choose('', 'register');
+          this.alert.set('Registration expired. Enter the alias again.');
+        }, Math.max(0, ticket.expiresAt - Date.now()));
+      } finally { this.connecting = undefined; }
+    }, 'Could not start registration. Check the isolated service or sign in.');
   }
 
   openSwitcher() {
@@ -238,7 +300,8 @@ export class VaultDesktop {
 
   returnToLogin() {
     if (this.profile || this.server() !== 'login' || !['hint', 'expired'].includes(this.screen())) return;
-    this.hintAlias.set(this.alias() || (validAlias(this.hintAlias()) ? this.hintAlias() : ''));
+    this.initialAlias.set(this.alias() || (validAlias(this.hintAlias()) ? this.hintAlias() : ''));
+    this.hintAlias.set('');
     this.alert.set('');
     this.screen.set('account');
   }
@@ -262,12 +325,21 @@ export class VaultDesktop {
     const mode = this.server();
     if (mode) {
       if (!this.available || this.busy()) return;
+      const ticket = mode === 'register' ? this.registration : undefined;
+      if (mode === 'register' && (!ticket || ticket.alias !== request.alias || ticket.expiresAt <= Date.now())) {
+        this.choose('', 'register');
+        this.alert.set('Registration expired. Enter the alias again.');
+        return;
+      }
+      if (ticket) this.clearRegistration();
       const connection = this.connecting = new AbortController();
       this.transact(async () => {
         try {
           const { profile, data } = await ServerAccount.connect(request.alias, request.password,
-            mode === 'register', defaults, connection.signal, request.includeHint);
+            defaults, connection.signal, ticket, request.includeHint);
           if (this.destroyed) { profile.dispose(); return; }
+          this.configRequest?.abort();
+          this.signupState.set('disabled');
           this.profile = profile;
           // Account expiry applies even if the user disables the inactivity timer.
           const remaining = profile.sessionRemaining;
@@ -276,9 +348,23 @@ export class VaultDesktop {
             if (this.profile === profile) this.lock(true);
           }, remaining);
           this.alias.set(profile.alias);
+          this.initialAlias.set('');
           this.server.set('login');
           this.install(data);
           this.show('All items');
+        } catch (error) {
+          if (!this.destroyed && ticket && !this.profile) {
+            if (error instanceof RegisteredWithoutSession) {
+              this.signupState.set('disabled');
+              this.choose('', 'login');
+              this.initialAlias.set(request.alias);
+              this.alert.set('Account created. Sign in again to open the vault.');
+              return;
+            }
+            // An interrupted finish can have succeeded remotely. Never replay its ticket.
+            this.choose('', 'register');
+          }
+          throw error;
         } finally { this.connecting = undefined; }
       }, mode === 'register' ? 'Registration or sign-in failed. Try signing in before registering again.' :
         'Sign-in failed. Check the test password, account and isolated service.');
@@ -542,12 +628,14 @@ export class VaultDesktop {
   activity() {
     clearTimeout(this.timeout);
     const minutes = this.prefs().lockMinutes;
-    if (!this.destroyed && !['start', 'account', 'hint', 'expired'].includes(this.screen()) && minutes > 0) {
+    if (!this.destroyed && !['start', 'signup', 'account', 'hint', 'expired'].includes(this.screen()) && minutes > 0) {
       this.timeout = setTimeout(() => this.profile ? this.lock() : this.end(), minutes * 60_000);
     }
   }
 
   end() {
+    this.clearRegistration();
+    this.initialAlias.set('');
     clearTimeout(this.timeout);
     clearTimeout(this.sessionDeadline);
     this.clearTask();
@@ -692,6 +780,7 @@ export class VaultDesktop {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.configRequest?.abort();
     this.pins.clear();
     this.recent.set([]);
     this.connecting?.abort();
@@ -750,7 +839,7 @@ export class VaultDesktop {
     if (this.switchMenu()) { this.switchMenu.set(null); return; }
     switch (this.screen()) {
       case 'start': break;
-      case 'account': this.end(); break;
+      case 'signup': case 'account': this.end(); break;
       case 'hint': case 'expired': this.returnToLogin(); break;
       case 'list': this.search(''); break;
       case 'import':

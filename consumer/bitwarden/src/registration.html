@@ -1,0 +1,13 @@
+<form (submit)="submit()">
+  <h2>Create a synthetic account</h2>
+  <p>Use a test service with email verification disabled. This client cannot receive mail.</p>
+  <label for="signup-alias">Registration alias</label>
+  <input id="signup-alias" [disabled]="busy()" [value]="alias()" (input)="alias.set($any($event.target).value)" />
+  <p>Use 1 to 32 lowercase letters, digits, underscores or hyphens.</p>
+  <p>{{ valid() ? alias() : 'alias' }}&#64;example.invalid</p>
+  <button type="submit" [disabled]="busy() || !valid()">Continue registration</button>
+  <button type="button" [disabled]="busy()" (click)="cancelled.emit()">Back to profiles</button>
+</form>
+<aside>
+  <button type="button" [disabled]="busy()" (click)="login.emit(valid() ? alias() : '')">Already registered? Sign in</button>
+</aside>

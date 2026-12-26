@@ -6,6 +6,10 @@ declare module '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.wasm.js' {
 declare module '@bitwarden/sdk-internal/nona-http.js' {
   export function testOrigin(): string | null;
   export function cancelRequests(): void;
+  export function readServerConfig(origin: string, signal: AbortSignal): Promise<unknown>;
+  export function postRegistrationStart(origin: string, request: {
+    email: string; name: null; receiveMarketingEmails: boolean;
+  }, signal: AbortSignal): Promise<string | null>;
   export function postPasswordHint(origin: string, request: {email: string}, signal: AbortSignal): Promise<void>;
   export function postImport(origin: string, token: string, path: string, payload: unknown): Promise<void>;
   export function deleteFolder(origin: string, id: string, token: string): Promise<void>;

@@ -58,8 +58,11 @@ input and compiler hashes, build stage, elapsed time, maximum RSS and exit
 code. The SDK job also stores hashes of the instrumentation and a trace.
 Each begin event in `phases.jsonl` has an ID. Match end events by ID.
 An open phase at exit shows where to investigate. A passing SDK run also
-requires all five markers in an isolated Ubuntu container, including the
-memory-growth marker, and a zero process exit. The separate GTK job must
+requires all eight markers in the same order in an isolated Ubuntu container
+and a zero process exit. Compare `control.log` with `sdk.log`. The first
+marker precedes execution of the bundled imports. Further markers distinguish
+fallback loading, initialization, settings construction, client creation,
+memory growth, generation and cleanup. The separate GTK job must
 pass native input and teardown before publishing a Desktop artifact.
 
 ## Cross-compilation control

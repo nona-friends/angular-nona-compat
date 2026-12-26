@@ -14,6 +14,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     send_name = "GTK test Send"
     # Only these synthetic, non-password controls may be read for equality.
     fixtures = {
+        "Registration alias": "gtk-test",
+        "Profile alias": "gtk-test",
         "Hint account alias": "gtk-test",
         "Notes": "Synthetic GTK note body",
         "Team notes": "Synthetic GTK organization note body",
@@ -143,8 +145,18 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         ready("Sync now")
 
     click("Register on test server")
+    fill("Registration alias")
+    click("Already registered? Sign in")
+    check_text("Profile alias")
+    click("Create test account")
+    fill("Registration alias")
+    click("Continue registration")
+    check_text("Profile alias")
+    click("Change registration alias")
+    fill("Registration alias")
+    click("Continue registration")
+    check_text("Profile alias")
     click_toggle("Add synthetic password hint")
-    paste("Profile alias", "gtk-test")
     test_password("Test password")
     test_password("Confirm test password")
     click("Register and sign in")

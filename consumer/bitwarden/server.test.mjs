@@ -39,6 +39,21 @@ async function exercise(port) {
   const { gui, all, close } = createTestGui()
   const calls = []
   let fault, paused, hintReply, denyUpdate = false, denyHint = false, aborted = false, closed = 0
+  const signupPath = '/identity/accounts/register/send-verification-email'
+  const finishPath = '/identity/accounts/register/finish'
+  const recovery = process.argv[2] === '--registration-recovery'
+  const issued = []
+  let signupAlias = 'first-test', signupReply, configReply, denyLogin = recovery
+  let captureExpiry = false, signupExpiry
+  // The client catches transport errors. Keep a separate failure latch so a
+  // malformed request cannot pass a test that expects a rejected response.
+  let wireOk = true
+  const checkWire = valid => {
+    if (!valid) {
+      wireOk = false
+      throw Error('Unexpected registration request or response')
+    }
+  }
   // Drive the one-hour token deadline without sleeping or changing SDK time.
   const deadlines = new Map()
   const context = {
@@ -46,12 +61,20 @@ async function exercise(port) {
     performance, crypto: { getRandomValues: array => globalThis.crypto.getRandomValues(array) },
     queueMicrotask,
     setTimeout(fn, ms, ...args) {
+      if (captureExpiry && ms > 240_000 && ms <= 300_000) {
+        signupExpiry = () => fn(...args)
+        return signupExpiry
+      }
       if (!(ms > 3_000_000 && ms <= 3_600_000)) return setTimeout(fn, ms, ...args)
       const handle = {}
       deadlines.set(handle, () => fn(...args))
       return handle
     },
     clearTimeout(handle) {
+      if (handle && handle === signupExpiry) {
+        signupExpiry = undefined
+        return
+      }
       if (!deadlines.delete(handle)) clearTimeout(handle)
     },
     console: { log(line) { assert.ok(line === 'closed'); closed++ }, error() { assert.fail('Unexpected error log') } },
@@ -60,14 +83,55 @@ async function exercise(port) {
       assert.ok(url.startsWith('http://127.0.0.1:' + port + '/'))
       assert.equal(init.redirect, 'error')
       const path = new URL(url).pathname
+      const headers = new Headers(init.headers)
+      const body = init.body ? await new Request(url, init).text() : ''
+      // Never include a token, a credential or a raw payload in diagnostics.
+      const metadata = url + JSON.stringify([...headers])
+      for (const token of issued) {
+        checkWire(!metadata.includes(token))
+        if (path !== finishPath) checkWire(!body.includes(token))
+      }
+      checkWire(!body.includes(marker) && !body.includes(password))
       const label = init.method + ' ' + path.replace(/[0-9a-f-]{36}/g, ':id')
       calls.push(label)
-      if (init.body) {
-        const body = await new Request(url, init).text()
-        assert.ok(!body.includes(marker) && !body.includes(password), 'Sent a plaintext fixture')
-        if (path === '/identity/accounts/register/finish') {
-          assert.equal(JSON.parse(body).masterPasswordHint, 'Synthetic reminder')
+      if (path === '/api/config') {
+        checkWire(init.method === 'GET' && !body && !headers.has('cookie') && !headers.has('authorization'))
+        if (configReply) {
+          const reply = configReply
+          configReply = undefined
+          return reply
         }
+      }
+      if (path === signupPath || path === finishPath) {
+        checkWire(init.method === 'POST' && !headers.has('authorization') && !headers.has('cookie'))
+        let request
+        try { request = JSON.parse(body) } catch { checkWire(false) }
+        checkWire(request?.email === signupAlias + '@example.invalid')
+        if (path === signupPath) {
+          checkWire(Object.keys(request).length === 3 && request.name === null &&
+            request.receiveMarketingEmails === false)
+          if (signupReply) {
+            const reply = signupReply
+            signupReply = undefined
+            return reply
+          }
+          const response = await fetch(url, init)
+          checkWire(response.status === 200)
+          const token = await response.clone().json().catch(() => null)
+          checkWire(typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token) && !issued.includes(token))
+          issued.push(token)
+          return response
+        }
+        checkWire(issued.length === 3 && request.emailVerificationToken === issued.at(-1) &&
+          request.masterPasswordHint === 'Synthetic reminder')
+        delete request.emailVerificationToken
+        checkWire(issued.every(token => !JSON.stringify(request).includes(token)))
+      }
+      if (denyLogin && path === '/identity/connect/token') {
+        denyLogin = false
+        return Response.json({error: 'invalid_grant', error_description: 'Invalid fixture credentials'}, {status: 400})
+      }
+      if (init.body) {
         if (path === '/api/accounts/password-hint') {
           const request = JSON.parse(body)
           assert.deepEqual(Object.keys(request), ['email'])
@@ -167,6 +231,30 @@ async function exercise(port) {
   try {
     exerciseSync(context.parseSync)
     console.log('PASS strict sync schema, personal types, team roles, permissions and cross-team references')
+    await vault.settled()
+    await client.applied()
+    assert.equal(count('GET /api/config'), 1)
+    assert.ok(find('button', 'Register on test server'))
+    for (const [configuration, state] of [
+      [{disableUserRegistration: true, enableEmailVerification: false}, 'disabled'],
+      [{disableUserRegistration: false, enableEmailVerification: true}, 'disabled'],
+      [{disableUserRegistration: false}, 'unknown'],
+      [{disableUserRegistration: 'false', enableEmailVerification: false}, 'unknown'],
+      [null, 'unknown'],
+    ]) {
+      configReply = configuration ? Response.json({settings: configuration}) : Response.json({}, {status: 503})
+      await click('Refresh server settings')
+      assert.equal(vault.signupState(), state)
+      assert.ok(!configReply && !find('button', 'Register on test server'))
+      vault.choose('', 'register')
+      assert.equal(vault.screen(), 'start')
+      await click('Sign in to test server')
+      assert.ok(find('password', 'Test password') && !find('button', 'Create test account'))
+      await click('Back to profiles')
+    }
+    await click('Refresh server settings')
+    assert.equal(vault.signupState(), 'enabled')
+    console.log('PASS anonymous server settings, disabled or unavailable signup and independent sign-in')
     await click('Sign in to test server')
     await enter('Profile alias', 'unknown')
     await enter('Test password', password, 'password')
@@ -201,30 +289,125 @@ async function exercise(port) {
     const unknownNotice = vault.alert()
     assert.ok(unknownNotice.startsWith('Request accepted.') && !vault.profile)
     await click('Back to profiles')
-    await click('Register on test server')
+    const openSignup = async () => {
+      await click('Register on test server')
+      assert.ok(find('entry', 'Registration alias') && !all('password').length)
+      assert.ok(!find('button', 'Continue registration').props.enabled)
+    }
+    const continueSignup = async () => {
+      const previous = count('POST ' + signupPath)
+      await click('Continue registration')
+      assert.equal(count('POST ' + signupPath), previous + 1)
+      assert.equal(count('POST ' + finishPath), 0)
+      assert.ok(wireOk && !vault.profile)
+    }
+    await openSignup()
+    await enter('Registration alias', 'user@example.invalid')
+    assert.equal(find('button', 'Continue registration').props.enabled, false)
+    await click('Back to profiles')
+    await openSignup()
+    await enter('Registration alias', signupAlias)
+    await click('Already registered? Sign in')
+    locked()
+    assert.ok(find('entry', 'Profile alias').props.text === signupAlias)
+    assert.equal(count('POST ' + signupPath), 0)
+    await enter('Test password', password, 'password')
+    await click('Create test account')
+    assert.ok(find('entry', 'Registration alias') && !all('password').length)
+    await enter('Registration alias', signupAlias)
+    for (const [reply, needsMail] of [
+      [new Response(null, {status: 204}), true],
+      [Response.json(null), true],
+      [Response.json({}), false],
+      [Response.json('short'), false],
+      [Response.json('!'.repeat(43)), false],
+      [Response.json('a'.repeat(257)), false],
+      [new Response('{', {headers: {'Content-Type': 'application/json'}}), false],
+      [Response.json({}, {status: 503}), false],
+    ]) {
+      signupReply = reply
+      await continueSignup()
+      assert.ok(!signupReply && !issued.length && !vault.registration && !all('password').length)
+      assert.ok(find('entry', 'Registration alias') && find('button', 'Continue registration').props.enabled)
+      if (needsMail) assert.ok(vault.alert().includes('requires email verification'))
+      else assert.ok(vault.alert().startsWith('Could not start registration.'))
+    }
+    const finishForm = async () => {
+      await continueSignup()
+      const field = find('entry', 'Profile alias')
+      assert.ok(field && field.props.enabled === false && field.props.text === signupAlias)
+      assert.ok(!find('password', 'Test password').props.text && !find('password', 'Confirm test password').props.text)
+      assert.ok(!find('toggle', 'Add synthetic password hint').props.checked)
+    }
+    captureExpiry = true
+    await finishForm()
+    assert.equal(issued.length, 1)
+    await enter('Test password', password, 'password')
+    const expiredCallback = signupExpiry
+    assert.equal(typeof expiredCallback, 'function')
+    // A registration can expire with the local account switcher open.
+    vault.recent.set(['other-test'])
+    await client.applied()
+    await click('Switch account')
+    assert.ok(vault.switchMenu() && find('button', 'Switch to other-test'))
+    expiredCallback()
+    await client.applied()
+    assert.ok(!vault.switchMenu() && !find('button', 'Switch to other-test'))
+    vault.switchProfile('other-test')
+    assert.equal(vault.screen(), 'signup')
+    vault.recent.set([])
+    assert.ok(!signupExpiry && !vault.registration && find('entry', 'Registration alias') && !all('password').length)
+    assert.equal(count('POST ' + finishPath), 0)
+    await enter('Registration alias', signupAlias)
+    await finishForm()
+    const cancelledCallback = signupExpiry
+    assert.equal(typeof cancelledCallback, 'function')
+    await enter('Test password', password, 'password')
+    await enter('Confirm test password', password, 'password')
+    await change('Add synthetic password hint', true)
+    await click('Change registration alias')
+    assert.ok(!signupExpiry)
+    assert.ok(find('entry', 'Registration alias') && !all('password').length && !vault.registration)
+    signupAlias = alias
+    await enter('Registration alias', signupAlias)
+    await finishForm()
+    captureExpiry = false
+    assert.equal(issued.length, 3)
+    cancelledCallback()
+    await client.applied()
+    assert.ok(vault.registration && find('entry', 'Profile alias').props.text === alias)
+    console.log('PASS registration navigation, rejected replies and replacement of the pending signup')
     const hintText = () => all('text').some(node => node.props.text.includes('Synthetic reminder'))
     assert.ok(!hintText())
     await change('Add synthetic password hint', true)
     assert.ok(hintText())
-    await enter('Profile alias', 'user@example.invalid')
-    await enter('Test password', password, 'password')
-    await enter('Confirm test password', password, 'password')
-    assert.equal(find('button', 'Register and sign in').props.enabled, false)
-    await enter('Profile alias', alias)
     await enter('Test password', 'Synthetic reminder', 'password')
     await enter('Confirm test password', 'Synthetic reminder', 'password')
     assert.equal(find('button', 'Register and sign in').props.enabled, false)
     assert.equal(count('POST /identity/accounts/register/finish'), 0)
     await enter('Test password', password, 'password')
     await enter('Confirm test password', password, 'password')
+    const starts = count('POST ' + signupPath)
     await click('Register and sign in')
+    assert.ok(!vault.registration && !signupExpiry)
+    assert.equal(vault.signupState(), 'disabled')
+    assert.ok(!find('button', 'Create test account'))
+    if (recovery) {
+      assert.ok(!denyLogin && count('POST ' + finishPath) === 1 && count('GET /api/sync') === 0)
+      locked()
+      assert.ok(find('entry', 'Profile alias').props.text === alias)
+      await signIn(password)
+      assert.equal(count('POST /identity/connect/token'), 2)
+    }
+    assert.equal(count('POST ' + signupPath), starts)
     assert.ok(find('button', 'Sync now') && !vault.items().length)
     assert.ok(!find('button', 'Bulk actions') && !find('button', 'Export vault'))
     assert.ok(count('POST /identity/accounts/register/finish') === 1 && count('GET /api/sync') === 1)
     console.log('PASS SDK V2 registration, password login, unlock and empty sync')
-    if (process.argv[2] === '--registration') {
+    if (process.argv[2] === '--registration' || recovery) {
       await click('Lock vault')
       locked()
+      if (recovery) console.log('PASS login recovery after registration without a second registration')
       return
     }
     const requests = calls.length
@@ -395,6 +578,7 @@ async function exercise(port) {
   } finally {
     close()
     assert.equal(closed, 1)
+    assert.ok(wireOk, 'Registration protocol check failed')
   }
 }
 
