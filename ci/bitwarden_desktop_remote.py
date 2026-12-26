@@ -6,7 +6,7 @@ import time
 import pyatspi
 
 
-def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked):
+def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled):
     """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Finish at the profile list."""
     timeout = 300
     hosts = {
@@ -104,14 +104,12 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         wait_for("alias reflected by the login component", lambda: next(
             visible(caption, pyatspi.ROLE_LABEL, sensitive=False), None
         ) is not None)
-        if find("Sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-            raise AssertionError("The previous login draft survived changing the server")
+        disabled("Sign in", "The previous login draft survived changing the server")
         click("Get password hint")
         find("Request password hint", pyatspi.ROLE_HEADING, sensitive=False)
         find("Request hint")
         switch_environment("A", "Hint account alias")
-        if find("Request hint", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-            raise AssertionError("The previous hint alias survived changing the server")
+        disabled("Request hint", "The previous hint alias survived changing the server")
         fill("Hint account alias")
         find("Request hint")
         switch_environment("B", "Hint account alias")
@@ -240,15 +238,13 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         if next(visible("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False,
                         include_clipped=True), None) is not None:
             raise AssertionError("Authenticator visible before device verification")
-        if find("Continue logging in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-            raise AssertionError("An empty device challenge must not allow sign-in")
+        disabled("Continue logging in", "An empty device challenge must not allow sign-in")
         find("Resend code")
         if enter:
             click("Resend code")
             find("A replacement code is ready in the test fixture.", pyatspi.ROLE_LABEL,
                  sensitive=False, timeout=timeout)
-            if find("Resend code", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-                raise AssertionError("A second resend must not be available")
+            disabled("Resend code", "A second resend must not be available")
             type_masked("Verification code", replacement_code, enter_after="Continue logging in")
         else:
             type_masked("Verification code", device_code)
@@ -262,8 +258,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         print("Verified isolated device challenge via", "resend and Enter" if enter else "button")
         find("Verify your identity", pyatspi.ROLE_HEADING, sensitive=False)
         find("Back to sign in")
-        if find("Continue sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-            raise AssertionError("An empty authenticator challenge must not allow sign-in")
+        disabled("Continue sign in", "An empty authenticator challenge must not allow sign-in")
         type_masked("Authenticator code", authenticator_code, enter_after="Continue sign in" if enter else None)
         if not enter:
             click("Continue sign in")
@@ -471,8 +466,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         interrupt("Verification code", device_code, "Continue logging in")
         click("Cancel")
         check_text("Profile alias")
-        if find("Sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-            raise AssertionError("Cancelling the switch must require fresh credentials")
+        disabled("Sign in", "Cancelling the switch must require fresh credentials")
         test_password("Test password")
         click("Sign in")
         find("Verification code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
@@ -599,8 +593,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     click("Preview import")
     find("Import destination", pyatspi.ROLE_COMBO_BOX, timeout=timeout)
     find("Shared folder", pyatspi.ROLE_COMBO_BOX)
-    if find("Confirm server import", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
-        raise AssertionError("Organization import must require explicit consent")
+    disabled("Confirm server import", "Organization import must require explicit consent")
     click_toggle("Confirm sharing imported items")
     click("Confirm server import")
     check_imported_note()

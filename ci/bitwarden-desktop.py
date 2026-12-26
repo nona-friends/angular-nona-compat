@@ -6,7 +6,7 @@ import time
 
 import pyatspi
 from gi.repository import GLib
-from bitwarden_desktop_fields import require_fixture_field
+from bitwarden_desktop_fields import effective_sensitive, require_fixture_field
 
 
 pid = int(sys.argv[1])
@@ -49,7 +49,7 @@ def visible(name, role, *, sensitive=True, include_clipped=False):
             state = node.getState()
             if not include_clipped and not state.contains(pyatspi.STATE_SHOWING):
                 continue
-            if not sensitive or state.contains(pyatspi.STATE_SENSITIVE):
+            if not sensitive or effective_sensitive(node, pyatspi) is True:
                 yield node
 
 
@@ -59,6 +59,23 @@ def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True, timeout=UI_TIME
         return matches[0] if len(matches) == 1 else None
 
     return wait_for(f"unique enabled control {name}", unique, timeout)
+
+
+def disabled(name, reason=None):
+    observed = []
+
+    def unique_disabled():
+        matches = list(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False))
+        observed[:] = [effective_sensitive(button, pyatspi) for button in matches]
+        return observed == [False]
+
+    try:
+        wait_for("disabled " + name, unique_disabled)
+    except AssertionError:
+        print("Effective button states for", name, observed)
+        if reason:
+            raise AssertionError(reason)
+        raise
 
 
 def xdo(*args):
@@ -203,7 +220,7 @@ def check_navigation():
                 state = node.getState()
                 if not state.contains(pyatspi.STATE_SHOWING):
                     return False
-                if name in (toggle, "Lock vault", "Search vault") and not state.contains(pyatspi.STATE_SENSITIVE):
+                if name in (toggle, "Lock vault", "Search vault") and not effective_sensitive(node, pyatspi):
                     return False
                 box = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if (box.width <= 0 or box.height <= 0 or
@@ -354,12 +371,6 @@ def check_forms():
             return None
         return count if isinstance(count, int) and count >= 0 else None
 
-    def disabled(name):
-        wait_for("disabled " + name, lambda: any(
-            not button.getState().contains(pyatspi.STATE_SENSITIVE)
-            for button in visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False)
-        ))
-
     def removed(*names):
         wait_for("previous verification fields removed", lambda: all(
             next(visible(name, role, sensitive=False, include_clipped=True), None) is None
@@ -502,7 +513,7 @@ if phase == "form":
 
 if phase == "remote":
     from bitwarden_desktop_remote import exercise
-    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked)
+    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled)
     xdo("key", "alt+F4")
     sys.exit(0)
 
@@ -706,10 +717,7 @@ paste("Search settings", "lock minutes")
 click("Open timeout")
 find("Inactivity timeout preset", pyatspi.ROLE_COMBO_BOX)
 paste("Inactivity timeout (minutes)", "1441")
-wait_for("invalid timeout disables save", lambda: any(
-    not button.getState().contains(pyatspi.STATE_SENSITIVE)
-    for button in visible("Save settings", pyatspi.ROLE_PUSH_BUTTON, sensitive=False)
-))
+disabled("Save settings")
 paste("Inactivity timeout (minutes)", "5")
 find("Save settings")
 print("Verified timeout validation in the projected Desktop card")

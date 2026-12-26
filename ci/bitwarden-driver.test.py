@@ -1,9 +1,52 @@
 """Catch drift in the X11 fixture labels before compiling a large ELF."""
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
-from bitwarden_desktop_fields import FIXTURE_FIELDS, require_fixture_field
+from bitwarden_desktop_fields import FIXTURE_FIELDS, effective_sensitive, require_fixture_field
+
+
+class DriverSensitivityTest(unittest.TestCase):
+    atspi = SimpleNamespace(ROLE_APPLICATION=1, ROLE_FRAME=2, STATE_SENSITIVE=3, STATE_DEFUNCT=4)
+
+    def node(self, parent=None, *, role=5, sensitive=True):
+        flags = {self.atspi.STATE_SENSITIVE} if sensitive else set()
+        state = SimpleNamespace(contains=flags.__contains__)
+        return SimpleNamespace(parent=parent, flags=flags, getState=lambda: state, getRole=lambda: role)
+
+    def test_button_follows_the_clipping_container_in_both_directions(self):
+        frame = self.node(role=self.atspi.ROLE_FRAME)
+        clip = self.node(frame, sensitive=False)
+        button = self.node(self.node(clip))
+        self.assertTrue(button.getState().contains(self.atspi.STATE_SENSITIVE))
+        self.assertIs(effective_sensitive(button, self.atspi), False)
+        clip.flags.add(self.atspi.STATE_SENSITIVE)
+        self.assertIs(effective_sensitive(button, self.atspi), True)
+        clip.flags.clear()
+        self.assertIs(effective_sensitive(button, self.atspi), False)
+
+    def test_disabled_leaf_and_application_boundary(self):
+        app = self.node(role=self.atspi.ROLE_APPLICATION, sensitive=False)
+        self.assertIs(effective_sensitive(self.node(app), self.atspi), True)
+        self.assertIs(effective_sensitive(self.node(app, sensitive=False), self.atspi), False)
+
+    def test_detaching_or_defunct_controls_cannot_pass_a_disabled_check(self):
+        clip = self.node(sensitive=False)
+        leaf = self.node(clip)
+        self.assertIsNone(effective_sensitive(leaf, self.atspi))
+        clip.parent = self.node(role=self.atspi.ROLE_FRAME)
+        clip.flags.add(self.atspi.STATE_DEFUNCT)
+        self.assertIsNone(effective_sensitive(leaf, self.atspi))
+        clip.parent = leaf
+        clip.flags.clear()
+        self.assertIsNone(effective_sensitive(leaf, self.atspi))
+
+    def test_desktop_drivers_use_effective_sensitivity(self):
+        for name in ("bitwarden-desktop.py", "bitwarden_desktop_remote.py"):
+            code = Path(__file__).with_name(name).read_text(encoding="utf-8")
+            self.assertFalse("STATE_SENSITIVE" in code, name)
+            self.assertTrue("disabled(" in code, name)
 
 
 class DriverFieldsTest(unittest.TestCase):
