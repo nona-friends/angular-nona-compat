@@ -14,6 +14,7 @@ import { newId } from './sdk.js';
 import type { Submission } from './send.js';
 import { prepareServerImport, type ImportBatch, type ImportTarget } from './server-import.js';
 import { exportPersonal } from './protected-export.js';
+import { composeSendLink } from './send-link.js';
 import type { Preferences } from './settings.js';
 import { validAlias } from './storage.js';
 import { registrationHint } from './auth-help.js';
@@ -444,6 +445,24 @@ export class ServerAccount {
         }
       } finally { ciphers.free(); vault.free(); }
     }, prefs);
+  }
+
+  sendLink(id: SendId) {
+    this.access();
+    const row = this.sends.records.get(String(id));
+    if (!row || row.id !== id || this.needsSync || this.mustLock) throw Error('Send unavailable');
+    // Decrypt on explicit request only. No link data is retained by the editor.
+    const sends = this.client.sends();
+    try {
+      const view = sends.decrypt_send(row);
+      const now = Date.now();
+      if (view.id !== id || view.disabled || Date.parse(view.deletionDate) <= now ||
+          (view.expirationDate && Date.parse(view.expirationDate) <= now) ||
+          (view.maxAccessCount !== undefined && view.accessCount >= view.maxAccessCount)) {
+        throw Error('Send unavailable');
+      }
+      return composeSendLink(this.origin, view);
+    } finally { sends.free(); }
   }
 
   send(change: Submission | { remove: SendId }, prefs: Preferences) {

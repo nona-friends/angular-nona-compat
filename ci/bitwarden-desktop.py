@@ -36,7 +36,7 @@ def wait_for(description, condition, timeout=15):
     raise AssertionError(f"Timed out waiting for {description}")
 
 
-def visible(name, role, *, sensitive=True):
+def visible(name, role, *, sensitive=True, include_clipped=False):
     for app in desktop:
         if app.get_process_id() != pid:
             continue
@@ -44,7 +44,7 @@ def visible(name, role, *, sensitive=True):
             if node.getRole() != role or node.name != name:
                 continue
             state = node.getState()
-            if not state.contains(pyatspi.STATE_SHOWING):
+            if not include_clipped and not state.contains(pyatspi.STATE_SHOWING):
                 continue
             if not sensitive or state.contains(pyatspi.STATE_SENSITIVE):
                 yield node

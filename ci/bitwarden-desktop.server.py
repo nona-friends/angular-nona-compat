@@ -14,6 +14,8 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
+from bitwarden_send_access import expire_grants, issue, redeem
+
 
 LIMIT = 8 * 1024 * 1024
 SESSION_SECONDS = 3600
@@ -498,7 +500,7 @@ def text_send(body, old):
     require(body.get("authType") in (None, 2) and not body.get("emails") and not body.get("password"))
     text = body["text"]
     row = {
-        "object": "send", "type": 0, "authType": 2, "accessCount": 0,
+        "object": "send", "type": 0, "authType": 2, "accessCount": old.get("accessCount", 0),
         "accessId": old.get("accessId") or secrets.token_urlsafe(16),
         "key": sealed(body["key"]), "name": sealed(body["name"]),
         "text": {"text": sealed(text["text"]), "hidden": text.get("hidden", False)},
@@ -529,6 +531,7 @@ class Fixture(HTTPServer):
         return delivered
 
     def service_actions(self):
+        expire_grants(self.account)
         # Drop expired material even while serve_forever is idle. The finish
         # path also checks the deadline at acceptance, independent of polling.
         pending = self._verification
@@ -641,7 +644,12 @@ class Handler(BaseHTTPRequestHandler):
                 return 400, {}
             return 200, {"kdfSettings": KDF, "salt": account["unlock"]["Salt"]}
         if method == "POST" and path == "/identity/connect/token":
-            return token(account, self.body(form=True))
+            form = self.body(form=True)
+            if form.get("grant_type") == "send_access":
+                return issue(account, form, self.headers)
+            return token(account, form)
+        if method == "POST" and path == "/api/sends/access":
+            return redeem(account, self.headers)
         if method == "POST" and path == "/api/accounts/password-hint":
             body = self.body()
             require("Authorization" not in self.headers and "Cookie" not in self.headers)

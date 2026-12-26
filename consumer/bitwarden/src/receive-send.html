@@ -1,0 +1,31 @@
+<n-column [gap]="8">
+  <h2>Open a text Send</h2>
+  @if (error()) { <p>{{ error() }}</p> }
+  @if (received(); as send) {
+    <h3>{{ send.name }}</h3>
+    <button type="button" [disabled]="busy()" (click)="showText.set(!showText())">
+      {{ showText() ? 'Hide text' : 'Show text' }}
+    </button>
+    @if (showText()) {
+      <label for="received-send-text">Send text</label>
+      <textarea id="received-send-text" [readOnly]="true" [value]="send.text"></textarea>
+    } @else {
+      <p>Text hidden. Use Show text to reveal it.</p>
+    }
+    <n-row [gap]="8">
+      <button type="button" [disabled]="busy()" (click)="openAnother()">Open another Send</button>
+      <button type="button" [disabled]="busy()" (click)="cancel()">Back to start</button>
+    </n-row>
+  } @else {
+    <form (submit)="submit(link)">
+      <p>Use a synthetic Send link from the isolated test service.</p>
+      <label for="receive-send-link">Test Send link</label>
+      <input #link id="receive-send-link" type="password" [disabled]="busy()"
+        (input)="hasLink.set(link.value.length > 0)" />
+      <n-row [gap]="8">
+        <button type="submit" [disabled]="busy() || !hasLink()">Open Send</button>
+        <button type="button" [disabled]="busy()" (click)="cancel(link)">Back to start</button>
+      </n-row>
+    </form>
+  }
+</n-column>

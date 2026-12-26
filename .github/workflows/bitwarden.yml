@@ -10,6 +10,8 @@ on:
       - 'ci/bitwarden-desktop.*'
       - 'ci/bitwarden-hint.test.py'
       - 'ci/bitwarden-revision.test.py'
+      - 'ci/bitwarden-send.test.py'
+      - 'ci/bitwarden_send_access.py'
       - 'ci/bitwarden_desktop_remote.py'
       - 'ci/build-elf.sh'
       - 'matrix/21/**'
@@ -103,8 +105,10 @@ jobs:
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
           python3 ci/bitwarden-revision.test.py 2>&1 | tee out/bitwarden/receipts/revision.log
+          python3 ci/bitwarden-send.test.py 2>&1 | tee out/bitwarden/receipts/send-access.log
           npm run test:server -- --registration-recovery | tee out/bitwarden/receipts/registration-recovery.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
+          npm run test:server -- --send-link | tee out/bitwarden/receipts/send-link.log
           npm run test:server | tee out/bitwarden/receipts/server.log
       - uses: actions/checkout@v4
         with:

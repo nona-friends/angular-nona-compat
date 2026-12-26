@@ -24,8 +24,10 @@ npm run test:bitwarden
 npm run test:profiles
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-revision.test.py
+python3 ci/bitwarden-send.test.py
 npm run test:server
 npm run test:server -- --background
+npm run test:server -- --send-link
 ```
 
 The hosted Linux build uses Ubuntu 24.04 x86-64, GTK 4.14+, tar, file,
@@ -172,9 +174,29 @@ to wrapped keys within a session and organization archives are unsupported.
 
 **Send** supports unauthenticated text entries inside the fixture. Create,
 edit, hide or disable a text, add private notes, set expiry and deletion
-times and an access limit, search by name or delete it. The service stores
-those settings without running a delivery or expiry worker. The view
-omits access IDs and keys. No recipient can use this test service.
+times and an access limit, search by name or delete it. The ordinary list
+and editor omit access IDs and keys. Open an active Send and choose
+**Show test link** to request a link explicitly. **Hide link** removes
+the read-only link view. The app does not copy or clear the system
+clipboard. Use disposable test data in a private session only.
+
+On the start screen of a second instance connected to the same loopback
+port, choose **Open Send link**. Enter the link and press Enter. The
+client accepts only the configured IPv4 loopback origin followed by
+`/#/send/<accessId>/<key>`. The SDK requests a grant with the access ID,
+retrieves the encrypted text and uses the fragment key locally in
+`SendReceiveClient.decrypt_send_access`. It needs no signed-in account.
+The recipient receives no private note, owner key or email address.
+For hidden content, **Show text** mounts a read-only text view.
+
+The fixture accepts only text Sends without additional authentication.
+It issues a single-use grant valid for up to five minutes. A new grant
+replaces the previous one for the same Send. A successful retrieval
+consumes an access even if later local decryption fails. The server checks
+the limit, revision, disable flag, deletion and expiration dates at
+redemption. It has no scheduled deletion worker or external delivery.
+The `--send-link` test uses two independent Angular applications and checks
+the HTTP boundaries, grant replay, access counters and cancellation.
 
 ### Local profiles
 
@@ -543,7 +565,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Two-step registration, fixed hint request, password login, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, MFA, device keys, push and Desktop scheduling |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
-| Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
+| Text Send | Create, hide, search, edit, disable, delete, limits, expiry, local link and anonymous SDK recipient | Authenticated recipients, files, external links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
 
@@ -555,7 +577,10 @@ then export, restore and switch between profiles.
 A third process tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It locks and
 signs in again to check both notes and the Send. It also imports a CSV
-note to the team and checks the owner and text across another login. Each launch requires
+note to the team and checks the owner and text across another login.
+The X11 driver then copies a synthetic link inside Xvfb, locks the owner,
+pastes it into the masked recipient form and clears the private clipboard.
+It checks the hidden state and revealed fixture text. Each launch requires
 normal teardown and exit 0.
 The Windows memory test injects synthetic CSV and backup file sources. It provides
 no evidence for Linux filesystem operations or actual GTK input.

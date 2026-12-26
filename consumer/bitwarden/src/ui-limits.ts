@@ -19,6 +19,10 @@ export function printableEntry(text: string): boolean {
   return fits(text, false);
 }
 
+export function printableText(text: string): boolean {
+  return fits(text, true);
+}
+
 export function validFolderName(name: string): boolean {
   // A folder name is both an editable entry and a dropdown label. Nona
   // reserves the record and unit separators for its dropdown wire format.

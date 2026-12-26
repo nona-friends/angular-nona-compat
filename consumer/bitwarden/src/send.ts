@@ -46,6 +46,7 @@ export class SendComponent {
   readonly sends = input.required<SendView[]>();
   readonly saved = output<Submission>();
   readonly removed = output<SendId>();
+  readonly linkRequested = output<SendId>();
   readonly cancelled = output<void>();
   readonly query = signal('');
   readonly page = signal(0);
@@ -97,6 +98,16 @@ export class SendComponent {
       case AuthType.None: return 'No authentication';
       default: return 'Existing authentication';
     }
+  }
+
+  canShowLink() {
+    if (!this.draft.id || this.mode !== 'view') return false;
+    const current = this.sends().find(send => send.id === this.draft.id);
+    return !!current && this.status(current) === 'Active' && current.authType === AuthType.None;
+  }
+
+  requestLink() {
+    if (this.draft.id && this.canShowLink()) this.linkRequested.emit(this.draft.id);
   }
 
   open(send?: SendView) {

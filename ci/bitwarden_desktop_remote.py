@@ -5,7 +5,7 @@ import pyatspi
 
 
 def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text):
-    """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Return locked."""
+    """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Leave the vault locked."""
     timeout = 180
     note_name = "GTK test note"
     folder_name = "GTK projects"
@@ -84,7 +84,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     def hidden():
         find("Show text")
         wait_for("hidden Send text to leave the accessible tree", lambda: next(
-            visible("Send text", pyatspi.ROLE_TEXT, sensitive=False), None
+            visible("Send text", pyatspi.ROLE_TEXT, sensitive=False, include_clipped=True), None
         ) is None)
 
     def click_toggle(label):
@@ -132,6 +132,48 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         test_password("Test password")
         click("Sign in")
         ready("Sync now")
+
+    def receive_after_lock():
+        # Only the private Xvfb clipboard carries this synthetic link. Never
+        # extract its value through AT-SPI, argv, logs or screenshots.
+        click("Send")
+        click(send_name)
+        click("Show test link")
+        click("Test Send link", pyatspi.ROLE_TEXT)
+        wait_for("focus in the link view", lambda: any(
+            node.getState().contains(pyatspi.STATE_FOCUSED)
+            for node in visible("Test Send link", pyatspi.ROLE_TEXT)
+        ))
+        try:
+            xdo("key", "ctrl+a", "ctrl+c")
+            lock()
+            wait_for("remove the owner's link on lock", lambda: all(
+                next(visible(name, role, sensitive=False, include_clipped=True), None) is None
+                for name, role in (("Test Send link", pyatspi.ROLE_TEXT), ("Hide link", pyatspi.ROLE_PUSH_BUTTON))
+            ))
+            click("Back to profiles")
+            click("Open Send link")
+            click("Test Send link", pyatspi.ROLE_PASSWORD_TEXT)
+            wait_for("focus in the recipient form", lambda: any(
+                node.getState().contains(pyatspi.STATE_FOCUSED)
+                for node in visible("Test Send link", pyatspi.ROLE_PASSWORD_TEXT)
+            ))
+            xdo("key", "ctrl+v")
+            ready("Open Send")
+        finally:
+            subprocess.run(["xclip", "-selection", "clipboard"], input=b"",
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=True, timeout=5)
+        click("Open Send")
+        ready("Open another Send")
+        hidden()
+        click("Show text")
+        check_text("Send text")
+        click("Hide text")
+        hidden()
+        click("Back to start")
+        ready("Open Send link")
+        print("Verified isolated Send after locking the owner")
 
     def check_imported_note():
         ready(imported_note)
@@ -243,5 +285,5 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     open_team_folder(imported=True)
     check_imported_note()
     print("Verified shared CSV import, folder count, owner and note body after sign-in")
-    lock()
+    receive_after_lock()
     print("Verified secure note, hidden Send and final lock after signing in again")

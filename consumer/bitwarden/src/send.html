@@ -5,7 +5,7 @@
       <button type="button" (click)="open()">New text Send</button>
       <button type="button" (click)="cancelled.emit()">Back to vault</button>
     </n-row>
-    <span>Test server · Use synthetic text only. This preview does not distribute links.</span>
+    <span>Test server · Use synthetic text only. Links work only on this isolated service.</span>
     <n-row [gap]="8">
       <label for="send-search">Search Sends</label>
       <input type="search" id="send-search" placeholder="Filter by name" [value]="query()"
@@ -115,6 +115,7 @@
     } @else {
       <n-row [gap]="8">
         <button type="button" (click)="edit()">Edit Send</button>
+        <button type="button" [disabled]="!canShowLink()" (click)="requestLink()">Show test link</button>
         <button type="button" (click)="mode = 'confirm'">Delete Send</button>
         <button type="button" (click)="backToList()">Back to Sends</button>
       </n-row>

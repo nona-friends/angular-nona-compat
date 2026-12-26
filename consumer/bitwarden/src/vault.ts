@@ -24,11 +24,13 @@ import { newId } from './sdk.js';
 import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
 import { GeneratorComponent } from './generator.js';
-import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import { cancelRequests, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
 import { RegisteredWithoutSession, ServerAccount, type ServerData } from './server.js';
 import { RegistrationStart, registrationAllowed, startRegistration, type RegistrationTicket } from './registration.js';
 import { SendComponent, type Submission } from './send.js';
+import { receiveSend } from './send-link.js';
+import { ReceiveSendComponent } from './receive-send.js';
 import { MembershipComponent } from './membership.js';
 import { SharedFoldersComponent } from './shared-folders.js';
 import type { Assignment, SharedFolder, SharedCommand, Team } from './sharing.js';
@@ -41,7 +43,7 @@ import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'shared' | 'membership' | 'pin-setup';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -51,7 +53,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
-    SendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
+    SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart],
   templateUrl: './vault.html',
 })
@@ -105,6 +107,8 @@ export class VaultDesktop {
   readonly available = !!testOrigin();
   readonly server = signal<'register' | 'login' | null>(null);
   readonly sends = signal<SendView[]>([]);
+  readonly displayedLink = signal('');
+  readonly receivedSend = signal<Awaited<ReturnType<typeof receiveSend>> | null>(null);
   readonly teams = signal<Team[]>([]);
   readonly collections = signal<SharedFolder[]>([]);
   readonly owner = signal('');
@@ -565,6 +569,32 @@ export class VaultDesktop {
     background ? 'background' : 'user');
   }
 
+  showSendLink(id: SendId) {
+    if (!(this.profile instanceof ServerAccount) || this.busy() || this.screen() !== 'send') return;
+    this.alert.set('');
+    try { this.displayedLink.set(this.profile.sendLink(id)); }
+    catch { this.alert.set('Cannot show this link. Sync the vault and check Send availability.'); }
+  }
+
+  openRecipient() {
+    if (this.profile || !this.available || this.busy() || this.screen() !== 'start') return;
+    this.clearTask();
+    this.screen.set('receive');
+  }
+
+  receive(raw: string) {
+    const active = () => !this.destroyed && !this.profile && this.screen() === 'receive';
+    if (!active() || this.busy() || this.receivedSend()) return;
+    this.transact(async () => {
+      try {
+        const result = await receiveSend(raw, active);
+        if (active()) this.receivedSend.set(result);
+      } catch (error) {
+        if (active()) throw error;
+      }
+    }, 'Cannot open this Send. Check the link or ask the sender about access.');
+  }
+
   changeSend(change: Submission | { remove: SendId }) {
     const profile = this.profile;
     if (!(profile instanceof ServerAccount) || this.screen() !== 'send') return;
@@ -681,6 +711,7 @@ export class VaultDesktop {
   }
 
   end() {
+    if (this.screen() === 'receive' && this.busy()) cancelRequests('recipient');
     this.clearRegistration();
     this.initialAlias.set('');
     clearTimeout(this.timeout);
@@ -728,6 +759,8 @@ export class VaultDesktop {
   }
 
   private clearTask() {
+    this.displayedLink.set('');
+    this.receivedSend.set(null);
     this.switchMenu.set(null);
     this.verifiedAction = undefined;
     this.preview.set(null);
@@ -889,7 +922,11 @@ export class VaultDesktop {
     if (this.switchMenu()) { this.switchMenu.set(null); return; }
     switch (this.screen()) {
       case 'start': break;
-      case 'signup': case 'account': this.end(); break;
+      case 'signup': case 'account': case 'receive': this.end(); break;
+      case 'send':
+        if (this.displayedLink()) this.displayedLink.set('');
+        else this.back();
+        break;
       case 'hint': case 'expired': this.returnToLogin(); break;
       case 'list': this.search(''); break;
       case 'import':

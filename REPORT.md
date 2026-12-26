@@ -88,6 +88,23 @@ rejected invalid inputs and verified cancellation and password isolation.
 It exercised the pinned email calculator and SDK random number generator
 without a mail service. The editor, search and CSV tests exited 0.
 
+The text Send test started two AOT applications with separate SDK
+clients, GUI adapters and HTTP handlers. It created a hidden Send with
+an access limit and a private note. The recipient rejected malformed
+and off-origin links before making a request. The official SDK requested
+a Send grant without a vault login and decrypted the text locally. The
+wire check rejected any disclosure of the fragment key, plaintext or
+sender-only note. Reusing the grant failed. The test confirmed that
+disabling and re-enabling the Send preserved its counter, the limit
+stopped a further grant, owner sync read the correct count and closing
+the recipient aborted an outstanding request. A delayed configuration
+response exposed a cancellation bug. Leaving an empty recipient form
+also cancelled the independent registration settings request. With
+cancellation scoped to the recipient, the pending settings loaded and
+the request on close was still aborted. The command
+`npm run test:server -- --send-link` and five Python grant tests exited 0.
+The native X11 clipboard and masked input scenario still awaits Linux CI.
+
 The [sharing scenario](consumer/bitwarden/sharing.test.mjs) used two
 single-owner fixture teams. The SDK created separate organization keys,
 decrypted shared folder names, saved and edited a team note, updated its

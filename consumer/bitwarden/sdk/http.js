@@ -9,7 +9,7 @@ export function testOrigin() {
 }
 
 const limit = 8 * 1024 * 1024
-const requests = new Set()
+const requests = new Map()
 const allowed = [
   /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
   /^POST \/identity\/accounts\/register\/send-verification-email$/,
@@ -17,6 +17,7 @@ const allowed = [
   /^GET \/api\/config$/,
   /^POST \/api\/accounts\/password-hint$/,
   /^POST \/api\/(?:sends|ciphers|folders)$/,
+  /^POST \/api\/sends\/access$/,
   /^POST \/api\/(?:fixture\/organizations|ciphers\/create)$/,
   /^POST \/api\/ciphers\/(?:import|import-organization\?organizationId=[0-9a-f-]{36})$/,
   /^POST \/api\/organizations\/[a-f0-9-]{36}\/collections$/,
@@ -25,8 +26,13 @@ const allowed = [
   /^(?:PUT|GET|DELETE) \/api\/(?:sends|ciphers|folders)\/[a-f0-9-]{36}(?:\/(?:delete|restore))?$/i,
 ]
 
-export function cancelRequests() {
-  for (const controller of requests) controller.abort()
+export function cancelRequests(scope = 'all') {
+  for (const [controller, path] of requests) {
+    // Anonymous Send and account login are mutually exclusive. The initial
+    // config read is independent and can overlap either screen.
+    if (scope === 'recipient' && path !== '/identity/connect/token' && path !== '/api/sends/access') continue
+    controller.abort()
+  }
 }
 
 export class SdkHeaders extends Map {
@@ -99,7 +105,7 @@ export async function sdkFetch(request) {
   const controller = new AbortController()
   const abort = () => controller.abort()
   if (init.signal?.aborted) throw Error('Cancelled request')
-  requests.add(controller)
+  requests.set(controller, url.slice(origin.length))
   init.signal?.addEventListener('abort', abort, { once: true })
   const timeout = setTimeout(abort, 15000)
   try {

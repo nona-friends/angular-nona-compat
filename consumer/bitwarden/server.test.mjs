@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseSends } from './send.test.mjs'
+import { exerciseSendLink } from './send-link.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
 import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
@@ -421,6 +422,10 @@ async function exercise(port) {
     assert.ok(!find('button', 'Bulk actions') && !find('button', 'Export vault'))
     assert.ok(count('POST /identity/accounts/register/finish') === 1 && count('GET /api/sync') === 1)
     console.log('PASS SDK V2 registration, password login, unlock and empty sync')
+    if (process.argv[2] === '--send-link') {
+      await exerciseSendLink({ bundle, port, vault, click, enter, change, find, locked })
+      return
+    }
     if (background) {
       await exerciseBackgroundSync({vault, client, fiveMinutes, click, enter, activate, item, count,
         find, locked, signIn, password, onRevision: handler => { revisionHandler = handler }})

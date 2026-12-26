@@ -88,7 +88,9 @@ cmp a b
 | --- | --- | --- |
 | Small script | `be5962079dfffad3752fb00d81d19de247a932ec11e8478407521139cf123e7a` | `00967bbd86c4bb21097d08f3a92766f3aad8f16f853a848748aa23245845cce7` |
 | Angular 21.2.27 at af1128f, 769898 bytes | `c30161f552593abca1235982b247b836761172cbe34d22375c98511eb225d87d` | `f19cd3ba8a5a68ef4f3be21a97bf7cbb9d46bf52a11b35acd22120cce1fdecf5` |
+| Angular 21.2.27 with scrolling at 1a8d57d, 774923 bytes | `76f6e40634a96b953d3f9aa598a9954be8ddf1e3bc01acf2dc6fef0723af688e` | `dc301309971e5abad807a12893b7b1dfc8ec2e9643ada982bfd39fc48b165d48` |
 
-The Angular run wrote two distinct cache entries and reached linking.
-The two ELF files each measured 34045952 bytes after the remount fixes.
+Each Angular run wrote two distinct cache entries and reached linking.
+The two ELF files each measured 34045952 bytes after the remount fixes
+and 34119680 bytes with the scrollable form.
 No Linux execution is inferred from the cross-compiled files.

@@ -31,6 +31,8 @@ export async function openDesktop(gui: DesktopGui) {
       view.screen();
       view.switchMenu();
       view.pinPrompt();
+      view.displayedLink();
+      view.receivedSend();
       app.scrollToStart();
     }, { injector: app.app.injector });
     // There is only one unlocked vault at a time.

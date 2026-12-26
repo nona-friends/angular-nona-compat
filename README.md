@@ -17,6 +17,8 @@ profiles and optional V2 sessions with a disposable loopback fixture.
 In that fixture a single synthetic owner can create teams, manage encrypted
 shared folders, transfer a vault item to an organization and import
 records into a selected vault. Personal exports exclude organization records.
+Two instances can exchange a synthetic text Send through the same loopback
+service. The recipient uses the official SDK without signing into the vault.
 Use synthetic values only.
 
 For multi-library consumers, add `--workspace` to the build command.

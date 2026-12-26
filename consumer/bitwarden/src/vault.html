@@ -1,6 +1,6 @@
 <bit-page (click)="activity()" (input)="activity()" (change)="activity()" (keydown.escape)="escape()">
   <n-column [padding]="16" [gap]="8">
-    @if (alert()) { <p>{{ alert() }}</p> }
+    @if (alert() && screen() !== 'receive') { <p>{{ alert() }}</p> }
     @if (syncWarning()) { <p>{{ syncWarning() }}</p> }
     @if (interruptedWrite()) {
       <n-row [gap]="8">
@@ -26,6 +26,7 @@
               <button (click)="choose('', 'register')">Register on test server</button>
             }
             <button (click)="choose('', 'login')">Sign in to test server</button>
+            <button (click)="openRecipient()">Open Send link</button>
             <button [disabled]="signupState() === 'checking'" (click)="refreshSignup()">Refresh server settings</button>
           </n-row>
         }
@@ -39,6 +40,9 @@
           }
         }
       </bit-card-content>
+    } @else if (screen() === 'receive') {
+      <vault-receive-send [busy]="busy()" [received]="receivedSend()" [error]="alert()"
+        (submitted)="receive($event)" (reset)="receivedSend.set(null)" (cancelled)="end()" />
     } @else if (screen() === 'signup') {
       <vault-registration-start [busy]="busy()" (requested)="beginRegistration($event)"
         (login)="registrationLogin($event)" (cancelled)="end()" />
@@ -188,7 +192,14 @@
           }
         }
         @case ('send') {
-          <vault-send [sends]="sends()" (saved)="changeSend($event)" (removed)="changeSend({remove: $event})" (cancelled)="back()" />
+          <vault-send [hidden]="!!displayedLink()" [sends]="sends()" (saved)="changeSend($event)"
+            (linkRequested)="showSendLink($event)" (removed)="changeSend({remove: $event})" (cancelled)="back()" />
+          @if (displayedLink()) {
+            <p>Anyone with this test link can open the Send while access is allowed. Keep it inside the isolated session.</p>
+            <label for="send-link">Test Send link</label>
+            <textarea id="send-link" [readOnly]="true" [value]="displayedLink()"></textarea>
+            <button type="button" (click)="displayedLink.set('')">Hide link</button>
+          }
         }
         @case ('generator') {
           <vault-generator (generated)="generated('password', $event)"

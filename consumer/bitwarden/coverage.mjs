@@ -236,11 +236,14 @@ function scenarioMap() {
       [source('membership.ts', 'export class MembershipComponent'), source('server.ts', 'await ciphers.share_cipher(')],
       [sharing("await click('Move to organization')")]),
     'tools.send': partial(
-      'Manage isolated text Sends with expiry, hidden text, access limits, search and disable.',
-      'File Sends, authenticated recipients, links, retrieval and delivery.',
-      [source('send.ts', 'export class SendComponent'), source('server.ts', '  send(change:')],
-      [link('consumer/bitwarden/send.test.mjs', 'export async function exerciseSends(')],
-      [remoteGtk('click("Save Send")')]),
+      'Manage isolated text Sends, reveal a local link on request and open it anonymously with the SDK.',
+      'File Sends, authenticated recipients, external delivery, deep links and automatic clipboard management.',
+      [source('send.ts', 'export class SendComponent'), source('server.ts', '  send(change:'),
+        source('send-link.ts', 'client.decrypt_send_access('), source('receive-send.ts', 'export class ReceiveSendComponent')],
+      [link('consumer/bitwarden/send.test.mjs', 'export async function exerciseSends('),
+        link('consumer/bitwarden/send-link.test.mjs', 'export async function exerciseSendLink('),
+        link('ci/bitwarden-send.test.py', 'def test_one_time_projection_and_limit(')],
+      [remoteGtk('click("Save Send")'), remoteGtk('Verified isolated Send after locking the owner')]),
   };
 }
 
