@@ -15,7 +15,9 @@ const source = (file, anchor) => link('consumer/bitwarden/src/' + file, anchor);
 const vault = anchor => source('vault.ts', anchor);
 const logical = anchor => link('consumer/bitwarden/test.mjs', anchor);
 const profile = anchor => link('consumer/bitwarden/profile.test.mjs', anchor);
+const server = anchor => link('consumer/bitwarden/server.test.mjs', anchor);
 const gtk = anchor => link('ci/bitwarden-desktop.py', anchor);
+const remoteGtk = anchor => link('ci/bitwarden_desktop_remote.py', anchor);
 
 function partial(scope, gap, code, logicalTests, gtkX11 = []) {
   return { status: 'partial', relationship: 'functional-analogue', scope, gap,
@@ -34,18 +36,20 @@ function scenarioMap() {
       [source('open.ts', 'export async function openDesktop'), vault('export class VaultDesktop')],
       [logical("await control('f')")], [gtk('click("Start sample session")')]),
     'profile.lock': partial(
-      'Lock and unlock one synthetic local profile with its test password.',
-      'Server account state, PIN, biometrics and remote unlock methods.',
+      'Lock an offline profile or isolated server session. Reopen with the test password.',
+      'Offline server unlock, PIN, biometrics and remote unlock methods.',
       [vault('  lock() {'), source('profile.ts', 'static async open(')],
-      [profile('const unlock = async value')], [gtk('click("Unlock")'), gtk('click("Lock vault")')]),
+      [profile('const unlock = async value'), server('assert.ok(aborted)')],
+      [gtk('click("Unlock")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
     'vault.list': partial(
-      'Browse, search, edit and bulk-update personal items.',
-      'Shared data, enterprise policy, attachments and full table interaction.',
+      'Browse, search and edit personal items. Offline bulk operations and isolated V2 synchronization.',
+      'Shared data, incremental and background sync, server bulk actions, policy, attachments and full table interaction.',
       [vault('readonly results = computed('), source('search.ts', 'export function compileSearch('),
-        source('editor.ts', 'export class ItemEditorComponent'), vault('  applyBulk(')],
+        source('editor.ts', 'export class ItemEditorComponent'), vault('  applyBulk('),
+        source('server.ts', 'async sync(prefs:'), source('remote-data.ts', 'export function parseSync(')],
       [logical("await click('A to Z')"), link('consumer/bitwarden/search.test.mjs', 'const search = async (text'),
-        profile('new Set(snapshot.map(item => item.type)).size')],
-      [gtk('click("Mail")'), gtk('check_filtered("Календарь")')]),
+        profile('new Set(snapshot.map(item => item.type)).size'), server('const writes = count(')],
+      [gtk('click("Mail")'), gtk('check_filtered("Календарь")'), remoteGtk('click("Sync now")')]),
     'vault.scopes': partial(
       'Show favorites, archive and trash in the current personal vault.',
       'Vault ID navigation, organization scope and saved filter restoration.',
@@ -54,7 +58,7 @@ function scenarioMap() {
       'Create, rename and remove personal folders.',
       'Full folder hierarchy and Desktop navigation.',
       [vault('  saveFolder()'), vault('  removeFolder(id: string)')],
-      [logical("await click('Folders')"), logical("await click('Remove folder')")]),
+      [logical("await click('Folders')"), logical("await click('Remove folder')"), server("await click('Save folder')")]),
     'folders.filter': partial(
       'Select a folder in the personal vault and create an item there.',
       'Folder deep links and route scope restoration.',
@@ -91,8 +95,18 @@ function scenarioMap() {
     'routing.layout': missing('Anonymous layout, nested router outlets and secondary pages.'),
     'auth.timeout': missing('Authentication request timeout screen.'),
     'auth.deviceVerification': missing('Verification of a new device.'),
-    'auth.signup': missing('Remote registration and completion of sign-up.'),
-    'auth.login': missing('Remote account login and decryption method selection.'),
+    'auth.signup': partial(
+      'Complete a synthetic password registration on the isolated server with SDK V2 account keys.',
+      'Email verification, separate registration start, invites and account policies.',
+      [source('server.ts', 'await registration.post_keys_for_user_password_registration(')],
+      [server("await click('Register and sign in')")], [remoteGtk('click("Register and sign in")')]),
+    'auth.login': partial(
+      'Password prelogin, SDK sign-in and unlock, explicit sync and sign-in after lock.',
+      'Production providers, offline session, token refresh and additional decryption methods.',
+      [source('server.ts', 'await login.login_via_password('), source('server.ts', 'await crypto.initialize_user_crypto(')],
+      [server('await signIn(password)')], [remoteGtk('click("Sign in")')]),
+    'auth.start': missing('Email verification, separate registration start and secondary content.'),
+    'auth.options': missing('Login secondary content and decryption method selection.'),
     'auth.environment': missing('Selection and configuration of server environments.'),
     'auth.sso': missing('Single sign-on.'),
     'auth.approval': missing('Login by device or administrator approval.'),
@@ -116,7 +130,12 @@ function scenarioMap() {
     'import.destination': missing('Choose an account, organization or collection for staged items.'),
     'vault.organization': missing('Organization items, shared folders and collection assignment.'),
     'vault.share': missing('Share a vault item.'),
-    'tools.send': missing('Create, filter, edit or deliver a Bitwarden Send.'),
+    'tools.send': partial(
+      'Manage isolated text Sends with expiry, hidden text, access limits, search and disable.',
+      'File Sends, authenticated recipients, links, retrieval and delivery.',
+      [source('send.ts', 'export class SendComponent'), source('server.ts', '  send(change:')],
+      [link('consumer/bitwarden/send.test.mjs', 'export async function exerciseSends(')],
+      [remoteGtk('click("Save Send")')]),
   };
 }
 
@@ -147,8 +166,10 @@ const groups = {
   'routing.layout': ['AnonLayoutWrapper'],
   'auth.timeout': ['AuthenticationTimeout'],
   'auth.deviceVerification': ['NewDeviceVerification'],
-  'auth.signup': ['RegistrationStart', 'RegistrationStartSecondary', 'RegistrationFinish'],
-  'auth.login': ['Login', 'LoginSecondaryContent', 'LoginDecryptionOptions'],
+  'auth.start': ['RegistrationStart', 'RegistrationStartSecondary'],
+  'auth.signup': ['RegistrationFinish'],
+  'auth.login': ['Login'],
+  'auth.options': ['LoginSecondaryContent', 'LoginDecryptionOptions'],
   'auth.environment': ['EnvironmentSelector'],
   'auth.sso': ['Sso'],
   'auth.approval': ['LoginViaAuthRequest'],

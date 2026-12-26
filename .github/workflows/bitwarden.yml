@@ -8,6 +8,7 @@ on:
       - 'test-gui.mjs'
       - 'tsconfig.base.json'
       - 'ci/bitwarden-desktop.*'
+      - 'ci/bitwarden_desktop_remote.py'
       - 'ci/build-elf.sh'
       - 'matrix/21/**'
       - 'package.json'
@@ -82,6 +83,7 @@ jobs:
           npm run build:bitwarden -- out/upstream
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          npm run test:server | tee out/bitwarden/receipts/server.log
       - name: Compile the tested application bundle with Nona v0.38.0
         run: |
           mkdir -p out/21

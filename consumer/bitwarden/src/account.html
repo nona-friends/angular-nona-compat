@@ -2,6 +2,9 @@
   @if (reprompt()) {
     <h2>Confirm profile password</h2>
     <p>Enter the password for {{ alias() }} to continue.</p>
+  } @else if (server()) {
+    <h2>{{ server() === 'register' ? 'Register a synthetic account' : 'Sign in to the test server' }}</h2>
+    <p>{{ alias() || name() || 'alias' }}&#64;example.invalid · Isolated local service. Use a unique test password only.</p>
   } @else if (exporting()) {
     <h2>Export encrypted JSON</h2>
     <p>Use a separate export password. The private test directory will receive all folders and items outside Trash.</p>
@@ -15,13 +18,13 @@
   }
   <label for="master">Test password</label>
   <input id="master" type="password" [value]="password()" (input)="password.set($any($event.target).value)" />
-  @if (!alias()) {
+  @if (!alias() && server() !== 'login') {
     <label for="confirm">Confirm test password</label>
     <input id="confirm" type="password" [value]="confirmation()" (input)="confirmation.set($any($event.target).value)" />
     <p>Use at least 12 characters.</p>
   }
   <n-row [gap]="8">
-    <button type="submit" [disabled]="!valid()">{{ reprompt() ? 'Verify password' : exporting() ? 'Save export' : alias() ? 'Unlock' : 'Create profile' }}</button>
+    <button type="submit" [disabled]="!valid()">{{ server() === 'register' ? 'Register and sign in' : server() === 'login' ? 'Sign in' : reprompt() ? 'Verify password' : exporting() ? 'Save export' : alias() ? 'Unlock' : 'Create profile' }}</button>
     <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ exporting() || reprompt() ? 'Cancel' : 'Back to profiles' }}</button>
   </n-row>
 </form>

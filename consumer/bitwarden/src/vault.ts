@@ -18,9 +18,13 @@ import { newId } from './sdk.js';
 import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
 import { GeneratorComponent } from './generator.js';
+import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import type { SendId, SendView } from '@bitwarden/sdk-internal';
+import { ServerAccount, type ServerData } from './server.js';
+import { SendComponent, type Submission } from './send.js';
 
 type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -29,7 +33,8 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   selector: 'vault-desktop',
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
-    EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent],
+    EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
+    SendComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -51,7 +56,11 @@ export class VaultDesktop {
   // render even if an earlier save or the SDK key teardown is still pending.
   private pending: Promise<void> = Promise.resolve();
   private generation = 0;
-  private profile?: LocalProfile;
+  private profile?: LocalProfile | ServerAccount;
+  private connecting?: AbortController;
+  readonly available = !!testOrigin();
+  readonly server = signal<'register' | 'login' | null>(null);
+  readonly sends = signal<SendView[]>([]);
   private destroyed = false;
   storage?: ProfileStorage;
   readonly selected = signal<VaultItem | null>(null);
@@ -125,13 +134,33 @@ export class VaultDesktop {
     });
   }
 
-  choose(alias: string) {
+  choose(alias: string, server: 'register' | 'login' | null = null) {
+    this.server.set(server);
     this.alias.set(alias);
     this.alert.set('');
     this.screen.set('account');
   }
 
   authenticate(request: Credentials) {
+    const mode = this.server();
+    if (mode) {
+      if (!this.available || this.busy()) return;
+      const connection = this.connecting = new AbortController();
+      this.transact(async () => {
+        try {
+          const { profile, data } = await ServerAccount.connect(request.alias, request.password,
+            mode === 'register', defaults, connection.signal);
+          if (this.destroyed) { profile.dispose(); return; }
+          this.profile = profile;
+          this.alias.set(profile.alias);
+          this.server.set('login');
+          this.install(data);
+          this.show('All items');
+        } finally { this.connecting = undefined; }
+      }, mode === 'register' ? 'Registration or sign-in failed. Try signing in before registering again.' :
+        'Sign-in failed. Check the test password, account and isolated service.');
+      return;
+    }
     const storage = this.storage;
     if (!storage) return;
     const create = !this.alias();
@@ -148,10 +177,32 @@ export class VaultDesktop {
       'Unable to unlock this profile. Check the test password and local data.');
   }
 
-  private install(data: VaultData) {
+  private install(data: VaultData | ServerData) {
+    if ('sends' in data) this.sends.set(data.sends);
     this.items.set(data.items);
     this.folders.set(data.folders);
     this.prefs.set(data.prefs);
+  }
+
+  sync() {
+    const profile = this.profile;
+    if (!(profile instanceof ServerAccount) || this.screen() !== 'list') return;
+    this.transact(async () => {
+      const data = await profile.sync(this.prefs());
+      if (this.destroyed || this.profile !== profile) return;
+      this.install(data);
+      if (this.folderId() !== NO_FOLDER && !data.folders.some(row => row.id === this.folderId())) this.selectFolder('');
+      this.alert.set('Sync complete');
+    }, 'Sync failed. The previous vault is still displayed. Retry or sign in again.');
+  }
+
+  changeSend(change: Submission | { remove: SendId }) {
+    const profile = this.profile;
+    if (!(profile instanceof ServerAccount) || this.screen() !== 'send') return;
+    this.transact(async () => {
+      const data = await profile.send(change, this.prefs());
+      if (!this.destroyed && this.profile === profile) this.install(data);
+    }, 'Could not confirm Send. Return to the vault and sync before retrying.');
   }
 
   private verify(action: () => void) {
@@ -174,7 +225,8 @@ export class VaultDesktop {
 
   private change(patch: Partial<VaultData>, after: () => void) {
     const profile = this.profile;
-    const next = { items: this.items(), folders: this.folders(), prefs: this.prefs(), ...patch };
+    const previous = { items: this.items(), folders: this.folders(), prefs: this.prefs() };
+    const next = { ...previous, ...patch };
     if (patch.items) {
       const now = new Date().toISOString();
       const old = new Map(this.items().map(item => [item.id, item]));
@@ -184,16 +236,21 @@ export class VaultDesktop {
         deletedDate: item.deleted ? item.deletedDate ?? now : undefined,
       });
     }
-    const commit = () => { this.install(next); after(); };
+    const commit = (data: VaultData | ServerData = next) => { this.install(data); after(); };
     if (!profile) { commit(); return; }
     const write = () => this.transact(async () => {
-      try { await profile.save(next); }
+      let data: ServerData | undefined;
+      try {
+        if (profile instanceof ServerAccount) data = await profile.save(previous, next);
+        else await profile.save(next);
+      }
       catch (error) {
-        if (!this.destroyed && this.profile !== profile) this.interruptedWrite.set(true);
+        if (!this.destroyed && this.profile !== profile && profile instanceof LocalProfile) this.interruptedWrite.set(true);
         throw error;
       }
-      if (!this.destroyed && this.profile === profile) commit();
-    }, 'Change not saved. Check the fields or reopen the profile if another session changed it.');
+      if (!this.destroyed && this.profile === profile) commit(data);
+    }, profile instanceof ServerAccount ? 'Could not confirm change. Return to the vault and sync before retrying.' :
+      'Change not saved. Check the fields or reopen the profile if another session changed it.');
     // An editor already went through the reprompt when it opened. Bulk changes,
     // folder removal, inline actions and deletion reach the same check here.
     if (patch.items) {
@@ -229,6 +286,8 @@ export class VaultDesktop {
     this.clearTask();
     this.items.set([]);
     this.folders.set([]);
+    this.sends.set([]);
+    this.server.set(null);
     this.selected.set(null);
     this.folderName.set('');
     this.editingFolder.set('');
@@ -250,8 +309,9 @@ export class VaultDesktop {
     const profile = this.profile;
     if (!profile) return;
     this.profile = undefined;
+    if (profile instanceof ServerAccount) profile.cancel();
     this.end();
-    this.choose(profile.alias);
+    this.choose(profile.alias, profile instanceof ServerAccount ? 'login' : null);
     this.transact(() => profile.lock(), 'Could not finish SDK lock. The client was closed.', true);
   }
 
@@ -265,7 +325,7 @@ export class VaultDesktop {
   }
 
   openImport() {
-    if (this.busy() || !this.profile || !this.storage?.persistent) return;
+    if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent) return;
     this.clearTask();
     try {
       const files = this.storage.csvFiles();
@@ -297,13 +357,13 @@ export class VaultDesktop {
   }
 
   openExport() {
-    if (this.storage?.persistent) this.verify(() => this.screen.set('export'));
+    if (this.profile instanceof LocalProfile && this.storage?.persistent) this.verify(() => this.screen.set('export'));
   }
 
   exportBackup(password: string) {
     const profile = this.profile;
     const storage = this.storage;
-    if (!profile || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
+    if (!(profile instanceof LocalProfile) || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
     this.transact(async () => {
       const encrypted = await profile.exportEncrypted(password);
       if (this.destroyed || this.profile !== profile) return;
@@ -313,6 +373,8 @@ export class VaultDesktop {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.connecting?.abort();
+    if (this.profile instanceof ServerAccount) this.profile.cancel();
     if (!this.busy()) this.profile?.dispose();
     this.end();
     console.log('closed');

@@ -14,6 +14,7 @@ export class AccountGate {
   readonly busy = input.required<boolean>();
   readonly exporting = input(false);
   readonly reprompt = input(false);
+  readonly server = input<'register' | 'login' | null>(null);
   readonly submitted = output<Credentials>();
   readonly cancelled = output<void>();
   readonly name = signal('');
@@ -23,6 +24,7 @@ export class AccountGate {
   valid() {
     if (this.busy()) return false;
     if (this.alias()) return this.password().length > 0;
+    if (this.server() === 'login') return validAlias(this.name()) && this.password().length > 0;
     return (this.exporting() || validAlias(this.name())) &&
       this.password().length >= 12 && this.password() === this.confirmation();
   }

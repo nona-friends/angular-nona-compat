@@ -29,6 +29,26 @@ Use synthetic data only. This artifact predates the SDK, encrypted profiles,
 indexed search, CSV import and keyboard changes. Those features need their
 own Linux receipts. This run provides no Wayland evidence.
 
+## Desktop account checks on Windows
+
+With Node 22.22.3, Angular 21.2.27 AOT and the installed compat package,
+the logical GUI adapter exercised the official SDK JavaScript fallback
+without WebAssembly, DOM or browser HTTP constructors in the application.
+The [server test](consumer/bitwarden/server.test.mjs) ran against an
+ephemeral Python loopback service. It passed V2 registration, password
+login, all eight personal item types after signing in again, password
+history, folder changes, archive and trash, cancellation during sync,
+text Send operations and teardown. It also rejected the wrong password,
+a changed account state and damaged or incomplete snapshots, and prevented
+repeating a write after a lost response.
+
+The offline profile checks passed in memory, including the SDK export
+envelope, CSV staging, delayed writes and lock. The independent ticket
+desk check passed 100 editor cycles. These results cover the Windows
+test adapter. Linux file operations, the SDK in an ELF and the three
+X11 application launches still need hosted evidence on this revision.
+See [scope and reproduction](consumer/bitwarden/README.md).
+
 ## Build and Node witness
 
 Observed on Windows with Node 22.22.3, using the local two-CPU BelowNormal

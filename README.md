@@ -12,8 +12,9 @@ for the acceptance criteria and [REPORT.md](REPORT.md) for verified results.
 
 The [Bitwarden Desktop port](consumer/bitwarden/README.md) exercises Angular
 workspace imports, standalone library components, protected and multiline
-entries, and form submission. Its offline test profiles use the pinned
-Bitwarden SDK. Use synthetic values only.
+entries, and form submission. The pinned Bitwarden SDK handles offline
+profiles and optional V2 sessions with a disposable loopback fixture.
+Use synthetic values only.
 
 For multi-library consumers, add `--workspace` to the build command.
 The CLI reads `compilerOptions.paths` and `baseUrl` from the source directory's

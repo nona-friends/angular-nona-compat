@@ -18,6 +18,7 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 const modules = {
   'libs/common/src/vault/enums/cipher-type.ts': 'upstream/common/cipher-type.ts',
   'libs/common/src/platform/misc/wordlist.ts': 'upstream/common/wordlist.ts',
+  'libs/common/src/tools/models/send-deletion-date-preset.ts': 'upstream/common/send-deletion-date-preset.ts',
   'libs/common/src/vault/enums/field-type.enum.ts': 'upstream/common/enums/field-type.enum.ts',
   'libs/common/src/vault/enums/cipher-reprompt-type.ts': 'upstream/common/enums/cipher-reprompt-type.ts',
   'libs/common/src/vault/enums/linked-id-type.enum.ts': 'upstream/common/enums/linked-id-type.enum.ts',
@@ -81,7 +82,7 @@ async function compile() {
   runNpm(['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', '--offline'], project)
   runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], project)
   const installed = resolve(project, sdk)
-  await adaptViews(installed)
+  await adaptViews(installed, true)
   // Use the upstream standalone parser. The main entry also imports Node's streams.
   const papaPath = resolve(project, 'node_modules/papaparse/package.json')
   const papa = JSON.parse(await readFile(papaPath, 'utf8'))

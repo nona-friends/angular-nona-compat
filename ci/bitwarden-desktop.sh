@@ -23,14 +23,20 @@ if [[ ${1:-} != --in-xvfb ]]; then
   ldd /native | tee /receipts/libraries.txt
   if grep -q 'not found' /receipts/libraries.txt; then exit 1; fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout --kill-after=5 480 dbus-run-session -- xvfb-run -a \
+  exec timeout --kill-after=5 900 dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb
 fi
 
 openbox &
 wm=$!
 cleanup() {
-  if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; fi
+  local status=$? app_status=0
+  if [[ -n ${pid:-} ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" || app_status=$?
+    printf '%s interrupted test=%s ELF exit=%s\n' "$phase" "$status" "$app_status" >> /receipts/exit.txt
+  fi
+  if [[ -n ${fixture:-} ]]; then kill "$fixture" 2>/dev/null || true; wait "$fixture" || true; fi
   kill "$wm" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -44,7 +50,17 @@ NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
     > "$NONA_BITWARDEN_TEST_DIR/bitwarden-import-x11.csv"
 )
 profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-x11fixture.enc"
-for phase in create reopen; do
+unset NONA_BITWARDEN_TEST_PORT
+for phase in create reopen remote; do
+if [[ $phase == remote ]]; then
+  # CI owns this isolated fixture. The application never spawns a server.
+  port_file=$(mktemp)
+  python3 -u /ci/bitwarden-desktop.server.py > "$port_file" &
+  fixture=$!
+  timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"
+  export NONA_BITWARDEN_TEST_PORT
+  NONA_BITWARDEN_TEST_PORT=$(cat "$port_file")
+fi
 # Keep only lifecycle markers. Never capture the GUI, raw application output or field contents.
 events_dir=$(mktemp -d)
 mkfifo "$events_dir/stream"
@@ -62,7 +78,10 @@ timeout 40 bash -c 'until grep -Fxq ready "$2"; do kill -0 "$1" || exit 1; sleep
 window=$(timeout 10 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
 xdotool windowactivate "$window"
 timeout 10 bash -c 'until [[ $(xdotool getactivewindow) == "$1" ]]; do sleep .05; done' _ "$window"
-python3 -u /ci/bitwarden-desktop.py "$pid" "$window" "$phase" | tee -a /receipts/x11.log
+driver_status=0
+python3 -u /ci/bitwarden-desktop.py "$pid" "$window" "$phase" | tee -a /receipts/x11.log || driver_status=$?
+printf '%s driver exit=%s\n' "$phase" "$driver_status" >> /receipts/exit.txt
+if ((driver_status)); then exit "$driver_status"; fi
 status=0
 wait "$pid" || status=$?
 printf '%s ELF exit=%s\n' "$phase" "$status" | tee -a /receipts/exit.txt
@@ -75,4 +94,8 @@ test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
 if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
 done
-echo 'PASS Bitwarden profile on GTK X11 with two normal shutdowns' | tee -a /receipts/x11.log
+kill "$fixture"
+wait "$fixture" || [[ $? -eq 143 ]]
+test ! -d "/proc/$fixture"
+unset fixture
+echo 'PASS Bitwarden profile and isolated server on GTK X11 with three normal shutdowns' | tee -a /receipts/x11.log

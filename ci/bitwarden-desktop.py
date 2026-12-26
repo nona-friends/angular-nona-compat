@@ -117,6 +117,12 @@ def test_password(name):
                    input=b"desktopFixtureOnly773", check=True, timeout=8)
 
 
+if phase == "remote":
+    from bitwarden_desktop_remote import exercise
+    exercise(wait_for, visible, find, click, paste, test_password, xdo)
+    xdo("key", "alt+F4")
+    sys.exit(0)
+
 if phase == "reopen":
     click("x11fixture")
     test_password("Test password")

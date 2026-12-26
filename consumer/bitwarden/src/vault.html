@@ -10,9 +10,16 @@
     @if (screen() === 'start') {
       <bit-card-content>
         <h1>Vault workspace</h1>
-        <p>Bitwarden Desktop port · Offline preview with sample data</p>
+        <p>Bitwarden Desktop port · {{ available ? 'Isolated service enabled' : 'Offline preview with sample data' }}</p>
         <p>Use synthetic values only. The sample session is discarded on close.</p>
         <button (click)="start()">Start sample session</button>
+        @if (available) {
+          <h2>Isolated server · Synthetic accounts only</h2>
+          <n-row [gap]="8">
+            <button (click)="choose('', 'register')">Register on test server</button>
+            <button (click)="choose('', 'login')">Sign in to test server</button>
+          </n-row>
+        }
         @if (storage) {
           <h2>Offline test profiles</h2>
           <p>{{ storage.persistent ? 'Encrypted in the private test directory.' : 'In memory only. Closing discards all profiles.' }}</p>
@@ -24,11 +31,15 @@
       </bit-card-content>
     } @else if (screen() === 'account') {
       <fieldset [disabled]="busy()">
-        <vault-account [alias]="alias()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
+        <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
       </fieldset>
     } @else {
       <n-row [gap]="8">
-        <h1>{{ alias() ? alias() + ' · Offline vault' : 'Sample vault' }}</h1>
+        <h1>{{ server() ? alias() + ' · Test server' : alias() ? alias() + ' · Offline vault' : 'Sample vault' }}</h1>
+        @if (screen() === 'list' && server()) {
+          <button [disabled]="busy()" (click)="sync()">Sync now</button>
+          <button [disabled]="busy()" (click)="screen.set('send')">Send</button>
+        }
         @if (screen() === 'list') { <button [disabled]="busy()" (click)="screen.set('generator')">Generator</button> }
         @if (alias()) {
           <button (click)="lock()">Lock vault</button>
@@ -68,7 +79,9 @@
             </select>
             <button (click)="screen.set('folders')">Folders</button>
             <button (click)="screen.set('create')">New item</button>
-            <button [disabled]="!results().length" (click)="screen.set('bulk')">Bulk actions</button>
+            @if (!server()) {
+              <button [disabled]="!results().length" (click)="screen.set('bulk')">Bulk actions</button>
+            }
           </n-row>
           <h3>{{ scope() }} · {{ results().length | pluralize:'item':'items' }}</h3>
           <bit-item-group *vaultRemountOn="scope()">
@@ -76,7 +89,7 @@
               <n-row [gap]="6">
                 @if (item.deleted) {
                   <span>{{ item.name | ellipsis:32 }}</span>
-                  <button (click)="move(item, {deleted: false, archived: false})">Restore</button>
+                  <button (click)="move(item, {deleted: false})">Restore</button>
                   <button (click)="remove(item)">Delete forever</button>
                 } @else {
                   <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
@@ -94,11 +107,14 @@
             <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
             <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
             <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
-            @if (alias() && storage?.persistent) {
+            @if (alias() && !server() && storage?.persistent) {
               <button (click)="openImport()">Import CSV</button>
               <button (click)="openExport()">Export vault</button>
             }
           </n-row>
+        }
+        @case ('send') {
+          <vault-send [sends]="sends()" (saved)="changeSend($event)" (removed)="changeSend({remove: $event})" (cancelled)="back()" />
         }
         @case ('generator') {
           <vault-generator (generated)="generated('password', $event)"

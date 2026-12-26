@@ -1,8 +1,8 @@
 # Desktop vault port
 
 This is an experimental, independently developed Angular consumer for the Nona
-renderer. Use synthetic values only. It has no connection to a Bitwarden
-server. **Start sample session** opens disposable examples. **Create test
+renderer. Use synthetic values only. Networking is disabled by default.
+**Start sample session** opens disposable examples. **Create test
 profile** creates an isolated, encrypted offline vault with example items.
 The profile password is local to this experiment. Never use a real password,
 personal vault, authenticator key or account credentials.
@@ -22,6 +22,7 @@ npm ci --prefix matrix/21 --ignore-scripts
 npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
 npm run test:profiles
+npm run test:server
 ```
 
 On Ubuntu 24.04 x86-64 with GTK 4.14+, curl, tar and file, use the ELF option.
@@ -30,6 +31,44 @@ On Ubuntu 24.04 x86-64 with GTK 4.14+, curl, tar and file, use the ELF option.
 npm run build:bitwarden -- out/upstream --elf
 ./out/bitwarden/desktop
 ```
+
+### Isolated server
+
+`npm run test:server` uses Python 3.11+ to run a disposable service on an
+ephemeral IPv4 loopback port. The test launches the AOT application in a
+controlled GUI adapter. The application never starts the service. The
+Linux X11 workflow also runs an independent session through the ELF.
+For a manual test, start the following command in a separate terminal.
+
+```sh
+python3 -u ci/bitwarden-desktop.server.py
+```
+
+The service prints its port. Set `NONA_BITWARDEN_TEST_PORT` to that number
+for a single launch of `./out/bitwarden/desktop`. Choose **Register on test
+server**, a lowercase alias and a fresh synthetic password. The test domain
+is fixed to `example.invalid`. Stop the service with Ctrl+C to discard its
+one account. No external address, link delivery or public account is supported.
+Treat all local processes as trusted. This fixture uses HTTP, has no TLS
+or server authentication and checks shapes and an opaque verifier only.
+It cannot establish interoperability with an actual Bitwarden deployment.
+
+The SDK creates V2 account keys, prelogs in, signs in and opens the vault
+using its default password KDF. Tokens stay in memory for at most an hour
+of allowed API use. Lock clears the client and requires another sign-in.
+The client checks the profile and wrapped account state against login,
+validates identifiers, permissions and folder references, then decrypts
+every record before replacing the displayed snapshot. **Sync now** fetches
+a full snapshot. Each successful write also reloads the snapshot. If the
+reply is lost, sync before another write to avoid duplicates. This mode
+has no offline cache, background refresh, key rotation, bulk changes or
+import and export. Settings here last only for the session.
+
+**Send** supports unauthenticated text entries inside the fixture. Create,
+edit, hide or disable a text, add private notes, set expiry and deletion
+times and an access limit, search by name or delete it. The service stores
+those settings without running a delivery or expiry worker. The view
+omits access IDs and keys. No recipient can use this test service.
 
 ### Local profiles
 
@@ -138,7 +177,7 @@ AT-SPI with X11 input. A successful logical test covers only the adapter.
 provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
 ellipsis and card formatting pipes, custom field types and link IDs, the
-EFF word list, generator limits and
+EFF word list, Send deletion presets, generator limits and
 Desktop settings search. The adapter supplies an individual-vault view
 with numeric cipher types and the settings search entry interface.
 The native adapter supplies the profile UI, item editor and event handlers.
@@ -160,6 +199,16 @@ can replace its memory buffer during growth while older views still have
 nonzero length. The original binding read stale data after the first
 profile key derivation. See `sdk/memory.mjs` and the regression in
 `sdk/probe.js`. The cryptographic implementation and parameters are unchanged.
+
+The desktop build also imports `sdk/http.js` into that generated binding.
+The three module-local request, response and header types implement only
+the SDK calls needed here. Nona provides the HTTP transport through
+`globalThis.fetch`. No browser globals are installed. Each request checks
+the explicit loopback port and method and path allowlist, rejects redirects
+and uses a 15-second timeout and an 8 MiB response bound. The client uses
+this transport for profile, full sync and folder removal. The SDK owns the
+other write requests. The fixture issues unique whole-second revisions to
+match the [SDK V2 edit serialization](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-vault/src/cipher/cipher.rs).
 
 The build uses the open-source SDK package and the selected GPLv3 client
 sources. It includes their notices and the licenses of Angular, RxJS,
@@ -209,10 +258,10 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 8 | 71 |
+| Route entries | 11 | 68 |
 | Lazy routes within those entries | 1 | 2 |
-| Desktop components | 14 | 33 |
-| External route components | 1 | 18 |
+| Desktop components | 16 | 31 |
+| External route components | 3 | 16 |
 
 The map describes functional overlap. No row claims full parity, reuse
 of the original component or a passing test. For the first native sample
@@ -224,13 +273,17 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
-| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection | Server account login and registration, SSO, MFA, device keys, recovery |
-| Data exchange | SDK password-protected export envelope, staged import of synthetic CSV logins and notes | Encrypted JSON import, other formats, sync, organizations, collections, Send, IPC and OS integrations |
+| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection | PIN, biometrics and recovery |
+| Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys, automatic sync, organizations and collections |
+| Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
+| Data exchange | SDK password-protected export envelope, staged import of synthetic CSV logins and notes | Encrypted JSON import, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job
 to create, lock, close and reopen the same file in a second ELF process.
+A third process tests server registration, a note, a hidden Send, lock,
+sign-in and rediscovery. Each launch requires normal teardown and exit 0.
 The Windows memory test injects a synthetic CSV file source. It provides
 no evidence for Linux filesystem operations or actual GTK input.
 
@@ -239,4 +292,4 @@ logical tree for native controls. The app uses the native renderer factory
 and Angular's zoneless scheduler. The entry requests `nona:gui`. The SDK
 uses the runtime's `crypto.getRandomValues` and text codecs. File storage
 uses Nona's `node:fs` host API. No browser bootstrap, external CLI, system
-credential store, telemetry or server is configured.
+credential store, telemetry or production server is configured.

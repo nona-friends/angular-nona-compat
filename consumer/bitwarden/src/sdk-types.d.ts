@@ -2,3 +2,10 @@
 declare module '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.wasm.js' {
   export const memory: { readonly buffer: ArrayBuffer };
 }
+
+declare module '@bitwarden/sdk-internal/nona-http.js' {
+  export function testOrigin(): string | null;
+  export function cancelRequests(): void;
+  export function deleteFolder(origin: string, id: string, token: string): Promise<void>;
+  export function readAccount(origin: string, path: 'accounts/profile' | 'sync?excludeDomains=true', token: string): Promise<unknown>;
+}

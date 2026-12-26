@@ -1,0 +1,123 @@
+// The SDK's generated fetch bindings require three constructors absent in
+// Nona 0.38. Use module-local values only. Do not install browser globals.
+// Only the isolated synthetic service is reachable through this adapter.
+export function testOrigin() {
+  const port = typeof process === 'undefined' ? undefined : process.env?.NONA_BITWARDEN_TEST_PORT
+  if (typeof port !== 'string' || !/^[1-9][0-9]{3,4}$/.test(port) ||
+      Number(port) < 1024 || Number(port) > 65535) return null
+  return 'http://127.0.0.1:' + port
+}
+
+const limit = 8 * 1024 * 1024
+const requests = new Set()
+const allowed = [
+  /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
+  /^GET \/api\/(?:accounts\/profile|sync\?excludeDomains=true)$/,
+  /^POST \/api\/(?:sends|ciphers|folders)$/,
+  /^(?:PUT|GET|DELETE) \/api\/(?:sends|ciphers|folders)\/[a-f0-9-]{36}(?:\/(?:delete|restore))?$/i,
+]
+
+export function cancelRequests() {
+  for (const controller of requests) controller.abort()
+}
+
+export class SdkHeaders extends Map {
+  append(name, value) {
+    const key = name.toLowerCase()
+    this.set(key, this.has(key) ? this.get(key) + ', ' + value : value)
+  }
+}
+
+export class SdkRequest {
+  constructor(url, init) {
+    this.url = url
+    this.init = init
+  }
+}
+
+class SdkResponse {
+  constructor(response, bytes) {
+    this.url = response.url
+    this.status = response.status
+    this.headers = response.headers
+    this.ok = response.ok
+    this.bytes = bytes
+    this.body = response.body ? new Blob([bytes]).stream() : null
+  }
+  async arrayBuffer() { return this.bytes.buffer }
+  async text() { return new TextDecoder('utf-8', { fatal: true }).decode(this.bytes) }
+}
+export { SdkResponse }
+
+async function receive(response) {
+  if (!response.body) return new Uint8Array()
+  const reader = response.body.getReader()
+  const parts = []
+  let size = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        throw Error('Oversized test response')
+      }
+      parts.push(value)
+    }
+  } finally { reader.releaseLock() }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const part of parts) {
+    bytes.set(part, offset)
+    offset += part.byteLength
+  }
+  return bytes
+}
+
+export async function sdkFetch(request) {
+  const origin = testOrigin()
+  const { url, init } = request
+  if (!origin || !url.startsWith(origin + '/') ||
+      !allowed.some(pattern => pattern.test(init.method + ' ' + url.slice(origin.length)))) {
+    throw Error('Expected an isolated test endpoint')
+  }
+  const headers = Object.fromEntries(init.headers ?? [])
+  if (Object.keys(headers).some(name => /^(?:host|cookie|proxy-authorization|forwarded)$/i.test(name))) {
+    throw Error('Unsupported request header')
+  }
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  if (init.signal?.aborted) throw Error('Cancelled request')
+  requests.add(controller)
+  init.signal?.addEventListener('abort', abort, { once: true })
+  const timeout = setTimeout(abort, 15000)
+  try {
+    const response = await globalThis.fetch(url, {
+      method: init.method, headers, body: init.body, redirect: 'error', signal: controller.signal,
+    })
+    return new SdkResponse(response, await receive(response))
+  } finally {
+    clearTimeout(timeout)
+    init.signal?.removeEventListener('abort', abort)
+    requests.delete(controller)
+  }
+}
+
+export async function readAccount(origin, path, token) {
+  if (!origin || origin !== testOrigin() || !token) throw Error('Missing session')
+  const result = await sdkFetch(new SdkRequest(origin + '/api/' + path, {
+    method: 'GET', headers: [['authorization', 'Bearer ' + token]],
+  }))
+  if (result.status !== 200) throw Error('Unable to load test account')
+  return JSON.parse(await result.text())
+}
+
+// The pinned SDK exposes folder create/edit but no delete method.
+export async function deleteFolder(origin, id, token) {
+  if (!origin || origin !== testOrigin() || !token || !/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid folder')
+  const result = await sdkFetch(new SdkRequest(origin + '/api/folders/' + id, {
+    method: 'DELETE', headers: [['authorization', 'Bearer ' + token]],
+  }))
+  if (!result.ok) throw Error('Could not remove folder')
+}

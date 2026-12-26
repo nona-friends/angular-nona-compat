@@ -34,14 +34,14 @@ interface Contents {
   prefs: Preferences;
 }
 
-// Mirror the SDK's local_user_data_key_state repository contract. The key is
-// already wrapped by the SDK. Only these records go outside the sealed payload.
-class KeyRepository implements Repository<LocalUserDataKeyState> {
-  readonly records = new Map<string, LocalUserDataKeyState>();
+// The SDK owns the format of the encrypted records. No decrypted views are
+// stored here. Only wrapped local keys go outside the local sealed payload.
+export class SdkRepository<T> implements Repository<T> {
+  readonly records = new Map<string, T>();
   async get(id: string) { return this.records.get(id) ?? null; }
   async list() { return [...this.records.values()]; }
-  async set(id: string, value: LocalUserDataKeyState) { this.records.set(id, value); }
-  async setBulk(entries: [string, LocalUserDataKeyState][]) {
+  async set(id: string, value: T) { this.records.set(id, value); }
+  async setBulk(entries: [string, T][]) {
     for (const [id, value] of entries) this.records.set(id, value);
   }
   async remove(id: string) { this.records.delete(id); }
@@ -79,7 +79,7 @@ function checkedHeader(record: Stored, kdf: Kdf): Header {
 export class LocalProfile {
   private readonly settings = new ManagedSettingsClient();
   private readonly client = new PasswordManagerClient({}, undefined, this.settings);
-  private readonly keys = new KeyRepository();
+  private readonly keys = new SdkRepository<LocalUserDataKeyState>();
   private header!: Header;
   private disposed = false;
   private constructor(readonly alias: string, private storage: ProfileStorage, private previous: string | null) {}

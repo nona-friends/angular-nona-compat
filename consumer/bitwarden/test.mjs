@@ -43,6 +43,10 @@ const select = (name, label) => {
   return dispatch(dropdown, 'change', {selectedId: option.id})
 }
 try {
+  assert.equal(buttons('Register on test server').length + buttons('Sign in to test server').length, 0)
+  for (const name of ['window', 'document', 'fetch', 'Request', 'Response', 'Headers']) {
+    assert.equal(context[name], undefined, 'Unexpected browser or network global')
+  }
   await click('Start sample session')
   assert.ok(hasText('All items · 6 items'))
   const search = find('entry', 'Search vault')

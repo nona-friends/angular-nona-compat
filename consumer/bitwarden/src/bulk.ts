@@ -54,7 +54,7 @@ export function changeItems(items: VaultItem[], matches: VaultItem[], change: Bu
     if (!selected.has(item.id)) return [item];
     if (item.deleted) {
       if (change.action === 'erase') return [];
-      if (change.action === 'restore') return [{ ...item, deleted: false, archived: false }];
+      if (change.action === 'restore') return [{ ...item, deleted: false }];
       return [item];
     }
     switch (change.action) {
