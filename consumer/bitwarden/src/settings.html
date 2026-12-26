@@ -1,10 +1,5 @@
 <n-column [gap]="8" [padding]="8">
-  <n-row [gap]="8">
-    <h2>Settings</h2>
-    <button type="button" [disabled]="!query() && current() === 'all'" (click)="navigate('all')">All settings</button>
-    <button type="button" [disabled]="!query() && current() === 'general'" (click)="navigate('general')">General</button>
-    <button type="button" [disabled]="!query() && current() === 'security'" (click)="navigate('security')">Security</button>
-  </n-row>
+  <app-settings-nav [current]="current()" [hasQuery]="!!query()" (navigated)="navigate($event)" />
   <n-row [gap]="8">
     <input type="text" aria-label="Search settings" placeholder="Search settings"
       [value]="query()" (input)="search($any($event.target).value)">
@@ -21,57 +16,58 @@
       }
     </n-row>
   }
-  @for (result of results(); track result.entry.id) {
-    @if (!searching() && ($first || results()[$index - 1].entry.page !== result.entry.page)) {
-      <h3>{{ result.entry.page === 'general' ? 'General' : 'Security' }}{{ selected() ? ' · ' + selected()?.labelKey : '' }}</h3>
-    }
-    @switch (result.entry.id) {
-      @case ('pageSize') {
-        <n-row [gap]="8">
-          <label for="pageSize">{{ result.label }} (1–6)</label>
-          <input id="pageSize" type="text" [attr.aria-label]="result.label"
-            [value]="pageSize()" (input)="pageSize.set($any($event.target).value)">
-        </n-row>
-      }
-      @case ('showUsername') {
-        <vault-settings-switch [label]="result.label" [checked]="showUsername()"
-          (checkedChange)="showUsername.set($event)" />
-      }
-      @case ('lockMinutes') {
-        <n-column [gap]="4">
-          <app-settings-select-card>
-            <span ngProjectAs="bit-label">Inactivity timeout preset</span>
-            <span ngProjectAs="bit-hint">{{ result.entry.descriptionKey }}</span>
-            <bit-select controlId="timeout-preset" [options]="presets" [message]="timeoutError()"
-              [value]="preset()" (valueChange)="preset.set($event)" />
-          </app-settings-select-card>
-          <n-row [gap]="8">
-            <label for="lockMinutes">{{ result.label }}</label>
-            <input id="lockMinutes" type="text" [attr.aria-label]="result.label"
-              [value]="lockMinutes()" (input)="editMinutes($any($event.target).value)">
-          </n-row>
-        </n-column>
-      }
-      @case ('pin') {
-        <n-row [gap]="8">
-          <span>{{ result.label }}</span>
-          <button type="button" [disabled]="dirty()" (click)="pinAction.emit('setup')">{{ hasPin() ? 'Change PIN' : 'Configure PIN' }}</button>
-          @if (hasPin()) {
-            <button type="button" [disabled]="dirty()" (click)="pinAction.emit('remove')">Disable PIN</button>
+  @for (group of sections(); track group.id) {
+    <vault-settings-section [heading]="group.heading">
+      @for (result of group.rows; track result.entry.id) {
+        @switch (result.entry.id) {
+          @case ('pageSize') {
+            <n-row [gap]="8">
+              <label for="pageSize">{{ result.label }} (1–6)</label>
+              <input id="pageSize" type="text" [attr.aria-label]="result.label"
+                [value]="pageSize()" (input)="pageSize.set($any($event.target).value)">
+            </n-row>
           }
-        </n-row>
-        @if (dirty()) { <span>Save other settings before changing your PIN.</span> }
+          @case ('showUsername') {
+            <vault-settings-switch [label]="result.label" [checked]="showUsername()"
+              (checkedChange)="showUsername.set($event)" />
+          }
+          @case ('lockMinutes') {
+            <n-column [gap]="4">
+              <app-settings-select-card>
+                <span ngProjectAs="bit-label">Inactivity timeout preset</span>
+                <span ngProjectAs="bit-hint">{{ result.entry.descriptionKey }}</span>
+                <bit-select controlId="timeout-preset" [options]="presets" [message]="timeoutError()"
+                  [value]="preset()" (valueChange)="preset.set($event)" />
+              </app-settings-select-card>
+              <n-row [gap]="8">
+                <label for="lockMinutes">{{ result.label }}</label>
+                <input id="lockMinutes" type="text" [attr.aria-label]="result.label"
+                  [value]="lockMinutes()" (input)="editMinutes($any($event.target).value)">
+              </n-row>
+            </n-column>
+          }
+          @case ('pin') {
+            <n-row [gap]="8">
+              <span>{{ result.label }}</span>
+              <button type="button" [disabled]="dirty()" (click)="pinAction.emit('setup')">{{ hasPin() ? 'Change PIN' : 'Configure PIN' }}</button>
+              @if (hasPin()) {
+                <button type="button" [disabled]="dirty()" (click)="pinAction.emit('remove')">Disable PIN</button>
+              }
+            </n-row>
+            @if (dirty()) { <span>Save other settings before changing your PIN.</span> }
+          }
+          @case ('confirmTrash') {
+            <vault-settings-switch [label]="result.label" [checked]="confirmTrash()"
+              (checkedChange)="confirmTrash.set($event)" />
+          }
+          @case ('quickCopy') {
+            <vault-settings-switch [label]="result.label" [checked]="quickDraft()"
+              (checkedChange)="quickDraft.set($event)" />
+            <span>Applies to login and card rows across profiles until the application closes.</span>
+          }
+        }
       }
-      @case ('confirmTrash') {
-        <vault-settings-switch [label]="result.label" [checked]="confirmTrash()"
-          (checkedChange)="confirmTrash.set($event)" />
-      }
-      @case ('quickCopy') {
-        <vault-settings-switch [label]="result.label" [checked]="quickDraft()"
-          (checkedChange)="quickDraft.set($event)" />
-        <span>Applies to login and card rows across profiles until the application closes.</span>
-      }
-    }
+    </vault-settings-section>
   } @empty {
     <p>No matching settings.</p>
   }

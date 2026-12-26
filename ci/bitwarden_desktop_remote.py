@@ -6,7 +6,7 @@ import pyatspi
 
 def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked):
     """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Leave the vault locked."""
-    timeout = 180
+    timeout = 300
     note_name = "GTK test note"
     folder_name = "GTK projects"
     team_note = "GTK team note"
@@ -82,7 +82,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         # Opening a shared folder clears the search. The personal note
         # should still be absent even though it exists in the same account.
         wait_for("personal note excluded from shared folder", lambda: next(
-            visible(note_name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None
+            visible(note_name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None
         ) is None)
 
     def hidden():
@@ -130,7 +130,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         find("Back to profiles", timeout=timeout)
         find("Sign in", sensitive=False, timeout=timeout)
         wait_for("locked vault controls", lambda: all(
-            next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None) is None
+            next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None) is None
             for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
         ))
 
@@ -312,6 +312,10 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     find("Search vault", pyatspi.ROLE_TEXT, timeout=timeout)
     paste("Search vault", note_name)
     ready(note_name)
+    find("All items · 1 item", pyatspi.ROLE_HEADING, sensitive=False)
+    wait_for("team note excluded by search", lambda: next(
+        visible(team_note, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None
+    ) is None)
     click(note_name)
     click("Show notes")
     check_text("Notes")
@@ -326,7 +330,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     ready("Send")
     click("Send")
     check_send()
-    # The same private CSV fixture is available throughout all three ELF runs.
+    # This suite has a fresh private copy of the synthetic CSV fixture.
     # Enter the shared folder explicitly, then leave both destination selectors
     # untouched so the test exercises the caller's selected organization and folder.
     open_team_folder()

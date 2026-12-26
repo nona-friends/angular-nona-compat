@@ -50,6 +50,7 @@ export async function exerciseCopy({client, all, find, click, input, dispatch, c
   assert.equal(clipboard.length, 3)
   await click('Cancel')
   await click('Settings')
+  await click('General')
   await change(false)
   await click('Save settings')
 

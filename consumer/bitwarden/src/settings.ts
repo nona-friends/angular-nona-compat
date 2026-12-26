@@ -1,20 +1,23 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
-import { settingsSection } from './upstream/settings/definitions/setting-definition.js';
 import { SETTINGS_STATE_PAGES, SettingsStateService } from './upstream/settings/definitions/settings-state.service.js';
 import { searchSettings } from './upstream/settings/search/search-settings.js';
-import type { SettingsPage } from './upstream/settings/settings-pages.js';
+import { SETTINGS_PAGES } from './upstream/settings/settings-pages.js';
+import { SettingsNavComponent, type Section } from './settings-nav.js';
+import { NativeSettingsSection } from './settings-section.js';
 import type { SettingsSearchEntry } from './settings-search-entry.js';
 import { SelectComponent, SettingsSwitchComponent } from './settings-controls.js';
 import { SettingsSelectCardComponent } from './upstream/settings/shared/settings-select-card.component.js';
 import { I18nService } from '@bitwarden/common/platform/abstractions/i18n.service';
 
-// The timeout card has a custom error. Keep the other English messages
-// scoped to the card's required-field path.
-const fieldMessages: Pick<I18nService, 't'> = {
+// The pinned navigation and the timeout card share a scoped English vocabulary.
+const settingsMessages: Pick<I18nService, 't'> = {
   t(id) {
+    if (id === 'settings') return 'Settings';
+    if (id === 'security') return 'Security';
+    if (id === 'general') return 'General';
     if (id === 'required') return 'Required';
     if (id === 'inputRequired') return 'A value is required.';
-    throw Error('Unsupported field message ' + id);
+    throw Error('Unsupported settings message ' + id);
   },
 };
 
@@ -24,8 +27,6 @@ export interface Preferences {
   lockMinutes: number;
   confirmTrash: boolean;
 }
-
-type Section = 'all' | SettingsSearchEntry['page'];
 
 // Only the Desktop timeout presets represented by this client's minute setting.
 const timeoutOptions = [
@@ -40,50 +41,6 @@ const timeoutOptions = [
 ] as const;
 type TimeoutPreset = typeof timeoutOptions[number]['value'];
 
-const settings: readonly (SettingsSearchEntry & { action: string })[] = [
-  {
-    id: 'pageSize', page: 'general', labelKey: 'Items per page', action: 'Open page size',
-    descriptionKey: 'Display 1 to 6 items in the vault list.',
-    keywords: ['page size', 'rows', 'pagination'],
-  },
-  {
-    id: 'showUsername', page: 'general', labelKey: 'Show usernames', action: 'Open usernames',
-    keywords: ['display', 'email', 'login', 'vault list'],
-  },
-  {
-    id: 'quickCopy', page: 'general', labelKey: 'Show quick copy actions in vault', action: 'Open quick copy',
-    descriptionKey: 'Show separate clipboard buttons for login and card fields until the application closes.',
-    keywords: ['clipboard', 'quick copy', 'vault display'],
-  },
-  {
-    id: 'confirmTrash', page: 'general', labelKey: 'Confirm before moving to trash', action: 'Open trash',
-    keywords: ['delete', 'remove', 'confirmation'],
-  },
-  {
-    id: 'lockMinutes', page: 'security', labelKey: 'Inactivity timeout (minutes)', action: 'Open timeout',
-    descriptionKey: 'Lock a profile or end a sample session after 1 to 1440 minutes. Set 0 to disable.',
-    keywords: ['lock', 'timeout', 'sign out', 'security', 'never', 'custom'],
-  },
-  {
-    id: 'pin', page: 'security', labelKey: 'Unlock with PIN', action: 'Open PIN',
-    keywords: ['security', 'unlock', 'pin', 'password'],
-  },
-];
-
-function settingsPages(): SettingsPage[] {
-  // Each native page renders one section in the shared SettingsComponent.
-  return (['general', 'security'] as const).map(id => ({
-    id,
-    sections: [settingsSection({
-      id,
-      headingKey: id === 'general' ? 'General' : 'Security',
-      component: SettingsComponent,
-      settings: Object.fromEntries(settings.filter(entry => entry.page === id)
-        .map(entry => [entry.id, entry] as const)),
-    })],
-  }));
-}
-
 function inRange(value: string, min: number, max: number) {
   return /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
 }
@@ -91,10 +48,10 @@ function inRange(value: string, min: number, max: number) {
 @Component({
   standalone: true,
   selector: 'vault-settings',
-  imports: [SettingsSelectCardComponent, SelectComponent, SettingsSwitchComponent],
+  imports: [SettingsNavComponent, NativeSettingsSection, SettingsSelectCardComponent, SelectComponent, SettingsSwitchComponent],
   providers: [
-    { provide: I18nService, useValue: fieldMessages },
-    { provide: SETTINGS_STATE_PAGES, useFactory: settingsPages },
+    { provide: I18nService, useValue: settingsMessages },
+    { provide: SETTINGS_STATE_PAGES, useValue: SETTINGS_PAGES },
     SettingsStateService,
   ],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -110,12 +67,15 @@ export class SettingsComponent {
   readonly quickDraft = linkedSignal(() => this.quickCopy());
   readonly saved = output<Preferences & { quickCopy: boolean }>();
   readonly cancelled = output<void>();
-  readonly section = signal<Section>('all');
+  readonly section = signal<Section>(SETTINGS_PAGES[0].id);
   readonly selected = signal<SettingsSearchEntry | null>(null);
   readonly current = computed(() => this.selected()?.page ?? this.section());
   readonly query = signal('');
   readonly searching = computed(() => !this.selected() && !!this.query().trim());
-  readonly actions = new Map(settings.map(entry => [entry.id, entry.action] as const));
+  readonly actions = new Map([
+    ['lockMinutes', 'Open timeout'], ['pin', 'Open PIN'], ['pageSize', 'Open page size'],
+    ['showUsername', 'Open usernames'], ['quickCopy', 'Open quick copy'], ['confirmTrash', 'Open trash'],
+  ]);
   readonly pageSize = linkedSignal(() => String(this.prefs().pageSize));
   readonly showUsername = linkedSignal(() => this.prefs().showUsername);
   readonly presets = timeoutOptions;
@@ -138,6 +98,18 @@ export class SettingsComponent {
       ? searchSettings(entries, query, key => key)
       : entries.filter(entry => this.current() === 'all' || this.current() === entry.page)
         .map(entry => ({ entry, label: entry.labelKey }));
+  });
+
+  readonly sections = computed(() => {
+    const rows = this.results();
+    if (this.searching()) return rows.length ? [{ id: 'search', heading: '', rows }] : [];
+    const selection = this.selected();
+    return SETTINGS_PAGES.flatMap(page => page.sections.flatMap(section => {
+      const visible = rows.filter(({ entry }) =>
+        entry.page === page.id && section.settings[entry.id]?.id === entry.id);
+      const heading = section.headingKey + (selection ? ' · ' + selection.labelKey : '');
+      return visible.length ? [{ id: section.id, heading, rows: visible }] : [];
+    }));
   });
 
   readonly timeoutError = computed(() => inRange(this.lockMinutes(), 0, 1440) ? '' :

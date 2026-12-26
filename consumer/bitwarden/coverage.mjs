@@ -90,7 +90,7 @@ function scenarioMap() {
     'settings.timeout': partial(
       'Configure inactivity timeout and lock an offline profile or end a sample session.',
       'Unlock methods, policy-enforced timeouts and configurable timeout actions.',
-      [source('settings.ts', "id: 'lockMinutes'"), vault('this.timeout = setTimeout(')],
+      [source('upstream/settings/security/security-settings.sections.ts', "id: 'lockMinutes'"), vault('this.timeout = setTimeout(')],
       [logical("await input('Search settings',"), profile('const idle = ui.idle()')]),
     'tools.generator': partial(
       'Generate credentials from the vault or editor, including local plus-addresses and catch-all aliases, and apply the result.',
@@ -223,6 +223,12 @@ function scenarioMap() {
         server('PASS server list keeps sync and lock')],
       [gtk('click("Hide navigation")'), gtk('click("Show navigation")'), gtk('Verified X11 navigation right edge')]),
     'desktop.avatar': missing('Account avatar rendering and profile images.'),
+    'settings.default': partial(
+      'Open the first page from the upstream page registry and show Security first in the native navigation.',
+      'No browser Router, address history, rollout service or deep linking.',
+      [source('settings.ts', 'signal<Section>(SETTINGS_PAGES[0].id)'), source('settings-nav.ts', 'export class SettingsNavComponent')],
+      [logical('PASS Desktop settings default Security page and navigation order')],
+      [gtk('Verified default Security settings and native navigation')]),
     'settings.layout': partial(
       'Browse General and Security, search across sections and return to the previous results with the draft intact.',
       'Desktop sidebar, route navigation, breadcrumbs and deep links.',
@@ -409,7 +415,7 @@ function routeRules(byComponent) {
   add('/folders/:folderId', 'Vault', 'folders.filter');
   add('/send', 'Send');
   add('/settings', 'SettingsLayout');
-  add('/settings', null, 'routing.guard');
+  add('/settings', null, 'settings.default');
   add('/settings/security', 'SettingsPage', 'settings.timeout');
   add('/settings/general', 'SettingsPage', 'settings.display');
   add('/import', 'ImportShellDesktop');

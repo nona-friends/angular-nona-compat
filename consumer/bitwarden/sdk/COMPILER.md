@@ -149,7 +149,13 @@ and a zero process exit. Compare `control.log` with `sdk.log`. The first
 marker precedes execution of the bundled imports. Further markers distinguish
 fallback loading, initialization, settings construction, client creation,
 memory growth, generation and cleanup. The separate GTK job must
-pass native input and teardown before publishing a Desktop artifact.
+pass native input and teardown for acceptance. The CI build artifact
+includes matching sources and notices so that separate jobs can test
+the same executable. Its presence alone makes no runtime claim.
+
+The [first Desktop launch with the SDK](../../../REPORT.md#first-sdk-backed-desktop-elf)
+used the uninstrumented compiler at this pin. Compilation completed in
+974.30 seconds. The GTK driver stopped at the settings search field.
 
 ## Cross-compilation control
 

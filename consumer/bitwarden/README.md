@@ -70,6 +70,38 @@ The source compiler built the SDK probe and Desktop at an earlier
 [revision](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942).
 See [the report](../../REPORT.md) for the separate execution results.
 
+### Running the CI build
+
+The `desktop` job packages the ELF, corresponding source archives, notices,
+dependency lock, upstream revision list and SHA-256 checksums as
+`desktop-build-ubuntu-x64`. This is a build artifact. Check the results
+of the three GTK jobs for that same workflow run before relying on it.
+In a clean directory on Ubuntu 24.04 x86-64 with GTK 4.14 or later,
+extract the archive and run the following in a graphical session.
+
+```sh
+sha256sum -c SHA256SUMS
+chmod +x desktop
+./desktop
+```
+
+For X11 acceptance, each job verifies the same downloaded artifact.
+`sample` checks the disposable session, `offline` runs two processes
+against the same private directory, and `remote` uses a disposable
+loopback service. Each has a separate `desktop-gtk-<suite>` archive with
+library versions, timing, lifecycle markers and exit status. To reproduce
+one job from the repository root after extracting into `out/native` use
+the following and substitute `offline` or `remote` for `sample` as needed.
+
+```sh
+suite=sample
+(cd out/native && sha256sum -c SHA256SUMS && chmod +x desktop)
+mkdir -p "out/receipts-$suite"
+docker run --rm -v "$PWD/out/native/desktop:/native:ro" \
+  -v "$PWD/ci:/ci:ro" -v "$PWD/out/receipts-$suite:/receipts" \
+  ubuntu:24.04 bash /ci/bitwarden-desktop.sh "--$suite"
+```
+
 ### Checking the sign-in and export forms
 
 The separate `forms` job builds the [input test](form-host.ts) with the
@@ -522,7 +554,11 @@ fixture grants none. The action never copies the authenticator seed.
 
 ### Search and shortcuts
 
-In **Settings**, choose **General**, **Security** or **All settings**.
+**Settings** starts on **Security**, the first page in the pinned
+[page registry](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/settings-pages.ts).
+The [Desktop navigation template](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/settings-nav.component.html)
+lists **Security** and **General**. The native group adds **All settings**.
+Changing pages preserves the draft until **Save settings** or **Cancel**.
 Search spans both sections. Open a matching setting and use **Back to
 results** to return without losing your draft. Choose a timeout preset or
 enter a custom number of minutes. Zero disables the inactivity timer only.
@@ -641,8 +677,10 @@ null initializer under strict checking. The generated behavior is unchanged.
 The temporary copy of `engine/email-calculator.ts` also gains three
 type-only non-null assertions for named match groups. The build checks
 the number of sites. The pinned SDK supplies the random characters.
-The pinned `SettingsStateService` resolves a local General and Security
-catalogue injected through `SETTINGS_STATE_PAGES`. The build takes both
+The pinned `SettingsStateService` uses the original `SETTINGS_PAGES`
+through `SETTINGS_STATE_PAGES`. Each page imports a native subset of the
+sections. The navigation stays within the current window and skips the
+rollout service and Router. The build takes both
 the [Desktop settings card](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/shared/settings-select-card.component.ts)
 and its external HTML unchanged. Angular runs the card's required
 content query and effect. Named projection distributes the label and
@@ -760,7 +798,7 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 34 | 45 |
+| Route entries | 35 | 44 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 33 | 14 |
 | External route components | 11 | 8 |
@@ -789,11 +827,11 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Keyboard | Search focus, Escape, settings, generator, note creation, lock and saved login copy actions including a synthetic team code | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
-reopening in a fresh Angular instance. GTK acceptance requires the X11 job
+reopening in a fresh Angular instance. GTK acceptance requires the offline X11 job
 to create, configure PIN unlock, lock, reopen with PIN, lock again and
 reopen the same file with its password in a second ELF process,
 then export, restore and switch between profiles.
-A third process tests server registration, a personal note, a hidden
+The remote job tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It locks and
 signs in again to check both notes and the Send. It also imports a CSV
 note to the team and checks the owner and text across another login.

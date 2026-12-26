@@ -8,6 +8,8 @@ on:
       - 'test-gui.mjs'
       - 'tsconfig.base.json'
       - 'ci/bitwarden-desktop.*'
+      - 'ci/bitwarden-driver.test.py'
+      - 'ci/bitwarden_desktop_fields.py'
       - 'ci/bitwarden-hint.test.py'
       - 'ci/bitwarden-authenticator.test.py'
       - 'ci/bitwarden-device.test.py'
@@ -158,6 +160,7 @@ jobs:
       - name: Verify Desktop sources and record declared routes
         run: |
           mkdir -p out/bitwarden/receipts
+          python3 -B ci/bitwarden-driver.test.py
           node consumer/bitwarden/inventory.mjs out/upstream > out/bitwarden/receipts/inventory.json
       - name: Compile and test the installed consumer before ELF compilation
         shell: bash
@@ -197,11 +200,6 @@ jobs:
           cp out/bitwarden/desktop.js out/21/probe.js
           bash ci/bitwarden-desktop.build.sh 21 out/nona-v038
           cp out/21/probe out/bitwarden/desktop
-      - name: Exercise GTK with native input on X11
-        run: |
-          docker run --rm -v "$PWD/out/bitwarden/desktop:/native:ro" \
-            -v "$PWD/ci:/ci:ro" -v "$PWD/out/bitwarden/receipts:/receipts" \
-            ubuntu:24.04 bash /ci/bitwarden-desktop.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -232,7 +230,8 @@ jobs:
           sha256sum desktop *.tar.gz LICENSE*.txt THIRD_PARTY_NOTICES.md sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-vault-ubuntu-x64
+          name: desktop-build-ubuntu-x64
+          if-no-files-found: error
           path: |
             out/bitwarden/desktop
             out/bitwarden/*.tar.gz
@@ -242,3 +241,38 @@ jobs:
             out/bitwarden/consumer-lock.json
             out/bitwarden/upstream.json
             out/bitwarden/SHA256SUMS
+  gtk:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sample, offline, remote]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-ubuntu-x64
+          path: out/native
+      - name: Verify the compiled ELF and its corresponding sources
+        run: |
+          mkdir -p out/receipts
+          cd out/native
+          sha256sum -c SHA256SUMS
+          chmod +x desktop
+      - name: Exercise GTK with native input on X11
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          docker run --rm -v "$PWD/out/native/desktop:/native:ro" \
+            -v "$PWD/ci:/ci:ro" -v "$PWD/out/receipts:/receipts" \
+            ubuntu:24.04 bash /ci/bitwarden-desktop.sh "--$SUITE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-gtk-${{ matrix.suite }}
+          path: out/receipts/
+          if-no-files-found: error

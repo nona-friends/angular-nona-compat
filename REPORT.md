@@ -2,6 +2,40 @@
 
 ## Desktop vault on GTK
 
+### First SDK-backed Desktop ELF
+
+[Job 160673613595](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942/job/160673613595)
+built and launched Desktop with the SDK on PR head
+`ddf911c1197097ec9d4ad9c11b9f35694cede45f`, checkout
+`db81fa314feee332edd255c95459ff92717bdfb4`. The job **failed** during the
+first X11 scenario. The uninstrumented Nona 0.38.0 source compiler on
+Node 26.9.0 exited 0 after 974.30 seconds with 11369820 KiB peak RSS.
+
+| File | SHA-256 |
+| --- | --- |
+| AOT input, 33030409 bytes | `87aea7792d073c813ce9f03b3dcafe9a876644b08213fba368959eff2e6e35c9` |
+| Desktop ELF | `1ed6f78b44f4578b48fab4e193ee5993e9f8d8ace771929e3f14b61dabcd3562` |
+| [Evidence ZIP](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942/artifacts/17928444845) | `ab21251a23bc93be4d06edf67648e23b4e504ba3481c1c099a30e932a7d1b57a` |
+
+The downloaded ZIP matched the reported hash. The runtime container
+computed the same ELF hash as the compiler job. It ran Ubuntu 24.04
+x86-64 with GTK 4.14.5, Xvfb and AT-SPI. The driver checked the absence of
+Node, npm, Electron and common browsers. The ZIP includes `libraries.txt`
+from `ldd`, including libgtk-4.so.1, libglib-2.0.so.0 and libgdk_pixbuf-2.0.so.0.
+The executable itself was not uploaded by this failed job.
+
+GTK exposed a protected password control. The driver found a Cyrillic
+result, saved and located a sample note, created a synthetic profile,
+saved and located a private note, imported CSV and found the imported
+record with indexed search. The old driver's text allowlist rejected
+`Search settings` before it could check the result. The driver exited
+1 and cleanup interrupted the ELF with status 143. There was a ready
+marker only. This run proves neither normal shutdown nor PIN, reopening,
+export, server access or Wayland support. The new driver checks the
+field lists before compilation and runs three X11 suites independently.
+
+### Earlier sample without the SDK
+
 The initial sample session on [head 314bc57](https://github.com/nona-friends/angular-nona-compat/commit/314bc57a61bc20ee19d5bf4ec01c48827a63a905)
 passed [job 160592084685](https://github.com/nona-friends/angular-nona-compat/actions/runs/51941241598/job/160592084685)
 on the PR merge commit `f0df40e005405eb4cfcddb57da2af4436f3e3f00`.
@@ -190,6 +224,27 @@ The process and the fixture exited successfully. This probe has no SDK or UI.
 The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
+
+## Default settings page
+
+The original [page registry](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/settings-pages.ts)
+and [navigation template](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/settings-nav.component.html)
+compiled through the installed package on Angular 21.2.27. The Windows
+logical test opened Security first, checked the order of both pages and
+searched for a timeout from General. Switching sections preserved changes
+and Cancel discarded them. Reopening restored the initial page. The
+additional All settings button exposes both sections in one window.
+There is no Router, URL history or feature rollout service in this host.
+The focused offline SDK test passed PIN setup, automatic submission,
+replacement, removal, Unicode input, five rejected attempts, per-profile
+isolation and switching accounts. The fresh settings draft disables PIN
+changes when it contains other unsaved edits.
+
+The new partial entry is the default redirect under `/settings`.
+The inventory distinguishes that declaration from the layout, Security
+and General. It now counts 35 of 79 route entries, 33 of 47 Desktop
+components and 11 of 19 external targets as partial. The GTK checks for
+the new default are pending.
 
 ## Desktop navigation and layout
 

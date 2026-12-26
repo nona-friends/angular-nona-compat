@@ -34,6 +34,8 @@ export async function exercisePin(ui, alias, secret, itemName) {
     await ui.click('Unlock with PIN')
   }
   await ui.click('Settings')
+  assert.ok(ui.find('button', 'Configure PIN') && !ui.find('entry', 'Items per page'))
+  await ui.click('All settings')
   await ui.enter('Items per page', '2', 'entry')
   assert.equal(ui.find('button', 'Configure PIN')?.props.enabled, false)
   await ui.click('Cancel')

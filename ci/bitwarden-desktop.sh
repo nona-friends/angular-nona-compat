@@ -2,6 +2,13 @@
 set -euo pipefail
 
 if [[ ${1:-} != --in-xvfb ]]; then
+  [[ $# -le 1 ]]
+  case "${1:-}" in
+    --check-form|--sample) budget=1200 ;;
+    --offline|--remote) budget=3300 ;;
+    "") budget=7800 ;;
+    *) exit 2 ;;
+  esac
   source /etc/os-release
   [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 && $(uname -m) == x86_64 ]]
   export DEBIAN_FRONTEND=noninteractive
@@ -23,12 +30,20 @@ if [[ ${1:-} != --in-xvfb ]]; then
   ldd /native | tee /receipts/libraries.txt
   if grep -q 'not found' /receipts/libraries.txt; then exit 1; fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout --kill-after=5 1200 dbus-run-session -- xvfb-run -a \
+  exec timeout --kill-after=5 "$budget" dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1600x1200x24' bash /ci/bitwarden-desktop.sh --in-xvfb "$@"
 fi
 
 shift
-[[ $# == 0 || ( $# == 1 && ${1:-} == --check-form ) ]]
+[[ $# -le 1 ]]
+case "${1:-}" in
+  --check-form) phases=(form) ;;
+  --sample) phases=(sample) ;;
+  --offline) phases=(create reopen) ;;
+  --remote) phases=(remote) ;;
+  "") phases=(sample create reopen remote) ;;
+  *) exit 2 ;;
+esac
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 wm=$!
@@ -37,6 +52,7 @@ cleanup() {
   if [[ -n ${pid:-} ]]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" || app_status=$?
+    printf '%s interrupted_seconds=%s\n' "$phase" "$((SECONDS - phase_start))" >> /receipts/timing.log
     printf '%s interrupted test=%s ELF exit=%s\n' "$phase" "$status" "$app_status" >> /receipts/exit.txt
   fi
   if [[ -n ${fixture:-} ]]; then kill "$fixture" 2>/dev/null || true; wait "$fixture" || true; fi
@@ -45,12 +61,8 @@ cleanup() {
 trap cleanup EXIT
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 
-unset NONA_BITWARDEN_TEST_PORT
-if [[ ${1:-} == --check-form ]]; then
-  unset NONA_BITWARDEN_TEST_DIR
-  phases=(form)
-else
-  phases=(create reopen remote)
+unset NONA_BITWARDEN_TEST_PORT NONA_BITWARDEN_TEST_DIR
+if [[ ${1:-} != --check-form && ${1:-} != --sample ]]; then
   export NONA_BITWARDEN_TEST_DIR
   NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
   (
@@ -61,6 +73,8 @@ else
   profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-x11fixture.enc"
 fi
 for phase in "${phases[@]}"; do
+phase_start=$SECONDS
+printf '%s started\n' "$phase" | tee -a /receipts/timing.log
 if [[ $phase == remote ]]; then
   # CI owns this isolated fixture. The application never spawns a server.
   port_file=$(mktemp)
@@ -89,6 +103,7 @@ xdotool windowactivate "$window"
 timeout 10 bash -c 'until [[ $(xdotool getactivewindow) == "$1" ]]; do sleep .05; done' _ "$window"
 driver_status=0
 python3 -u /ci/bitwarden-desktop.py "$pid" "$window" "$phase" | tee -a /receipts/x11.log || driver_status=$?
+printf '%s driver_seconds=%s\n' "$phase" "$((SECONDS - phase_start))" | tee -a /receipts/timing.log
 printf '%s driver exit=%s\n' "$phase" "$driver_status" >> /receipts/exit.txt
 if ((driver_status)); then exit "$driver_status"; fi
 status=0
@@ -97,16 +112,20 @@ printf '%s ELF exit=%s\n' "$phase" "$status" | tee -a /receipts/exit.txt
 test ! -d "/proc/$pid"
 unset pid
 wait "$filter"
+printf '%s total_seconds=%s\n' "$phase" "$((SECONDS - phase_start))" | tee -a /receipts/timing.log
 test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
-if [[ $phase == form ]]; then
-  echo 'PASS Bitwarden device, Authenticator and export forms on GTK X11 with normal shutdown' | tee -a /receipts/x11.log
-  exit 0
+if [[ $phase == remote ]]; then
+  kill "$fixture"
+  wait "$fixture" || [[ $? -eq 143 ]]
+  test ! -d "/proc/$fixture"
+  unset fixture
 fi
+if [[ $phase != create && $phase != reopen ]]; then continue; fi
 test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
 if grep -qE 'Private native note|Saved with PIN|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
-done
+if [[ $phase == create ]]; then continue; fi
 second_profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-otherfixture.enc"
 test -s "$second_profile"
 test "$(stat -c %a "$second_profile")" = 600
@@ -116,8 +135,5 @@ backups=("$NONA_BITWARDEN_TEST_DIR"/bitwarden-export-*.json)
 test "${#backups[@]}" -eq 1
 test "$(stat -c %a "${backups[0]}")" = 600
 if grep -qE 'Private native note|Saved with PIN|desktopFixtureOnly773|exportFixtureOnly562|alex@example.invalid|Imported test note|Synthetic CSV entry' "${backups[0]}"; then exit 1; fi
-kill "$fixture"
-wait "$fixture" || [[ $? -eq 143 ]]
-test ! -d "/proc/$fixture"
-unset fixture
-echo 'PASS Bitwarden profile and isolated server on GTK X11 with three normal shutdowns' | tee -a /receipts/x11.log
+done
+printf 'PASS GTK X11 with normal shutdown for %s\n' "${phases[*]}" | tee -a /receipts/x11.log

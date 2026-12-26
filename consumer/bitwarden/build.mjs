@@ -59,6 +59,7 @@ for (const file of ['register-send-verification-email.request.ts', 'register-sta
   modules['libs/common/src/auth/models/request/registration/' + file] = 'upstream/registration/' + file
 }
 for (const file of ['definitions/setting-definition.ts', 'definitions/settings-state.service.ts',
+  'settings-pages.ts', 'settings-nav.component.html',
   'shared/settings-select-card.component.ts', 'shared/settings-select-card.component.html',
   'search/settings-search-entry.ts', 'search/search-settings.ts']) {
   modules['apps/desktop/src/app/accounts/settings/' + file] = 'upstream/settings/' + file

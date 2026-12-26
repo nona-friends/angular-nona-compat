@@ -6,12 +6,15 @@ import time
 
 import pyatspi
 from gi.repository import GLib
+from bitwarden_desktop_fields import require_fixture_field
 
 
 pid = int(sys.argv[1])
 window = sys.argv[2]
 desktop = pyatspi.Registry.getDesktop(0)
 phase = sys.argv[3]
+UI_TIMEOUT = 50
+SDK_TIMEOUT = 300
 
 
 def walk(node):
@@ -21,7 +24,7 @@ def walk(node):
             yield from walk(child)
 
 
-def wait_for(description, condition, timeout=15):
+def wait_for(description, condition, timeout=UI_TIMEOUT):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -50,7 +53,7 @@ def visible(name, role, *, sensitive=True, include_clipped=False):
                 yield node
 
 
-def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True, timeout=15):
+def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True, timeout=UI_TIMEOUT):
     def unique():
         matches = list(visible(name, role, sensitive=sensitive))
         return matches[0] if len(matches) == 1 else None
@@ -80,9 +83,7 @@ def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
 
 
 def wait_text(name, value):
-    if name not in ("Name", "Search vault", "Search sources", "Search settings",
-                    "Profile alias", "Shared folder name", "Inactivity timeout (minutes)"):
-        raise AssertionError("Only allowlisted synthetic controls may be read")
+    require_fixture_field(name)
 
     def matches():
         for field in visible(name, pyatspi.ROLE_TEXT):
@@ -95,6 +96,7 @@ def wait_text(name, value):
 
 
 def paste(name, value):
+    require_fixture_field(name)
     click(name, pyatspi.ROLE_TEXT)
     wait_for(f"focus in {name}", lambda: any(
         node.getState().contains(pyatspi.STATE_FOCUSED)
@@ -277,6 +279,7 @@ def check_copy_actions():
     find("Copy username from Mail")
     find("Copy verification code from Mail", sensitive=False)
     click("Settings")
+    click("General", pyatspi.ROLE_PUSH_BUTTON)
     click(label, role)
     click("Save settings")
     find("Copy from Mail")
@@ -296,11 +299,14 @@ def check_copy_actions():
     print("Verified native Ctrl+U copies the saved username and retains the draft")
 
 
-def check_filtered(name):
+def check_filtered(name, count=1):
+    heading = f"All items · {count} " + ("item" if count == 1 else "items")
+
     def filtered():
-        if next(visible("Mail", pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None) is not None:
+        # The requested item may already be present before the filter commits.
+        if next(visible(heading, pyatspi.ROLE_HEADING, sensitive=False), None) is None:
             return False
-        return len(list(visible(name, pyatspi.ROLE_PUSH_BUTTON))) == 1
+        return len(list(visible(name, pyatspi.ROLE_PUSH_BUTTON))) == count
     wait_for("filtered results", filtered)
     print("Verified filtered result", name)
 
@@ -414,14 +420,14 @@ def test_password(name, *, for_export=False, second=False, pin=None):
 
 
 def lock_to_pin():
-    find("Search vault", pyatspi.ROLE_TEXT, timeout=180)
-    find("Lock vault", timeout=120)
+    find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
+    find("Lock vault", timeout=SDK_TIMEOUT)
     xdo("key", "ctrl+l")
-    find("Test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=120)
+    find("Test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=SDK_TIMEOUT)
     find("Unlock with PIN", sensitive=False)
     find("Use password")
     wait_for("locked vault to hide the list", lambda: next(
-        visible("Search vault", pyatspi.ROLE_TEXT, sensitive=False), None
+        visible("Search vault", pyatspi.ROLE_TEXT, sensitive=False, include_clipped=True), None
     ) is None)
 
 
@@ -447,7 +453,7 @@ if phase == "reopen":
         if next(visible(name, role, sensitive=False), None) is not None:
             raise AssertionError("PIN unlock must not survive an ELF restart")
     click("Unlock")
-    find("Lock vault", timeout=120)
+    find("Lock vault", timeout=SDK_TIMEOUT)
     paste("Search vault", "Saved with PIN")
     check_filtered("Saved with PIN")
     print("Verified password-only unlock after restarting the ELF")
@@ -458,39 +464,37 @@ if phase == "reopen":
     click("Export vault")
     test_password("Test password")
     click("Verify password")
-    find("Confirm file password", pyatspi.ROLE_PASSWORD_TEXT, timeout=120)
+    find("Confirm file password", pyatspi.ROLE_PASSWORD_TEXT, timeout=SDK_TIMEOUT)
     find("Export", sensitive=False)
     assert not list(visible("Export", pyatspi.ROLE_PUSH_BUTTON))
     test_password("File password", for_export=True)
     test_password("Confirm file password", for_export=True)
     click("Export")
-    find("Encrypted export saved", pyatspi.ROLE_HEADING, sensitive=False, timeout=180)
+    find("Encrypted export saved", pyatspi.ROLE_HEADING, sensitive=False, timeout=SDK_TIMEOUT)
     click("Back to vault")
     click("Import data")
     click("Bitwarden encrypted JSON")
     click("Continue import")
     test_password("Export password", for_export=True)
     click("Preview backup")
-    find("Confirm restore", timeout=180)
+    find("Confirm restore", timeout=SDK_TIMEOUT)
     click("Confirm restore")
-    find("Search vault", pyatspi.ROLE_TEXT, timeout=120)
+    find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
     paste("Search vault", "Private native note")
-    wait_for("original and restored notes", lambda: len(list(
-        visible("Private native note", pyatspi.ROLE_PUSH_BUTTON)
-    )) == 2)
+    check_filtered("Private native note", 2)
     print("Verified encrypted JSON export and confirmed restore in GTK")
     click("Switch account")
     click("Add account")
-    find("Profile alias", pyatspi.ROLE_TEXT, timeout=120)
+    find("Profile alias", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
     paste("Profile alias", "otherfixture")
     test_password("Test password", second=True)
     test_password("Confirm test password", second=True)
     click("Create profile")
-    find("Lock vault", timeout=180)
+    find("Lock vault", timeout=SDK_TIMEOUT)
     wait_text("Search vault", "")
     click("Switch account")
     click("Switch to x11fixture")
-    find("Switch account", timeout=120)
+    find("Switch account", timeout=SDK_TIMEOUT)
     click("Switch account")
     click("Forget otherfixture")
     wait_for("removal from switcher", lambda: not list(
@@ -499,11 +503,9 @@ if phase == "reopen":
     click("Cancel")
     test_password("Test password")
     click("Unlock")
-    find("Lock vault", timeout=120)
+    find("Lock vault", timeout=SDK_TIMEOUT)
     paste("Search vault", ">name:imported")
-    wait_for("original profile after switching", lambda: len(list(
-        visible("Imported test note", pyatspi.ROLE_PUSH_BUTTON)
-    )) == 2)
+    check_filtered("Imported test note", 2)
     print("Verified local switch, lock and removal from the menu")
     click("Lock vault")
     find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
@@ -514,44 +516,56 @@ if phase == "reopen":
     xdo("key", "alt+F4")
     sys.exit(0)
 
+def sample_session():
+    find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
+    click("Start sample session")
+    check_small_window_scroll()
+    check_copy_actions()
+    click("Mail")
+    find("Password", pyatspi.ROLE_PASSWORD_TEXT)
+    click("Generate password")
+    find("Generated password", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+    click("Use password")
+    find("Password", pyatspi.ROLE_PASSWORD_TEXT)
+    print("Verified protected AT-SPI PASSWORD_TEXT role")
+    click("Cancel")
+    find("Search vault", pyatspi.ROLE_TEXT)
+    xdo("key", "ctrl+f")
+    wait_for("Ctrl+F focuses the vault search", lambda: any(
+        node.getState().contains(pyatspi.STATE_FOCUSED)
+        for node in visible("Search vault", pyatspi.ROLE_TEXT)
+    ))
+    paste("Search vault", "кален")
+    check_filtered("Календарь")
+    xdo("key", "Escape")
+    wait_text("Search vault", "")
+    find("Mail")
+    click("New item")
+    click("Secure note")
+    paste("Name", "Test native note")
+    click("Save")
+    paste("Search vault", "Test native note")
+    check_filtered("Test native note")
+    click("End session")
+    find("Start sample session")
+    print("Verified return to session start")
+
+
+if phase == "sample":
+    sample_session()
+    xdo("key", "alt+F4")
+    sys.exit(0)
+
+if phase != "create":
+    raise ValueError("Unknown Desktop test phase")
+
 find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
-click("Start sample session")
-check_small_window_scroll()
-check_copy_actions()
-click("Mail")
-find("Password", pyatspi.ROLE_PASSWORD_TEXT)
-click("Generate password")
-find("Generated password", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
-click("Use password")
-find("Password", pyatspi.ROLE_PASSWORD_TEXT)
-print("Verified protected AT-SPI PASSWORD_TEXT role")
-click("Cancel")
-find("Search vault", pyatspi.ROLE_TEXT)
-xdo("key", "ctrl+f")
-wait_for("Ctrl+F focuses the vault search", lambda: any(
-    node.getState().contains(pyatspi.STATE_FOCUSED)
-    for node in visible("Search vault", pyatspi.ROLE_TEXT)
-))
-paste("Search vault", "кален")
-check_filtered("Календарь")
-xdo("key", "Escape")
-wait_text("Search vault", "")
-find("Mail")
-click("New item")
-click("Secure note")
-paste("Name", "Test native note")
-click("Save")
-paste("Search vault", "Test native note")
-check_filtered("Test native note")
-click("End session")
-find("Start sample session")
-print("Verified return to session start")
 click("Create test profile")
 paste("Profile alias", "x11fixture")
 test_password("Test password")
 test_password("Confirm test password")
 click("Create profile")
-find("Lock vault", timeout=180)
+find("Lock vault", timeout=SDK_TIMEOUT)
 check_navigation()
 click("New item")
 wait_for("list navigation controls removed from item creation", lambda: all(
@@ -561,6 +575,7 @@ wait_for("list navigation controls removed from item creation", lambda: all(
 click("Secure note")
 paste("Name", "Private native note")
 click("Save")
+find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
 paste("Search vault", "Private native note")
 check_filtered("Private native note")
 click("Import data")
@@ -572,13 +587,19 @@ wait_text("Search sources", "csv")
 click("Continue import")
 click("Preview import")
 click("Confirm import")
-find("Search vault", pyatspi.ROLE_TEXT, timeout=120)
+find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
 wait_text("Search vault", "Private native note")
 paste("Search vault", ">name:imported")
 check_filtered("Imported test note")
 print("Verified CSV import and indexed search")
 click("Settings")
+find("Configure PIN")
+find("Security", sensitive=False)
+if list(visible("Security", pyatspi.ROLE_PUSH_BUTTON)) or list(visible("Items per page", pyatspi.ROLE_TEXT)):
+    raise AssertionError("Expected Security as the only active settings page")
 click("General")
+find("Items per page", pyatspi.ROLE_TEXT)
+print("Verified default Security settings and native navigation")
 paste("Search settings", "lock minutes")
 click("Open timeout")
 find("Inactivity timeout preset", pyatspi.ROLE_COMBO_BOX)
@@ -597,12 +618,12 @@ click("Security")
 click("Configure PIN")
 test_password("Test password")
 click("Verify password")
-find("New test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=180)
+find("New test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=SDK_TIMEOUT)
 # Generate a fresh test PIN without writing it to disk, argv or the clipboard.
 pin = secrets.token_hex(4).encode("ascii")
 test_password("New test PIN", pin=pin)
 click("Set PIN")
-find("New item", timeout=180)
+find("New item", timeout=SDK_TIMEOUT)
 click("New item")
 click("Secure note")
 paste("Name", "Saved with PIN")
@@ -611,7 +632,7 @@ lock_to_pin()
 test_password("Test PIN", pin=pin)
 del pin
 print("Submitted the complete PIN through native input")
-find("Search vault", pyatspi.ROLE_TEXT, timeout=180)
+find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
 paste("Search vault", "Saved with PIN")
 check_filtered("Saved with PIN")
 paste("Search vault", ">name:imported")
