@@ -62,6 +62,34 @@ This covers the synthetic service on Windows. There is no evidence here
 of multi-user sharing, external service compatibility or GTK execution
 of these flows.
 
+The [destination test](consumer/bitwarden/server-import.test.mjs) used
+the signed-in client's Angular AOT UI and the pinned import API classes.
+Personal and team CSV imports passed, including new and existing folder
+references, cancelling, returning to the selected file, resetting consent
+when changing a team or shared folder, and rechecking ownership after login.
+The fixture rejected an invalid last cipher, a foreign account or collection,
+invalid index pairs and attempts to add collection members. Subsequent
+counts showed no partially imported rows. The test transport checked
+that fixture markers were absent from outgoing writes.
+
+The first V2 JSON round trip failed because this SDK exported PBKDF2
+with 600,000 iterations while the reader accepted only the offline
+Argon2id envelope. The reader now accepts both exact configurations.
+With a shared folder selected, the rerun confirmed a partial personal
+export, rejected a changed iteration count and restored the eligible
+personal items without copying team records or duplicating folders.
+Removing the personal folder reference from the next sync response
+forced a lock. Signing in recovered the committed record with no replay.
+The Windows server test including cancellation and teardown exited 0.
+File inputs and outputs were in memory. GTK and actual Linux files
+remain separate hosted checks.
+
+The settings test navigated from General to a Security search result
+and back. It checked that a hidden invalid draft prevented saving,
+that changing a preset preserved custom minutes, and that Cancel and
+Save discarded or applied the draft respectively. The test used the
+logical GUI with Angular 21.2.27.
+
 The offline profile checks used 14 synthetic items. Three types are
 absent from the pinned SDK's JSON export format. The test required
 explicit consent to a partial export, reopened the result and restored

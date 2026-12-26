@@ -1,6 +1,6 @@
 <n-column [gap]="8">
   @if (!format()) {
-    <h2>Step 1 of 2 · Choose an import source</h2>
+    <h2>Step 1 of {{ remote() ? 3 : 2 }} · Choose an import source</h2>
     <p>Import synthetic files into {{ alias() }}. Only personal Bitwarden exports are supported.</p>
     <label for="import-search">Search sources</label>
     <input type="search" id="import-search" [value]="query()" (input)="query.set($any($event.target).value)" />
@@ -15,12 +15,12 @@
       <button type="button" [disabled]="busy()" (click)="cancelled.emit()">Cancel</button>
     </n-row>
   } @else {
-    <h2>Step 2 of 2 · Import to {{ alias() }}</h2>
+    <h2>Step 2 of {{ remote() ? 3 : 2 }} · Import to {{ alias() }}</h2>
     @if (preview()) {
       <p>{{ summary().join('   ') }}</p>
     }
     @if (format() === 'bitwardenjson') {
-      <vault-restore [files]="files()" [busy]="busy()" [preview]="preview()" (requested)="backup.emit($event)"
+      <vault-restore [files]="files()" [lastFile]="lastFile()" [busy]="busy()" [preview]="preview()" (requested)="backup.emit($event)"
         (confirmed)="confirmed.emit()" (cancelled)="cancelled.emit()" />
     } @else {
       <h3>Import Bitwarden CSV</h3>

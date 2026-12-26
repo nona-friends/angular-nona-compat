@@ -20,11 +20,34 @@ KINDS = ("login", "secureNote", "card", "identity", "sshKey", "bankAccount",
          "driversLicense", "passport")
 RESOURCE = re.compile(r"/api/(sends|ciphers|folders)(?:/([a-f0-9-]{36})(?:/(delete|restore|share|shared-folders_v2))?)?")
 COLLECTION = re.compile(r"/api/organizations/([a-f0-9-]{36})/collections(?:/([a-f0-9-]{36}))?")
+ORG_IMPORT = re.compile(r"/api/ciphers/import-organization\?organizationId=([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})")
+# CipherRequest fields for the five importable types, and the pinned clients'
+# LoginLinkedId, CardLinkedId and IdentityLinkedId (linked-id-type.enum.ts).
+IMPORT_DETAILS = {
+    "login": {"username", "password", "totp", "passwordRevisionDate", "autofillOnPageLoad",
+              "httpAuthenticationEnabled", "uri", "uris", "fido2Credentials"},
+    "secureNote": {"type"},
+    "card": {"cardholderName", "number", "brand", "expMonth", "expYear", "code"},
+    "identity": {"title", "firstName", "middleName", "lastName", "username", "company", "email",
+                 "phone", "ssn", "passportNumber", "licenseNumber", "address1", "address2", "address3",
+                 "city", "state", "postalCode", "country"},
+    "sshKey": {"privateKey", "publicKey", "keyFingerprint"},
+}
+IMPORT_LINKS = {"login": range(100, 102), "card": range(300, 306), "identity": range(400, 419)}
+IMPORT_FIELDS = {"encryptedFor", "encryptedByKeyId", "type", "organizationId", "name", "notes",
+                 "favorite", "reprompt", "key", "data", "fields", "passwordHistory", "attachments",
+                 "attachments2", "lastKnownRevisionDate", "archivedDate", *IMPORT_DETAILS}
 
 
 def require(condition):
     if not condition:
         raise ValueError()
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs))
+    return fields
 
 
 def opaque(value):
@@ -44,7 +67,7 @@ def sealed(value):
 def sealed_blob(value):
     # sdk-internal e5d44db, bitwarden-vault/src/cipher/blob/sealed.rs:
     # Cipher.data carries the serialized SealedCipherBlob, not a bare EncString.
-    blob = json.loads(opaque(value))
+    blob = json.loads(opaque(value), object_pairs_hook=unique_fields)
     require(isinstance(blob, dict) and set(blob) == {"format_version", "wrapped_cek", "envelope"})
     require(type(blob["format_version"]) is int and blob["format_version"] == 1)
     sealed(blob["wrapped_cek"])
@@ -298,6 +321,168 @@ def write_cipher(account, body, item_id, action):
     return 200, row
 
 
+def snapshot(account):
+    return {"object": "sync", "profile": account["profile"],
+            **{name: list(account[name].values()) for name in ("sends", "ciphers", "folders", "collections")}}
+
+
+def relationships(pairs, count, destinations):
+    # ImportCiphersRequest and ImportOrganizationCiphersRequest use zero-based
+    # KvpRequest indexes. Python would otherwise allow booleans and negative indexes.
+    require(isinstance(pairs, list) and len(pairs) <= count)
+    mapping = {}
+    for pair in pairs:
+        require(isinstance(pair, dict) and set(pair) == {"key", "value"})
+        key, value = pair["key"], pair["value"]
+        require(type(key) is int and 0 <= key < count and key not in mapping)
+        require(type(value) is int and 0 <= value < len(destinations))
+        mapping[key] = destinations[value]
+    return mapping
+
+
+def encrypted_payload(row):
+    # Ignore destination indexes and server metadata when rejecting a replay.
+    # Independently encrypted items may have identical plaintext names.
+    return json.dumps({key: row[key] for key in ("key", "data", "name", "notes", "fields",
+                       "passwordHistory", *KINDS) if key in row}, sort_keys=True, separators=(",", ":"))
+
+
+def import_date(value):
+    # Match the sync reader's timestamp format before accepting a new record.
+    require(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                         date(value), re.ASCII))
+
+
+def import_details(kind, details):
+    # cipher() validates encrypted strings and metadata types after this check.
+    require(isinstance(details, dict) and set(details) <= IMPORT_DETAILS[kind])
+    if kind == "secureNote":
+        require(details.get("type") == 0)
+    elif kind == "sshKey":
+        require(details.get("privateKey") is not None)
+    elif kind == "login":
+        if details.get("passwordRevisionDate") is not None:
+            import_date(details["passwordRevisionDate"])
+        uris = details.get("uris")
+        require(uris is None or isinstance(uris, list))
+        for entry in uris or []:
+            require(isinstance(entry, dict) and set(entry) <= {"uri", "uriChecksum", "match"})
+            require(entry.get("uri") is not None)
+            match = entry.get("match")
+            require(match is None or (type(match) is int and match in range(6)))
+        if details.get("uri") is not None:
+            require(uris and details["uri"] == uris[0]["uri"])
+
+
+def import_item(item, org_id, collections):
+    # Reject fields which a single-item edit could ignore, especially direct
+    # identifiers and unsupported attachments. Associations come from indexes.
+    require(set(item) <= IMPORT_FIELDS)
+    require(type(item["type"]) is int and 1 <= item["type"] <= len(IMPORT_DETAILS))
+    detail = KINDS[item["type"] - 1]
+    require(all(item.get(kind) is None for kind in IMPORT_DETAILS if kind != detail))
+    if "encryptedByKeyId" in item:
+        require(re.fullmatch(r"[0-9a-fA-F]+", opaque(item["encryptedByKeyId"])))
+    for field in ("lastKnownRevisionDate", "archivedDate"):
+        if item.get(field) is not None:
+            import_date(item[field])
+    for field in ("attachments", "attachments2"):
+        require(item.get(field) in (None, {}, []))
+    for field in ("fields", "passwordHistory"):
+        if item.get(field) is not None:
+            require(isinstance(item[field], list) and all(isinstance(v, dict) for v in item[field]))
+    for field in item.get("fields") or []:
+        require(set(field) <= {"name", "type", "value", "linkedId"})
+        require(type(field["type"]) is int and field["type"] in range(4))
+        link = field.get("linkedId")
+        if field["type"] == 3:
+            require(type(link) is int and link in IMPORT_LINKS.get(detail, ()))
+        else:
+            require(link is None)
+    for history in item.get("passwordHistory") or []:
+        require(set(history) == {"password", "lastUsedDate"})
+        require(history["password"] is not None)
+        import_date(history["lastUsedDate"])
+    if item.get("data") is not None:
+        require(item.get(detail) is None and item.get("name") is None and item.get("notes") is None)
+    else:
+        import_details(detail, item[detail])
+    now = timestamp()
+    row = cipher(item, {}, now, org_id, collections)
+    row.update(id=str(uuid.uuid4()), revisionDate=now)
+    return row
+
+
+def import_ciphers(account, body, org_id=None):
+    expected = {"ciphers", "folders", "folderRelationships"}
+    if org_id is not None:
+        expected.update(("collections", "collectionRelationships"))
+        if not owner_team(account, org_id):
+            return 403, {}
+    require(set(body) == expected)
+    items, folders = body["ciphers"], body["folders"]
+    require(isinstance(items, list) and 1 <= len(items) <= 1000)
+    require(isinstance(folders, list) and len(folders) <= 1000)
+    # Stage both tables privately. No existing record is modified, including
+    # existing folders whose names the importer may have encrypted afresh.
+    staged = {**account, "folders": account["folders"].copy(), "ciphers": account["ciphers"].copy()}
+    folder_ids = []
+    names = {row["name"] for row in account["folders"].values()}
+    for folder in folders:
+        require(isinstance(folder, dict) and set(folder) in ({"name"}, {"id", "name"}))
+        name = sealed(folder["name"])
+        if "id" in folder:
+            folder_id = folder["id"]
+            if folder_id not in account["folders"]:
+                return 403, {}
+        else:
+            require(name not in names)
+            names.add(name)
+            folder_id = str(uuid.uuid4())
+            require(folder_id not in staged["folders"])
+            staged["folders"][folder_id] = {"object": "folder", "id": folder_id, "name": name,
+                                            "revisionDate": timestamp()}
+        folder_ids.append(folder_id)
+    require(len(set(folder_ids)) == len(folder_ids))
+    personal = relationships(body["folderRelationships"], len(items), folder_ids)
+    shared = {}
+    if org_id is not None:
+        collections = body["collections"]
+        require(isinstance(collections, list) and len(collections) == 1)
+        collection = collections[0]
+        require(isinstance(collection, dict) and set(collection) <= {"id", "name", "groups", "users"})
+        require(collection.get("groups", []) == [] and collection.get("users", []) == [])
+        sealed(collection["name"])
+        target = account["collections"].get(collection["id"])
+        if not (target and target["organizationId"] == org_id and target["manage"] is True
+                and target["readOnly"] is False and target["hidePasswords"] is False
+                and target["hasEnabledAccessRule"] is False):
+            return 403, {}
+        shared = relationships(body["collectionRelationships"], len(items), [target["id"]])
+        require(len(shared) == len(items))
+
+    seen = {encrypted_payload(row) for row in account["ciphers"].values()}
+    for index, item in enumerate(items):
+        require(isinstance(item, dict) and "encryptedFor" in item)
+        if item.get("organizationId") != org_id or write_error(account, item, {}):
+            return 403, {}
+        row = import_item(item, org_id, [shared[index]] if org_id is not None else [])
+        payload = encrypted_payload(row)
+        require(payload not in seen)
+        seen.add(payload)
+        if index in personal:
+            row["folderId"] = personal[index]
+        require(row["id"] not in staged["ciphers"])
+        staged["ciphers"][row["id"]] = row
+
+    # The app reads a complete snapshot after a write. Do not commit a batch
+    # that would push that reply over the transport's 8 MiB limit.
+    if len(json.dumps(snapshot(staged), separators=(",", ":"))) > LIMIT:
+        return 413, {}
+    account.update(folders=staged["folders"], ciphers=staged["ciphers"])
+    return 200, {}
+
+
 def text_send(body, old):
     # Text Sends only. No recipients, external delivery, public links or file uploads.
     require(body["type"] == 0 and not body.get("file") and not body.get("data"))
@@ -361,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
             values = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=64)
             require(all(len(parts) == 1 for parts in values.values()))
             return {name: parts[0] for name, parts in values.items()}
-        body = json.loads(raw.decode())
+        body = json.loads(raw.decode(), object_pairs_hook=unique_fields)
         require(isinstance(body, dict))
         return body
 
@@ -392,9 +577,12 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/api/accounts/profile":
             return 200, account["profile"]
         if method == "GET" and path == "/api/sync?excludeDomains=true":
-            return 200, {"object": "sync", "profile": account["profile"],
-                         **{name: list(account[name].values())
-                            for name in ("sends", "ciphers", "folders", "collections")}}
+            return 200, snapshot(account)
+        if method == "POST" and path == "/api/ciphers/import":
+            return import_ciphers(account, self.change_body())
+        organization_import = ORG_IMPORT.fullmatch(path)
+        if method == "POST" and organization_import:
+            return import_ciphers(account, self.change_body(), organization_import[1])
         if method == "POST" and path == "/api/fixture/organizations":
             return create_team(account, self.change_body())
         collection = COLLECTION.fullmatch(path)

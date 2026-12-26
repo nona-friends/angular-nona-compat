@@ -8,7 +8,7 @@ import type { Folder, VaultItem } from './model.js';
 import { newId } from './sdk.js';
 import type { Preferences } from './settings.js';
 import { type ProfileStorage, validAlias } from './storage.js';
-import { canExport, verifyContents } from './protected-export.js';
+import { exportPersonal } from './protected-export.js';
 import { assertItemsFit } from './ui-limits.js';
 import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { validPin } from './pin-policy.js';
@@ -200,19 +200,7 @@ export class LocalProfile {
   async exportEncrypted(password: string, allowPartial = false) {
     if (!this.previous || this.disposed || password.length < 12) throw Error('Unavailable export');
     const data = this.contents(JSON.parse(this.previous).encrypted);
-    const active = data.items.filter(item => !item.deletedDate);
-    const eligible = active.filter(item => canExport(item.type));
-    if (!eligible.length || (!allowPartial && eligible.length !== active.length)) {
-      throw Error('Confirm excluded item types before exporting');
-    }
-    const exporter = this.client.exporters();
-    try {
-      const json = await exporter.export_vault(data.folders, eligible, { EncryptedJson: { password } });
-      // A successful SDK call can omit an unconvertible item. Check the
-      // encrypted output itself before creating any file.
-      verifyContents(json, password, eligible, data.folders);
-      return json;
-    } finally { exporter.free(); }
+    return exportPersonal(this.client, data.folders, data.items, password, allowPartial);
   }
 
   private async read(encrypted: string): Promise<VaultData> {

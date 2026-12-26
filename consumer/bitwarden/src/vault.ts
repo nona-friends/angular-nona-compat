@@ -32,6 +32,8 @@ import { MembershipComponent } from './membership.js';
 import { SharedFoldersComponent } from './shared-folders.js';
 import type { Assignment, SharedFolder, SharedCommand, Team } from './sharing.js';
 import { ImportShellComponent, type ImportFormat } from './import-shell.js';
+import { ImportDestinationComponent } from './import-destination.js';
+import type { ImportTarget } from './server-import.js';
 import { prepareBackup } from './backup-data.js';
 import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
@@ -47,7 +49,8 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
-    SendComponent, ImportShellComponent, SwitcherComponent, MembershipComponent, SharedFoldersComponent, PinGate],
+    SendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
+    SharedFoldersComponent, PinGate],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -69,17 +72,19 @@ export class VaultDesktop {
   readonly exported = signal('');
   readonly allowPartial = signal(false);
   readonly exportCounts = computed(() => {
-    let included = 0, excluded = 0, archived = 0;
+    let included = 0, excluded = 0, archived = 0, shared = 0;
     for (const item of this.items()) {
       if (item.deleted) continue;
+      if (item.organizationId) { shared++; continue; }
       if (!canExport(item.type)) { excluded++; continue; }
       included++;
       if (item.archived) archived++;
     }
-    return { included, excluded, archived };
+    return { included, excluded, archived, shared };
   });
   readonly files = signal<string[]>([]);
   readonly importFormat = signal<ImportFormat | null>(null);
+  readonly importFile = signal('');
   readonly preview = signal<ReturnType<typeof prepareCsv> | null>(null);
   private verifiedAction?: () => void;
   // SDK I/O must not hold Angular stability open. The locked scene has to
@@ -554,19 +559,20 @@ export class VaultDesktop {
     this.preview.set(null);
     this.files.set([]);
     this.importFormat.set(null);
+    this.importFile.set('');
     this.exported.set('');
     this.allowPartial.set(false);
     this.alert.set('');
   }
 
   openImport() {
-    if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent) return;
+    if (this.busy() || !this.profile || !this.storage?.persistent) return;
     this.clearTask();
     this.screen.set('import');
   }
 
   selectSource(format: ImportFormat) {
-    if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent ||
+    if (this.busy() || !this.profile || !this.storage?.persistent ||
         this.screen() !== 'import' || this.importFormat() ||
         (format !== 'bitwardencsv' && format !== 'bitwardenjson')) return;
     this.alert.set('');
@@ -577,14 +583,35 @@ export class VaultDesktop {
   }
 
   previewImport(file: string) {
-    if (!(this.profile instanceof LocalProfile) || !this.storage?.persistent || this.screen() !== 'import' ||
+    if (!this.profile || !this.storage?.persistent || this.screen() !== 'import' ||
         this.importFormat() !== 'bitwardencsv' || this.busy() || this.preview() || !this.files().includes(file)) return;
     this.alert.set('');
     try {
       this.preview.set(prepareCsv(this.storage.csv(file), this.folders()));
+      this.importFile.set(file);
     } catch {
       this.alert.set('Cannot import this CSV. Check file permissions, size, columns and item types.');
     }
+  }
+
+  backToFile() {
+    if (this.screen() !== 'import' || this.busy() || !(this.profile instanceof ServerAccount)) return;
+    this.preview.set(null);
+    this.alert.set('');
+  }
+
+  importToServer(target: ImportTarget) {
+    const profile = this.profile;
+    const preview = this.preview();
+    if (!(profile instanceof ServerAccount) || !preview || this.busy() ||
+        this.screen() !== 'import' || !this.importFormat()) return;
+    this.transact(async () => {
+      const data = await profile.importBatch(preview, target, this.prefs());
+      if (this.profile !== profile || this.destroyed) return;
+      this.install(data);
+      this.openShared({ ...target, organizationId: target.organizationId || (data.teams.length ? MY_VAULT : '') });
+      this.alert.set('Import complete. Added ' + preview.items.length + ' item(s) and ' + preview.folders.length + ' folder(s).');
+    }, 'Unable to confirm import. Sync and check the vault before retrying.');
   }
 
   importBackup() {
@@ -602,23 +629,24 @@ export class VaultDesktop {
 
   previewBackup({file, password}: {file: string; password: string}) {
     const storage = this.storage;
-    if (!(this.profile instanceof LocalProfile) || !storage?.persistent || !this.files().includes(file) ||
+    if (!this.profile || !storage?.persistent || !this.files().includes(file) ||
         this.screen() !== 'import' || this.importFormat() !== 'bitwardenjson' || this.busy() || this.preview()) return;
     this.transact(async () => {
       if (this.destroyed || this.profile === undefined || this.importFormat() !== 'bitwardenjson') return;
       const value = readProtectedExport(storage.backup(file), password);
       this.preview.set(prepareBackup(value, this.folders()));
+      this.importFile.set(file);
     }, 'Unable to open this export. Check the export password, file and supported format.');
   }
 
   openExport() {
-    if (this.profile instanceof LocalProfile && this.storage?.persistent) this.verify(() => this.screen.set('export'));
+    if (this.profile && this.storage?.persistent) this.verify(() => this.screen.set('export'));
   }
 
   exportBackup(password: string) {
     const profile = this.profile;
     const storage = this.storage;
-    if (!(profile instanceof LocalProfile) || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
+    if (!profile || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
     this.transact(async () => {
       const encrypted = await profile.exportEncrypted(password, this.allowPartial());
       if (this.destroyed || this.profile !== profile) return;
@@ -688,7 +716,11 @@ export class VaultDesktop {
       case 'start': break;
       case 'account': this.end(); break;
       case 'list': this.search(''); break;
-      case 'import': if (this.importFormat()) this.openImport(); else this.back(); break;
+      case 'import':
+        if (this.server() && this.preview()) this.backToFile();
+        else if (this.importFormat()) this.openImport();
+        else this.back();
+        break;
       case 'edit': break; // The editor handles its nested generator and tabs.
       default: this.back();
     }

@@ -1,6 +1,7 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, input, linkedSignal, output, signal } from '@angular/core';
 import { searchSettings } from './search-settings.js';
 import type { SettingsSearchEntry } from './settings-search-entry.js';
+import { SettingsSelectComponent, SettingsSwitchComponent } from './settings-controls.js';
 
 export interface Preferences {
   pageSize: number;
@@ -9,28 +10,43 @@ export interface Preferences {
   confirmTrash: boolean;
 }
 
-const settings: readonly SettingsSearchEntry[] = [
+type Section = 'all' | SettingsSearchEntry['page'];
+
+// Only the Desktop timeout presets represented by this client's minute setting.
+const timeoutOptions = [
+  { label: '1 minute', value: '1' },
+  { label: '5 minutes', value: '5' },
+  { label: '15 minutes', value: '15' },
+  { label: '30 minutes', value: '30' },
+  { label: '1 hour', value: '60' },
+  { label: '4 hours', value: '240' },
+  { label: 'No inactivity timer', value: '0' },
+  { label: 'Custom', value: 'custom' },
+] as const;
+type TimeoutPreset = typeof timeoutOptions[number]['value'];
+
+const settings: readonly (SettingsSearchEntry & { action: string })[] = [
   {
-    id: 'pageSize', page: 'general', labelKey: 'Items per page',
+    id: 'pageSize', page: 'general', labelKey: 'Items per page', action: 'Open page size',
     descriptionKey: 'Display 1 to 6 items in the vault list.',
     keywords: ['page size', 'rows', 'pagination'],
   },
   {
-    id: 'showUsername', page: 'general', labelKey: 'Show usernames',
+    id: 'showUsername', page: 'general', labelKey: 'Show usernames', action: 'Open usernames',
     keywords: ['display', 'email', 'login', 'vault list'],
   },
   {
-    id: 'lockMinutes', page: 'security', labelKey: 'Inactivity timeout (minutes)',
-    descriptionKey: 'Lock a profile or end a sample session after 1 to 1440 minutes. Set 0 to disable.',
-    keywords: ['lock', 'timeout', 'sign out', 'security'],
-  },
-  {
-    id: 'pin', page: 'security', labelKey: 'Unlock with PIN',
-    keywords: ['security', 'unlock', 'pin', 'password'],
-  },
-  {
-    id: 'confirmTrash', page: 'general', labelKey: 'Confirm before moving to trash',
+    id: 'confirmTrash', page: 'general', labelKey: 'Confirm before moving to trash', action: 'Open trash',
     keywords: ['delete', 'remove', 'confirmation'],
+  },
+  {
+    id: 'lockMinutes', page: 'security', labelKey: 'Inactivity timeout (minutes)', action: 'Open timeout',
+    descriptionKey: 'Lock a profile or end a sample session after 1 to 1440 minutes. Set 0 to disable.',
+    keywords: ['lock', 'timeout', 'sign out', 'security', 'never', 'custom'],
+  },
+  {
+    id: 'pin', page: 'security', labelKey: 'Unlock with PIN', action: 'Open PIN',
+    keywords: ['security', 'unlock', 'pin', 'password'],
   },
 ];
 
@@ -41,6 +57,7 @@ function inRange(value: string, min: number, max: number) {
 @Component({
   standalone: true,
   selector: 'vault-settings',
+  imports: [SettingsSelectComponent, SettingsSwitchComponent],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './settings.html',
 })
@@ -51,22 +68,34 @@ export class SettingsComponent {
   readonly pinAction = output<'setup' | 'remove'>();
   readonly saved = output<Preferences>();
   readonly cancelled = output<void>();
+  readonly section = signal<Section>('all');
+  readonly selected = signal<SettingsSearchEntry | null>(null);
+  readonly current = computed(() => this.selected()?.page ?? this.section());
   readonly query = signal('');
+  readonly searching = computed(() => !this.selected() && !!this.query().trim());
+  readonly actions = new Map(settings.map(entry => [entry.id, entry.action] as const));
   readonly pageSize = linkedSignal(() => String(this.prefs().pageSize));
   readonly showUsername = linkedSignal(() => this.prefs().showUsername);
-  readonly lockMinutes = linkedSignal(() => String(this.prefs().lockMinutes));
+  readonly presets = timeoutOptions;
+  readonly preset = linkedSignal<TimeoutPreset>(() => {
+    const minutes = String(this.prefs().lockMinutes);
+    return timeoutOptions.find(option => option.value === minutes)?.value ?? 'custom';
+  });
+  readonly customMinutes = linkedSignal(() => String(this.prefs().lockMinutes));
+  readonly lockMinutes = computed(() => this.preset() === 'custom' ? this.customMinutes() : this.preset());
   readonly confirmTrash = linkedSignal(() => this.prefs().confirmTrash);
   readonly dirty = computed(() => this.pageSize() !== String(this.prefs().pageSize) ||
     this.showUsername() !== this.prefs().showUsername || this.lockMinutes() !== String(this.prefs().lockMinutes) ||
     this.confirmTrash() !== this.prefs().confirmTrash);
 
   readonly results = computed(() => {
-    const query = this.query().trim();
+    const query = this.searching() ? this.query().trim() : '';
     const entries = settings.filter(entry => this.local() || entry.id !== 'pin');
-    // This client provides English labels directly as the translation keys.
+    // Search all accessible settings, even when opened from a single section.
     return query
       ? searchSettings(entries, query, key => key)
-      : entries.map(entry => ({ entry, label: entry.labelKey }));
+      : entries.filter(entry => this.current() === 'all' || this.current() === entry.page)
+        .map(entry => ({ entry, label: entry.labelKey }));
   });
 
   readonly error = computed(() => {
@@ -74,6 +103,21 @@ export class SettingsComponent {
     if (!inRange(this.lockMinutes(), 0, 1440)) return 'Enter a whole number of minutes from 0 to 1440.';
     return '';
   });
+
+  navigate(section: Section) {
+    this.section.set(section);
+    this.search('');
+  }
+
+  search(value: string) {
+    this.selected.set(null);
+    this.query.set(value);
+  }
+
+  editMinutes(value: string) {
+    this.customMinutes.set(value);
+    this.preset.set('custom');
+  }
 
   save() {
     if (this.error()) return;

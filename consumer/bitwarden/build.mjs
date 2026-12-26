@@ -25,12 +25,19 @@ const modules = {
   'libs/common/src/vault/enums/cipher-reprompt-type.ts': 'upstream/common/enums/cipher-reprompt-type.ts',
   'libs/common/src/vault/enums/linked-id-type.enum.ts': 'upstream/common/enums/linked-id-type.enum.ts',
   'libs/common/src/vault/types/union-of-values.ts': 'upstream/common/types/union-of-values.ts',
+  'libs/importer/src/services/import-api.service.ts': 'upstream/importer/services/import-api.service.ts',
+  // The service implements this contract only at type-check time. The original
+  // abstract class declares two function properties without initializers.
+  'libs/importer/src/services/import-api.service.abstraction.ts': 'upstream/importer/services/import-api.service.abstraction.d.ts',
   'libs/vault/src/utils/vault-filter-predicates.ts': 'upstream/vault/utils/vault-filter-predicates.ts',
   'libs/vault/src/pipes/credit-card-number.pipe.ts': 'upstream/vault/pipes/credit-card-number.pipe.ts',
   'libs/vault/src/directives/remount-on.directive.ts': 'upstream/vault/directives/remount-on.directive.ts',
   'libs/angular/src/platform/pipes/ellipsis.pipe.ts': 'upstream/angular/ellipsis.pipe.ts',
   'libs/angular/src/pipes/pluralize.pipe.ts': 'upstream/angular/pluralize.pipe.ts',
   'apps/desktop/src/app/accounts/settings/search/search-settings.ts': 'search-settings.ts',
+}
+for (const file of ['import-ciphers.request.ts', 'import-organization-ciphers.request.ts', 'kvp.request.ts']) {
+  modules['libs/common/src/models/request/' + file] = 'upstream/common/models/request/' + file
 }
 for (const file of ['enums/authentication-status.ts', 'account-switcher/default-account-switcher.service.ts',
   'account-switcher/account-switcher.service.ts', 'account-switcher/account-switcher-entries.type.ts',

@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseSends } from './send.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
+import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { SdkRequest, sdkFetch, testOrigin } from './sdk/http.js'
 
@@ -64,6 +65,28 @@ async function exercise(port) {
       if (init.body) {
         const body = await new Request(url, init).text()
         assert.ok(!body.includes(marker) && !body.includes(password), 'Sent a plaintext fixture')
+        if (path === '/api/ciphers/import' || path === '/api/ciphers/import-organization') {
+          const payload = JSON.parse(body)
+          const invalid = async (change, status = 400) => {
+            const bad = structuredClone(payload)
+            change(bad)
+            const rejected = await fetch(url, { ...init, body: JSON.stringify(bad) })
+            assert.equal(rejected.status, status)
+            await rejected.arrayBuffer()
+          }
+          // Change the last item so a partial commit would leave a detectable extra row.
+          await invalid(data => { data.ciphers.at(-1).key = 'invalid' })
+          await invalid(data => { data.ciphers[0].encryptedFor = crypto.randomUUID() }, 403)
+          if (payload.folderRelationships.length) {
+            await invalid(data => { data.folderRelationships[0].key = -1 })
+            await invalid(data => { data.folderRelationships[0].value = true })
+          }
+          if (payload.collections) {
+            await invalid(data => { data.collections[0].id = crypto.randomUUID() }, 403)
+            await invalid(data => { data.collectionRelationships = [] })
+            await invalid(data => { data.collections[0].users = [{}] })
+          }
+        }
       }
       if (denyUpdate && label === 'PUT /api/ciphers/:id') {
         denyUpdate = false
@@ -274,6 +297,8 @@ async function exercise(port) {
     locked()
     console.log('PASS rejected organization write before sync and token deadline both lock the vault')
     await signIn(password)
+    await exerciseServerImport({vault, click, enter, select, change, find, item, count, password, signIn, locked,
+      setFault: modify => { fault = modify }})
     paused = Promise.withResolvers()
     activate('button', 'Sync now', 'activate', {})
     await Promise.race([paused.promise, vault.settled().then(() => {

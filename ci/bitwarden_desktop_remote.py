@@ -10,11 +10,13 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     note_name = "GTK test note"
     folder_name = "GTK projects"
     team_note = "GTK team note"
+    imported_note = "Imported test note"
     send_name = "GTK test Send"
     # Only these synthetic, non-password controls may be read for equality.
     fixtures = {
         "Notes": "Synthetic GTK note body",
         "Team notes": "Synthetic GTK organization note body",
+        "CSV notes": "Synthetic CSV entry",
         "Send name": send_name,
         "Send text": "Synthetic GTK Send body",
     }
@@ -48,7 +50,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check_text(name, fixture)
 
-    def open_team_folder(*, create=False):
+    def open_team_folder(*, create=False, imported=False):
         click("Shared folders")
         if create:
             click("Create test team")
@@ -57,7 +59,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
             click("Add shared folder")
         ready("Folder · " + folder_name)
         find("Organization", pyatspi.ROLE_COMBO_BOX)
-        find("0 active" if create else "1 active", pyatspi.ROLE_LABEL, sensitive=False)
+        count = 0 if create else 2 if imported else 1
+        find(f"{count} active", pyatspi.ROLE_LABEL, sensitive=False)
         click("Folder · " + folder_name)
         find("Shared folder", pyatspi.ROLE_COMBO_BOX)
         wait_text("Search vault", "")
@@ -65,7 +68,10 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
             find("No matching items.", pyatspi.ROLE_LABEL, sensitive=False)
         else:
             ready(team_note)
-            ready("Assign collections")
+            if imported:
+                ready(imported_note)
+            else:
+                ready("Assign collections")
         # Opening a shared folder clears the search. The personal note
         # should still be absent even though it exists in the same account.
         wait_for("personal note excluded from shared folder", lambda: next(
@@ -78,8 +84,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
             visible("Send text", pyatspi.ROLE_TEXT, sensitive=False), None
         ) is None)
 
-    def hide_by_default():
-        label = "Hide text by default"
+    def click_toggle(label):
         roles = [pyatspi.ROLE_CHECK_BOX, pyatspi.ROLE_TOGGLE_BUTTON]
         if hasattr(pyatspi, "ROLE_SWITCH"):
             roles.append(pyatspi.ROLE_SWITCH)
@@ -90,8 +95,11 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
                     return role
             return None
 
-        role = wait_for("Send visibility control", toggle_role)
+        role = wait_for("enabled toggle " + label, toggle_role)
         click(label, role)
+
+    def hide_by_default():
+        click_toggle("Hide text by default")
         hidden()
 
     def check_send():
@@ -114,8 +122,24 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         find("Sign in", sensitive=False, timeout=timeout)
         wait_for("locked vault controls", lambda: all(
             next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None) is None
-            for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name)
+            for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
         ))
+
+    def sign_in():
+        test_password("Test password")
+        click("Sign in")
+        ready("Sync now")
+
+    def check_imported_note():
+        ready(imported_note)
+        find("Shared folder", pyatspi.ROLE_COMBO_BOX)
+        ready(team_note)
+        click(imported_note)
+        find("Owned by Test team 1", pyatspi.ROLE_LABEL, sensitive=False)
+        click("Show notes")
+        check_text("Notes", "CSV notes")
+        click("Cancel")
+        ready("Sync now")
 
     click("Register on test server")
     paste("Profile alias", "gtk-test")
@@ -163,9 +187,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     print("Verified team, shared folder and organization note creation in GTK")
     lock()
 
-    test_password("Test password")
-    click("Sign in")
-    ready("Sync now")
+    sign_in()
     find("Search vault", pyatspi.ROLE_TEXT, timeout=timeout)
     paste("Search vault", note_name)
     ready(note_name)
@@ -183,5 +205,25 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     ready("Send")
     click("Send")
     check_send()
+    # The same private CSV fixture is available throughout all three ELF runs.
+    # Enter the shared folder explicitly, then leave both destination selectors
+    # untouched so the test exercises the caller's selected organization and folder.
+    open_team_folder()
+    click("Import data")
+    click("Bitwarden CSV")
+    click("Continue import")
+    click("Preview import")
+    find("Import destination", pyatspi.ROLE_COMBO_BOX, timeout=timeout)
+    find("Shared folder", pyatspi.ROLE_COMBO_BOX)
+    if find("Confirm server import", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+        raise AssertionError("Organization import must require explicit consent")
+    click_toggle("Confirm sharing imported items")
+    click("Confirm server import")
+    check_imported_note()
+    lock()
+    sign_in()
+    open_team_folder(imported=True)
+    check_imported_note()
+    print("Verified shared CSV import, folder count, owner and note body after sign-in")
     lock()
     print("Verified secure note, hidden Send and final lock after signing in again")

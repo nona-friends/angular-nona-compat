@@ -150,7 +150,7 @@
             <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
             <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
           </n-row>
-          @if (alias() && !server() && storage?.persistent) {
+          @if (alias() && storage?.persistent) {
             <n-row [gap]="8">
               <button (click)="openImport()">Import data</button>
               <button (click)="openExport()">Export vault</button>
@@ -180,12 +180,23 @@
             (submitted)="confirmPassword($event.password)" (cancelled)="back()" />
         }
         @case ('import') {
-          <vault-import [alias]="alias()" [busy]="busy()" [format]="importFormat()" [files]="files()"
-            [preview]="preview()" [typeLabels]="typeLabels" (chosen)="selectSource($event)"
-            (csv)="previewImport($event)" (backup)="previewBackup($event)" (confirmed)="importBackup()"
-            (previous)="openImport()" (cancelled)="back()" />
+          @if (server() && preview() && importFormat()) {
+            <vault-destination [busy]="busy()" [teams]="teams()" [collections]="collections()"
+              [items]="preview()!.items" [folders]="preview()!.folders" [alias]="alias()"
+              [defaultOwner]="owner()" [defaultFolder]="sharedId()" [format]="importFormat()!"
+              (confirmed)="importToServer($event)" (previous)="backToFile()" (cancelled)="back()" />
+          } @else {
+            <vault-import [alias]="alias()" [busy]="busy()" [format]="importFormat()" [files]="files()"
+              [remote]="!!server()" [lastFile]="importFile()" [preview]="preview()" [typeLabels]="typeLabels"
+              (chosen)="selectSource($event)" (csv)="previewImport($event)" (backup)="previewBackup($event)"
+              (confirmed)="importBackup()" (previous)="openImport()" (cancelled)="back()" />
+          }
         }
         @case ('export') {
+          @if (server()) {
+            <h2>Export My vault</h2>
+            <p>All personal folders and supported personal items from the last sync. Excludes {{ exportCounts().shared }} shared items, regardless of your current view.</p>
+          }
           @if (exported()) {
             <h2>{{ exportCounts().excluded ? 'Partial encrypted export saved' : 'Encrypted export saved' }}</h2>
             <p>Included {{ exportCounts().included }} · Unsupported {{ exportCounts().excluded }} · Trash excluded</p>

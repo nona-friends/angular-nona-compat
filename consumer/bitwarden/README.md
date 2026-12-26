@@ -61,8 +61,8 @@ validates identifiers, permissions and folder references, then decrypts
 every record before replacing the displayed snapshot. **Sync now** fetches
 a full snapshot. Each successful write also reloads the snapshot. If the
 reply is lost, sync before another write to avoid duplicates. This mode
-has no offline cache, background refresh, key rotation, bulk changes or
-import and export. Settings here last only for the session.
+has no offline cache, background refresh, key rotation or bulk edits.
+Settings here last only for the session.
 
 ### Organizations on the isolated server
 
@@ -170,6 +170,10 @@ no passwords or user keys. Only one vault can be unlocked at a time.
 ### Export and restore synthetic data
 
 **Export vault** writes a password-protected personal JSON export.
+On the isolated server this reads the last complete synchronized snapshot.
+It requires the test account password first. Selecting a shared folder
+does not include team records. The export includes all personal folders
+and ignores the current search. Sync after any interrupted write.
 The [pinned SDK serializer](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-exporters/src/json.rs)
 supports logins, secure notes, cards, identities and SSH keys. It omits
 archive status. Trash is excluded. Bank accounts, passports and driver's
@@ -183,13 +187,15 @@ Choose **Import data**, **Bitwarden encrypted JSON**, then **Continue
 import**. The reader finds the resulting `bitwarden-export-<uuid>.json` files
 from the same private directory. The UUID must be lowercase. The owner
 and mode requirements above also apply to backups. Enter the export
-password and choose **Preview backup**. Confirming appends new items
-in a single profile save. Existing folder names are reused exactly.
+password and choose **Preview backup**. Offline, confirming appends new
+items in a single profile save. Existing folder names are reused exactly.
 Archived items return as active items. Repeating a restore creates
 duplicates. Cancel discards the preview.
 
-This path accepts the password-protected envelope and Argon2id settings
-produced by this SDK build. It follows the
+The reader accepts the two password-protected envelopes produced here.
+Offline exports use Argon2id with 32 MiB of memory, six iterations and
+parallelism four. The V2 test account uses PBKDF2 with 600,000 iterations.
+Other parameters are rejected. The reader follows the
 [pinned client key service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/legacy-crypto/src/services/default-key-generation.service.ts)
 using the SDK and `@noble/hashes` from the client lockfile. The reader
 rejects other envelopes, passkeys, shared items and unknown fields.
@@ -228,17 +234,45 @@ record receives a new ID, so repeated imports create duplicates. CSV custom
 fields have no type and become text. A malformed or unsupported row rejects
 the complete batch. An accepted batch is saved as a single profile change.
 
-Both readers use the same two-step flow. Search narrows the available
+Both readers use the same two-step flow offline. Search narrows the available
 source formats. A hidden selection cannot continue. **Back to sources**
 or Escape on step two clears the preview and password and retains the
 source selection. Confirming or cancelling returns to the original
 vault view with its search and folder filter. The selected folder filters
 the results only. The records use the folder paths in the file.
-The [Desktop destination service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/importer/src/services/default-import-destination.service.ts)
-adds a third step for other destinations. This port supports only the
-active personal profile.
+
+### Import to a test account or team
+
+Enable both the isolated server and the private test directory. After
+previewing a personal file, choose **My vault** or a test team and one
+managed shared folder. An open team folder supplies the initial choice.
+Review the destination and check **Confirm sharing imported items** to
+transfer ownership to the team. Changing either choice clears consent.
+**Back to file** discards the staged items and preserves the filename.
+No password is retained. **Cancel** leaves both vaults unchanged.
+
+**Confirm server import** uses the SDK to encrypt the batch. The pinned
+[ImportApiService](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/importer/src/services/import-api.service.ts)
+sends one personal or organization request to the isolated service.
+The server assigns new item IDs and stages all rows before committing.
+It validates structure and access. It cannot verify the encryption key
+or read names. Folder paths from the file stay personal even for shared
+items. Matching folders are reused. The app checks the owner, collection
+and personal folder of every imported item on full sync, then opens the
+destination. A lost response requires inspecting the vault before retrying.
+
+Only the signed-in account, up to 1,000 items and 1,000 referenced folders
+per batch are supported. The encrypted request and resulting sync snapshot
+must each fit 8 MiB. Multi-collection and cross-account imports are pending.
 
 ### Search and shortcuts
+
+In **Settings**, choose **General**, **Security** or **All settings**.
+Search spans both sections. Open a matching setting and use **Back to
+results** to return without losing your draft. Choose a timeout preset or
+enter a custom number of minutes. Zero disables the inactivity timer only.
+Changing sections preserves edits, including invalid values. Save is
+disabled until the whole draft is valid. Cancel discards changes.
 
 By default search matches all terms against item names, summaries, host
 names and ID prefixes. Prefix a query with `>` to use Lunr. For example,
@@ -298,9 +332,10 @@ remount directive, cipher enumeration, filter predicates, pluralization,
 ellipsis and card formatting pipes, custom field types and link IDs, the
 EFF word list, Send deletion presets, generator limits, import vendor and
 format tables, item type counts and Desktop settings search. The importer
-uses the client's format identifiers and extensions. The local
-`upstream/` declarations provide the two importer model type exports
-and the translation key type without loading the entire tools registry.
+uses the client's format identifiers, extensions, API service, both import
+request classes and index pairs. The local `upstream/` declarations provide
+type-only interfaces for these dependencies, including the subset of encrypted
+request fields used here, without loading the entire tools registry.
 The adapter supplies a vault view
 with numeric cipher types and the settings search entry interface.
 The native adapter supplies the profile UI, item editor and event handlers.
@@ -330,8 +365,8 @@ the SDK calls needed here. Nona provides the HTTP transport through
 `globalThis.fetch`. No browser globals are installed. Each request checks
 the explicit loopback port and method and path allowlist, rejects redirects
 and uses a 15-second timeout and an 8 MiB response bound. The client uses
-this transport for profile, full sync, folder removal, fixture team setup
-and collection administration. The SDK owns the other write requests.
+this transport for profile, full sync, folder removal, fixture team setup,
+collection administration and batch import. The SDK owns the other write requests.
 The fixture issues unique whole-second revisions to
 match the [SDK V2 edit serialization](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-vault/src/cipher/cipher.rs).
 
@@ -383,9 +418,9 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 16 | 63 |
-| Lazy routes within those entries | 2 | 1 |
-| Desktop components | 24 | 23 |
+| Route entries | 18 | 61 |
+| Lazy routes within those entries | 3 | 0 |
+| Desktop components | 29 | 18 |
 | External route components | 3 | 16 |
 
 The map describes functional overlap. The account switcher appears in
@@ -399,13 +434,13 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
-| Settings | Desktop search, validation and page size | Full security and device preferences |
+| Settings | Section navigation, cross-section search, validation, switches, timeout presets, custom minutes and page size | Routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys and automatic sync |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
-| Data exchange | Source search, back and return to original folder, verified partial export and staged restore of five personal types, CSV logins and notes | Full-fidelity backups, organization destinations, other formats, IPC and OS integrations |
+| Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
@@ -415,7 +450,8 @@ reopen the same file with its password in a second ELF process,
 then export, restore and switch between profiles.
 A third process tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It locks and
-signs in again to check both notes and the Send. Each launch requires
+signs in again to check both notes and the Send. It also imports a CSV
+note to the team and checks the owner and text across another login. Each launch requires
 normal teardown and exit 0.
 The Windows memory test injects synthetic CSV and backup file sources. It provides
 no evidence for Linux filesystem operations or actual GTK input.

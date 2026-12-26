@@ -15,6 +15,7 @@ const allowed = [
   /^GET \/api\/(?:accounts\/profile|sync\?excludeDomains=true)$/,
   /^POST \/api\/(?:sends|ciphers|folders)$/,
   /^POST \/api\/(?:fixture\/organizations|ciphers\/create)$/,
+  /^POST \/api\/ciphers\/(?:import|import-organization\?organizationId=[0-9a-f-]{36})$/,
   /^POST \/api\/organizations\/[a-f0-9-]{36}\/collections$/,
   /^(?:PUT|DELETE) \/api\/organizations\/[a-f0-9-]{36}\/collections\/[a-f0-9-]{36}$/,
   /^PUT \/api\/ciphers\/[a-f0-9-]{36}\/(?:share|shared-folders_v2)$/,
@@ -143,4 +144,17 @@ export async function writeCollection(origin, token, method, path, payload) {
     body: payload === undefined ? undefined : JSON.stringify(payload),
   }))
   if (!response.ok) throw Error('Unable to change the test organization')
+}
+
+export async function postImport(origin, token, path, payload) {
+  if (!origin || origin !== testOrigin() || !token ||
+      !/^\/ciphers\/(?:import|import-organization\?organizationId=[0-9a-f-]{36})$/.test(path)) {
+    throw Error('Invalid import target')
+  }
+  const body = JSON.stringify(payload)
+  if (new TextEncoder().encode(body).length > limit) throw Error('Import request too large')
+  const result = await sdkFetch(new SdkRequest(origin + '/api' + path, {
+    method: 'POST', headers: [['authorization', 'Bearer ' + token], ['content-type', 'application/json']], body,
+  }))
+  if (result.status !== 200) throw Error('Unable to confirm import')
 }

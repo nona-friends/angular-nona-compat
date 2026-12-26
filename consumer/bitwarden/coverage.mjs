@@ -18,6 +18,7 @@ const profile = anchor => link('consumer/bitwarden/profile.test.mjs', anchor);
 const pin = anchor => link('consumer/bitwarden/pin.test.mjs', anchor);
 const server = anchor => link('consumer/bitwarden/server.test.mjs', anchor);
 const sharing = anchor => link('consumer/bitwarden/sharing.test.mjs', anchor);
+const destination = anchor => link('consumer/bitwarden/server-import.test.mjs', anchor);
 const gtk = anchor => link('ci/bitwarden-desktop.py', anchor);
 const remoteGtk = anchor => link('ci/bitwarden_desktop_remote.py', anchor);
 
@@ -70,7 +71,7 @@ function scenarioMap() {
       [logical("await click('Test native note')")]),
     'settings.search': partial(
       'Search a local settings list with the upstream search function.',
-      'Desktop results navigation, localized settings catalogue and account restrictions.',
+      'Localized settings catalogue and account restrictions.',
       [source('settings.ts', '? searchSettings(')], [logical("await input('Search settings',")]),
     'settings.timeout': partial(
       'Configure inactivity timeout and lock an offline profile or end a sample session.',
@@ -85,13 +86,14 @@ function scenarioMap() {
       [gtk('click("Use password")')]),
     'tools.export': partial(
       'Export supported personal records to password-protected JSON with count and identity checks.',
-      'Other formats, organizations, archive status and the three item types omitted by the SDK.',
+      'Other formats, organization exports, archive status and the three item types omitted by the SDK.',
       [vault('  exportBackup('), source('profile.ts', 'async exportEncrypted('),
         source('protected-export.ts', 'export function verifyContents(')],
-      [profile("await ui.click('Save export')")], [gtk('click("Save export")')]),
+      [profile("await ui.click('Save export')"), destination("await click('Save export')")],
+      [gtk('click("Save export")')]),
     'import.csv': partial(
       'Preview and append synthetic CSV data or restore five types from an encrypted SDK export.',
-      'Other formats and KDF settings, vendor integrations, online import and route-specific validation.',
+      'Other formats and KDF settings, vendor integrations, production servers and route-specific validation.',
       [source('csv-import.ts', 'export function prepareCsv('), vault('  previewImport(file:'), vault('  importBackup()'),
         source('backup-data.ts', 'export function prepareBackup('), vault('  previewBackup(')],
       [link('consumer/bitwarden/csv.test.mjs', 'const { items, folders } = prepare('),
@@ -141,7 +143,12 @@ function scenarioMap() {
     'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
     'desktop.messaging': missing('Verify a native messaging connection.'),
     'desktop.navigation': missing('Desktop sidebar, account avatar and routed header.'),
-    'settings.layout': missing('Routed settings shell, sidebar, breadcrumbs and page selection.'),
+    'settings.layout': partial(
+      'Browse General and Security, search across sections and return to the previous results with the draft intact.',
+      'Desktop sidebar, route navigation, breadcrumbs and deep links.',
+      [source('settings.ts', '  navigate(section:')],
+      [logical("await click('Open timeout')"), logical("await click('Back to results')")],
+      [gtk('click("General")'), gtk('click("Security")')]),
     'settings.general': missing('Desktop appearance, startup, favicon and quick-copy options.'),
     'settings.unlock': partial(
       'Search, enroll, change or disable local PIN unlock behind a password prompt.',
@@ -149,10 +156,17 @@ function scenarioMap() {
       [vault("  pinSettings(action:"), source('settings.html', "@case ('pin')")],
       [pin("await configure('Change PIN', replacement)"), pin("await ui.click('Disable PIN')")],
       [gtk('click("Configure PIN")')]),
-    'settings.controls': missing('Desktop settings select cards, selects and switches.'),
+    'settings.controls': partial(
+      'Choose a preset timeout, restore a custom duration and change a boolean preference.',
+      'Native templates omit form cards, policy indicators and reactive forms integration.',
+      [source('settings-controls.ts', 'export class SettingsSelectComponent'),
+        source('settings-controls.ts', 'export class SettingsSwitchComponent')],
+      [logical("await timeout('Custom')"), logical("await dispatch(find('toggle', 'Show usernames')")],
+      [gtk('find("Inactivity timeout preset", pyatspi.ROLE_COMBO_BOX)')]),
+    'settings.card': missing('Desktop settings select card, projected control and validation.'),
     'import.shell': partial(
-      'Personal import with two steps, return to source selection, staged counts and return to the originating folder.',
-      'Routed shell, organization destinations, file progress and policy-dependent steps.',
+      'Two steps for offline profiles and a third destination step on the isolated server. Return to the source or file.',
+      'Routed shell, file progress and policy-dependent steps.',
       [source('import-shell.ts', 'export class ImportShellComponent'), vault('  openImport()')],
       [profile("await ui.click('Back to sources')"), profile('assert.equal(ui.client.instance.folderId(), originalFolder)')],
       [gtk('click("Back to sources")'), gtk('wait_text("Search vault", "Private native note")')]),
@@ -162,7 +176,16 @@ function scenarioMap() {
       [source('import-shell.ts', 'function formats()'), vault('  selectSource(format:')],
       [profile("await ui.enter('Search sources', 'no match'")],
       [gtk('paste("Search sources", "csv")'), gtk('click("Bitwarden encrypted JSON")')]),
-    'import.destination': missing('Choose an account, organization or collection for staged items.'),
+    'import.destination': partial(
+      'Import to the current test account or to a managed team folder with explicit sharing consent. Verify synced ownership and folders.',
+      'Other accounts, multi-collection import, delegated permissions, policy checks and production servers.',
+      [source('import-destination.ts', 'export class ImportDestinationComponent'), vault('  importToServer('),
+        source('server-import.ts', 'export async function prepareServerImport('), source('server.ts', 'async importBatch(')],
+      [destination("await click('Back to file')"), destination("await choose('Bitwarden encrypted JSON')"),
+        destination('assert.ok(vault.owner() === team && vault.sharedId() === folder)'),
+        destination('setFault(data => { delete data.ciphers.at(-1).folderId })')],
+      [remoteGtk('click_toggle("Confirm sharing imported items")'), remoteGtk('click("Confirm server import")'),
+        remoteGtk('open_team_folder(imported=True)')]),
     'vault.myItems': missing('Default user collections and organization My items.'),
     'vault.organization': partial(
       'Manage encrypted shared folders, browse and create team items and change collection assignments as owner.',
@@ -208,7 +231,8 @@ const groups = {
   'settings.timeout': ['SettingsDialog', 'SettingsPage', 'SessionTimeoutSettingsSection'],
   'settings.general': ['AppearanceSettingsSection', 'StartupSettingsSection', 'VaultDisplaySettingsSection'],
   'settings.layout': ['SettingsNav', 'SettingsLayout'],
-  'settings.controls': ['SettingsSelectCard', 'SettingsSelect', 'SettingsSwitch'],
+  'settings.controls': ['SettingsSelect', 'SettingsSwitch'],
+  'settings.card': ['SettingsSelectCard'],
   'settings.unlock': ['UnlockSettingsSection'],
   'routing.layout': ['AnonLayoutWrapper'],
   'auth.timeout': ['AuthenticationTimeout'],

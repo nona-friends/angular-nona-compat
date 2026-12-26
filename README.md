@@ -15,7 +15,8 @@ workspace imports, standalone library components, protected and multiline
 entries, and form submission. The pinned Bitwarden SDK handles offline
 profiles and optional V2 sessions with a disposable loopback fixture.
 In that fixture a single synthetic owner can create teams, manage encrypted
-shared folders and transfer a vault item to an organization.
+shared folders, transfer a vault item to an organization and import
+records into a selected vault. Personal exports exclude organization records.
 Use synthetic values only.
 
 For multi-library consumers, add `--workspace` to the build command.

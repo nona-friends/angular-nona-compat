@@ -1,4 +1,4 @@
-import { PureCrypto, type Kdf } from '@bitwarden/sdk-internal';
+import { PureCrypto, type Kdf, type PasswordManagerClient, type Cipher, type Folder } from '@bitwarden/sdk-internal';
 import { expand } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { CipherType } from '@bitwarden/common/vault/enums';
@@ -18,6 +18,26 @@ export function canExport(type: number) {
 
 function invalid(): never { throw Error('Cannot open the protected test export'); }
 
+export async function exportPersonal(client: PasswordManagerClient, folders: Folder[],
+    items: Cipher[], password: string, allowPartial: boolean) {
+  if (password.length < 12 || password.length > 4096) throw Error('Invalid export password');
+  // An organization item can have a personal folder. Select by ownership,
+  // independently of the current view, search and folder filters.
+  const active = items.filter(item => !item.organizationId && !item.deletedDate);
+  const eligible = active.filter(item => canExport(item.type));
+  if (!eligible.length || (!allowPartial && eligible.length !== active.length)) {
+    throw Error('Confirm excluded item types before exporting');
+  }
+  const exporter = client.exporters();
+  try {
+    const json = await exporter.export_vault(folders, eligible, { EncryptedJson: { password } });
+    // A successful SDK call can omit an unconvertible item. Check the
+    // encrypted output itself before creating any file.
+    verifyContents(json, password, eligible, folders);
+    return json;
+  } finally { exporter.free(); }
+}
+
 // Mirror the pinned clients' DefaultKeyGenerationService.deriveVaultExportKey
 // and BitwardenPasswordProtectedImporter for a supplied export password.
 // Limit this reader to the exact envelope and KDF settings produced here.
@@ -26,12 +46,19 @@ export function readProtectedExport(json: string, password: string): unknown {
   try {
     const row = JSON.parse(json);
     if (!row || Object.keys(row).some(name => !protectedFormat.has(name)) ||
-        row.encrypted !== true || row.passwordProtected !== true || row.kdfType !== 1 ||
-        row.kdfMemory !== 32 || row.kdfIterations !== 6 || row.kdfParallelism !== 4 ||
+        row.encrypted !== true || row.passwordProtected !== true ||
         typeof row.salt !== 'string' || !/^[A-Za-z0-9+/]{22}==$/.test(row.salt) ||
         typeof row.encKeyValidation_DO_NOT_EDIT !== 'string' || !row.encKeyValidation_DO_NOT_EDIT.startsWith('2.') ||
         typeof row.data !== 'string' || !row.data.startsWith('2.')) invalid();
-    const kdf: Kdf = { argon2id: { iterations: 6, memory: 32, parallelism: 4 } };
+    // Keep both the algorithm and its parameters bounded. The SDK exporter
+    // emits different envelopes for standalone and signed-in clients.
+    let kdf: Kdf;
+    if (row.kdfType === 1 && row.kdfMemory === 32 && row.kdfIterations === 6 && row.kdfParallelism === 4) {
+      kdf = { argon2id: { iterations: 6, memory: 32, parallelism: 4 } };
+    } else if (row.kdfType === 0 && row.kdfIterations === 600000 &&
+        row.kdfMemory === null && row.kdfParallelism === null) {
+      kdf = { pBKDF2: { iterations: 600000 } };
+    } else invalid();
     const passwordBytes = encoder.encode(password);
     const key = new Uint8Array(64);
     try {

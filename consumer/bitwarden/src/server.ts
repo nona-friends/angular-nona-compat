@@ -3,7 +3,7 @@ import {
   type CipherView, type CipherViewType, type Folder as SdkFolder, type FolderId,
   type LocalUserDataKeyState, type MasterPasswordUnlockData, type Send, type SendId,
   type SendView, type UserId,
-  type OrganizationId, type UnsignedSharedKey, type CollectionId,
+  type OrganizationId, type UnsignedSharedKey, type Collection, type CollectionId,
 } from '@bitwarden/sdk-internal';
 import { cancelRequests, deleteFolder, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import { toCipherView, fromCipherView } from './cipher-map.js';
@@ -12,6 +12,8 @@ import { SdkRepository, type VaultData } from './profile.js';
 import { checkAccountKeys, parseSync, type AccountV2 } from './remote-data.js';
 import { newId } from './sdk.js';
 import type { Submission } from './send.js';
+import { prepareServerImport, type ImportBatch, type ImportTarget } from './server-import.js';
+import { exportPersonal } from './protected-export.js';
 import type { Preferences } from './settings.js';
 import { validAlias } from './storage.js';
 import { assertItemsFit, assertSendsFit } from './ui-limits.js';
@@ -77,6 +79,7 @@ export class ServerAccount {
   private needsSync = false;
   private teams: Team[] = [];
   private collections: SharedFolder[] = [];
+  private collectionRows = new Map<string, Collection>();
   private organizationKeys = new Map<OrganizationId, UnsignedSharedKey>();
   private invalidMembership = false;
   get sessionRemaining() { return Math.max(0, this.expires - Date.now()); }
@@ -254,6 +257,7 @@ export class ServerAccount {
       replace(this.sends, rows.sends);
       this.teams = rows.teams;
       this.collections = collections;
+      this.collectionRows = new Map(rows.collections.map(row => [String(row.id), row] as const));
       this.organizationKeys = rows.organizationKeys;
       this.invalidMembership = false;
       this.needsSync = false;
@@ -275,6 +279,26 @@ export class ServerAccount {
       throw error;
     }
     return this.sync(prefs);
+  }
+
+  async exportEncrypted(password: string, allowPartial = false) {
+    this.access();
+    if (this.needsSync) throw Error('Sync before exporting');
+    const json = await exportPersonal(this.client, [...this.folders.records.values()],
+      [...this.ciphers.records.values()], password, allowPartial);
+    this.access();
+    return json;
+  }
+
+  async importBatch(batch: ImportBatch, target: ImportTarget, prefs: Preferences) {
+    this.access();
+    if (this.needsSync) throw Error('Sync required before retry');
+    const plan = await prepareServerImport(this.client, this.accountId, batch, target,
+      this.folders.records, this.collectionRows);
+    const data = await this.write(() => plan.send(this.origin, () => this.access()), prefs);
+    try { plan.verify(this.ciphers.records.values(), this.folders.records); }
+    catch (error) { this.invalidMembership = true; throw error; }
+    return data;
   }
 
   async save(previous: VaultData, next: VaultData) {
@@ -393,6 +417,7 @@ export class ServerAccount {
     this.account = undefined;
     this.teams = [];
     this.collections = [];
+    this.collectionRows.clear();
     this.organizationKeys.clear();
     this.sources = new WeakMap();
     cancelRequests();

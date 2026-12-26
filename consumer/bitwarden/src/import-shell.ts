@@ -36,6 +36,8 @@ const sources = formats();
 })
 export class ImportShellComponent {
   readonly alias = input.required<string>();
+  readonly remote = input(false);
+  readonly lastFile = input('');
   readonly busy = input.required<boolean>();
   readonly format = input.required<ImportFormat | null>();
   readonly files = input.required<string[]>();
@@ -47,7 +49,7 @@ export class ImportShellComponent {
   readonly confirmed = output<void>();
   readonly previous = output<void>();
   readonly cancelled = output<void>();
-  readonly file = linkedSignal(() => this.files()[0] ?? '');
+  readonly file = linkedSignal(() => this.files().includes(this.lastFile()) ? this.lastFile() : this.files()[0] ?? '');
   readonly selection = signal<ImportFormat | null>(null);
   readonly query = signal('');
   readonly matches = computed(() => {

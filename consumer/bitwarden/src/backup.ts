@@ -11,6 +11,7 @@ import type { Folder, VaultItem } from './model.js';
 })
 export class RestoreComponent {
   readonly files = input.required<string[]>();
+  readonly lastFile = input('');
   readonly busy = input.required<boolean>();
   readonly preview = input.required<{ items: VaultItem[]; folders: Folder[] } | null>();
   readonly requested = output<{ file: string; password: string }>();
@@ -20,8 +21,9 @@ export class RestoreComponent {
   readonly password = signal('');
 
   ngOnChanges(changes: SimpleChanges) {
-    if (changes['files'] && !this.files().includes(this.file())) {
-      this.select(this.files()[0] ?? '');
+    if (changes['files'] || changes['lastFile']) {
+      if (this.files().includes(this.lastFile())) this.select(this.lastFile());
+      else if (!this.files().includes(this.file())) this.select(this.files()[0] ?? '');
     }
     if (changes['preview']) this.password.set('');
   }
