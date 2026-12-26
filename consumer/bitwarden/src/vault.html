@@ -36,7 +36,13 @@
     } @else if (screen() === 'account') {
       <fieldset [disabled]="busy()">
         @if (recent().length) { <button (click)="openSwitcher()">Switch account</button> }
-        <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
+        @if (pinPrompt()) {
+          <vault-pin [alias]="alias()" [setup]="false" [remaining]="pinRemaining()" [busy]="busy()" [expectedLength]="pinLength()"
+            (submitted)="unlockWithPin($event)" (cancelled)="usePin(false)" />
+        } @else {
+          <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
+          @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
+        }
       </fieldset>
     } @else {
       <n-row [gap]="8">
@@ -207,7 +213,12 @@
             [archive]="scope() === 'Archive'" (changed)="applyBulk($event)" (cancelled)="back()" />
         }
         @case ('settings') {
-          <vault-settings [prefs]="prefs()" (saved)="savePreferences($event)" (cancelled)="back()" />
+          <vault-settings [prefs]="prefs()" [local]="!!alias() && !server()" [hasPin]="pinRemaining() > 0"
+            (pinAction)="pinSettings($event)" (saved)="savePreferences($event)" (cancelled)="back()" />
+        }
+        @case ('pin-setup') {
+          <vault-pin [alias]="alias()" [setup]="true" [remaining]="pinRemaining()" [busy]="busy()"
+            (submitted)="setPin($event)" (cancelled)="back()" />
         }
         @case ('folders') {
           <h2>Folders</h2>

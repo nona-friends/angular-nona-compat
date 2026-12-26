@@ -1,4 +1,5 @@
 """Exercise the visible GTK controls of the synthetic vault via X11 input."""
+import secrets
 import subprocess
 import sys
 import time
@@ -106,7 +107,7 @@ def check_filtered(name):
     print("Verified filtered result", name)
 
 
-def test_password(name, *, for_export=False, second=False):
+def test_password(name, *, for_export=False, second=False, pin=None):
     click(name, pyatspi.ROLE_PASSWORD_TEXT)
     wait_for("password focus", lambda: any(
         node.getState().contains(pyatspi.STATE_FOCUSED)
@@ -114,8 +115,23 @@ def test_password(name, *, for_export=False, second=False):
     ))
     # Synthetic input via stdin, never read a password control or put it on the clipboard.
     value = b"exportFixtureOnly562" if for_export else b"desktopFixtureOnly773"
+    if pin is not None:
+        value = pin
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
-                   input=b"otherFixtureOnly428" if second else value, check=True, timeout=8)
+                   input=b"otherFixtureOnly428" if second else value, check=True, timeout=8,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def lock_to_pin():
+    find("Search vault", pyatspi.ROLE_TEXT, timeout=180)
+    find("Lock vault", timeout=120)
+    xdo("key", "ctrl+l")
+    find("Test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=120)
+    find("Unlock with PIN", sensitive=False)
+    find("Use password")
+    wait_for("locked vault to hide the list", lambda: next(
+        visible("Search vault", pyatspi.ROLE_TEXT, sensitive=False), None
+    ) is None)
 
 
 if phase == "remote":
@@ -127,8 +143,18 @@ if phase == "remote":
 if phase == "reopen":
     click("x11fixture")
     test_password("Test password")
+    find("Unlock")
+    for name, role in (("Test PIN", pyatspi.ROLE_PASSWORD_TEXT),
+                       ("Test PIN", pyatspi.ROLE_TEXT),
+                       ("Use PIN", pyatspi.ROLE_PUSH_BUTTON),
+                       ("Unlock with PIN", pyatspi.ROLE_PUSH_BUTTON)):
+        if next(visible(name, role, sensitive=False), None) is not None:
+            raise AssertionError("PIN unlock must not survive an ELF restart")
     click("Unlock")
     find("Lock vault", timeout=120)
+    paste("Search vault", "Saved with PIN")
+    check_filtered("Saved with PIN")
+    print("Verified password-only unlock after restarting the ELF")
     paste("Search vault", "Private native note")
     check_filtered("Private native note")
     paste("Search vault", ">name:imported")
@@ -246,8 +272,29 @@ wait_text("Search vault", "Private native note")
 paste("Search vault", ">name:imported")
 check_filtered("Imported test note")
 print("Verified CSV import and indexed search")
-xdo("key", "ctrl+l")
-find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
-find("Back to profiles", timeout=120)
-print("Verified lock after saving a private note")
+click("Settings")
+click("Configure PIN")
+test_password("Test password")
+click("Verify password")
+find("New test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=180)
+# Generate a fresh test PIN without writing it to disk, argv or the clipboard.
+pin = secrets.token_hex(4).encode("ascii")
+test_password("New test PIN", pin=pin)
+click("Set PIN")
+find("New item", timeout=180)
+click("New item")
+click("Secure note")
+paste("Name", "Saved with PIN")
+click("Save")
+lock_to_pin()
+test_password("Test PIN", pin=pin)
+del pin
+print("Submitted the complete PIN through native input")
+find("Search vault", pyatspi.ROLE_TEXT, timeout=180)
+paste("Search vault", "Saved with PIN")
+check_filtered("Saved with PIN")
+paste("Search vault", ">name:imported")
+check_filtered("Imported test note")
+lock_to_pin()
+print("Verified PIN setup, Ctrl+L, unlock, imported note and final PIN lock")
 xdo("key", "alt+F4")

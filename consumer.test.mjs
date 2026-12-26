@@ -117,4 +117,57 @@ for (const title of ['Первый', 'Второй']) {
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
 assert.match(run(process.execPath, cli, directory, 1), /app\.html/)
+
+// Keep the GTK fixture and its ELF unchanged. Compile a separate external
+// template through the same installed CLI, with no browser or network globals.
+const probe = resolve(directory, 'submit-probe')
+await mkdir(probe)
+await writeFile(resolve(probe, 'main.ts'), `
+import { Component, signal } from '@angular/core';
+import { openNative } from 'angular-nona-compat';
+declare const testGui: Parameters<typeof openNative>[0];
+@Component({standalone: true, selector: 'submit-probe', templateUrl: './form.html'})
+class SubmitProbe {
+  submissions = signal(0);
+  clicks = 0;
+  event?: Event;
+  onForm = false;
+  submitted(event: Event, form: EventTarget) {
+    this.event = event;
+    this.onForm = event.target === form;
+    this.submissions.update(count => count + 1);
+  }
+}
+Object.assign(globalThis, { ready: openNative(testGui, SubmitProbe, 'submit-probe') });
+`)
+await writeFile(resolve(probe, 'form.html'), `
+  <form #form (submit)="submitted($event, form)" (click)="clicks = clicks + 1">
+    <input type="text" aria-label="Value" (input)="form.requestSubmit()" />
+    <button type="submit" (click)="clicks = clicks + 1">Submit</button>
+    <p>Submitted {{ submissions() }}</p>
+  </form>`)
+run(process.execPath, [cli[0], major, 'submit-probe', 'main.ts', 'submit.js'], directory)
+const {gui, all, close} = createTestGui()
+const sandbox = {testGui: gui, console, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
+runInNewContext(await readFile(resolve(directory, 'submit.js'), 'utf8'), sandbox)
+const app = await sandbox.ready
+assert.ok(app, 'AOT submit probe bootstrapped')
+try {
+  const field = all('entry')[0]
+  assert.equal(app.instance.submissions(), 0)
+  for (const expected of [1, 2]) {
+    field.events.get('input')({text: String(expected)})
+    await app.applied()
+    assert.equal(app.instance.submissions(), expected)
+    assert.equal(app.instance.event.type, 'submit')
+    assert.equal(app.instance.event.submitter, null)
+    assert.equal(app.instance.onForm, true)
+    assert.equal(app.instance.clicks, 0)
+    assert.equal(all('text')[0].props.text.trim(), 'Submitted ' + expected)
+  }
+} finally {
+  close()
+}
+assert.ok(app.app.destroyed)
+console.log('PASS installed AOT #form.requestSubmit() without a synthetic click')
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

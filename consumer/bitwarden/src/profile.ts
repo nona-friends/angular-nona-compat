@@ -1,7 +1,7 @@
 import {
-  ManagedSettingsClient, PasswordManagerClient, PublicKeyEncryptionAlgorithm, PureCrypto,
+  ManagedSettingsClient, PasswordManagerClient, PublicKeyEncryptionAlgorithm, PureCrypto, isEncryptionSettingsError,
   type Cipher, type EncString, type Folder as SdkFolder, type FolderId, type Kdf,
-  type LocalUserDataKeyState, type Repository, type UserId,
+  type LocalUserDataKeyState, type Repository, type UserId, type EnrollPinResponse,
 } from '@bitwarden/sdk-internal';
 import { fromCipherView, toCipherView } from './cipher-map.js';
 import type { Folder, VaultItem } from './model.js';
@@ -10,6 +10,23 @@ import type { Preferences } from './settings.js';
 import { type ProfileStorage, validAlias } from './storage.js';
 import { canExport, verifyContents } from './protected-export.js';
 import { assertItemsFit } from './ui-limits.js';
+import { UnlockMethod } from './upstream/unlock-method.enum.js';
+import { validPin } from './pin-policy.js';
+
+// Session-only SDK envelope. Never add it to Stored, Contents or user settings.
+export interface SessionPin {
+  alias: string;
+  profileId: string;
+  wrappedUserKey: EncString;
+  envelope: EnrollPinResponse['pinProtectedUserKeyEnvelope'];
+}
+
+export type ProfileCredential =
+  | { method: typeof UnlockMethod.MasterPassword; value: string }
+  | { method: typeof UnlockMethod.Pin; value: string; access: SessionPin };
+
+export class StalePin extends Error {}
+export class RejectedPin extends Error {}
 
 export interface VaultData {
   items: VaultItem[];
@@ -86,15 +103,16 @@ export class LocalProfile {
   private disposed = false;
   private constructor(readonly alias: string, private storage: ProfileStorage, private previous: string | null) {}
 
-  static async open(storage: ProfileStorage, alias: string, password: string, initial?: VaultData) {
-    if (!validAlias(alias) || !password || (initial && password.length < 12)) throw Error('Invalid test profile');
+  static async open(storage: ProfileStorage, alias: string, credential: ProfileCredential, initial?: VaultData) {
+    if (!validAlias(alias) || !credential.value || (initial &&
+      (credential.method !== UnlockMethod.MasterPassword || credential.value.length < 12))) throw Error('Invalid test profile');
     const previous = storage.read(alias);
     if (initial ? previous !== null : previous === null) throw Error('Unexpected profile state');
     const profile = new LocalProfile(alias, storage, previous);
     try {
       const record: Stored | null = previous === null ? null : JSON.parse(previous);
       if (!record && !initial) throw Error('Missing profile');
-      await profile.initialize(password, record);
+      await profile.initialize(credential, record);
       const data = initial ?? await profile.read(record!.encrypted);
       assertItemsFit(data.items, data.folders);
       if (initial) await profile.save(initial);
@@ -105,14 +123,15 @@ export class LocalProfile {
     }
   }
 
-  private async initialize(password: string, record: Stored | null) {
+  private async initialize(credential: ProfileCredential, record: Stored | null) {
     const suite = this.client.crypto_cipher_suite();
     const email = this.alias + '@example.invalid';
     try {
       const kdf = suite.default_kdf_for_new_account();
       if (!suite.is_kdf_compliant(kdf)) throw Error('Invalid SDK profile defaults');
-      this.header = record ? checkedHeader(record, kdf) : newHeader(email, password, kdf);
+      this.header = record ? checkedHeader(record, kdf) : newHeader(email, credential.value, kdf);
     } finally { suite.free(); }
+    if (credential.method === UnlockMethod.Pin && !this.accepts(credential.access)) throw new StalePin();
     if (record) await this.keys.setBulk(record.localKeys);
     const platform = this.client.platform();
     try {
@@ -130,9 +149,31 @@ export class LocalProfile {
       await crypto.initialize_user_crypto({
         userId: id as unknown as UserId, email, kdfParams: kdf,
         accountCryptographicState: { V1: { private_key: wrappedPrivateKey } },
-        method: { masterPasswordUnlock: { password,
-          master_password_unlock: { kdf, salt: email, masterKeyWrappedUserKey: wrappedUserKey } } },
+        method: credential.method === UnlockMethod.Pin
+          ? { pinEnvelope: { pin: credential.value, pin_protected_user_key_envelope: credential.access.envelope } }
+          : { masterPasswordUnlock: { password: credential.value,
+              master_password_unlock: { kdf, salt: email, masterKeyWrappedUserKey: wrappedUserKey } } },
       });
+    } catch (error) {
+      if (credential.method === UnlockMethod.Pin && isEncryptionSettingsError(error) && error.variant === 'WrongPin') {
+        throw new RejectedPin();
+      }
+      throw error;
+    } finally { crypto.free(); }
+  }
+
+  accepts(access: SessionPin) {
+    return !this.disposed && this.alias === access.alias && this.header.id === access.profileId &&
+      this.header.wrappedUserKey === access.wrappedUserKey;
+  }
+
+  enrollPin(pin: string): SessionPin {
+    if (this.disposed || !validPin(pin)) throw Error('Invalid PIN');
+    const crypto = this.client.crypto();
+    try {
+      const { pinProtectedUserKeyEnvelope } = crypto.enroll_pin(pin);
+      return { alias: this.alias, profileId: this.header.id, wrappedUserKey: this.header.wrappedUserKey,
+        envelope: pinProtectedUserKeyEnvelope };
     } finally { crypto.free(); }
   }
 

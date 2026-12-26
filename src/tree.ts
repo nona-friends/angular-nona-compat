@@ -141,7 +141,27 @@ export class TreeNode extends NativeEventTarget {
   }
   focusNative: (() => void) | null = null;
   focus() { if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name); this.focusNative(); }
+  submitNative: ((submitter: TreeNode | null) => void) | null = null;
+  requestSubmit(submitter: TreeNode | null = null) {
+    if (this.name !== 'form') return unsupported('requestSubmit on ' + this.name);
+    if (submitter !== null) {
+      if (!(submitter instanceof TreeNode) || !isSubmitter(submitter)) {
+        throw new TypeError('requestSubmit expects a submit button');
+      }
+      if (submitter.closest('form') !== this) throw Error('Submit button belongs to a different form');
+    }
+    if (this.isConnected && !this.disabled && !submitter?.disabled) this.submitNative?.(submitter);
+  }
   setCustomValidity(message: string) { this.properties.set('validationMessage', message); }
+}
+
+export function fieldType(node: TreeNode) {
+  return String(node.properties.get('type') ?? node.getAttribute('type') ?? '').toLowerCase();
+}
+
+export function isSubmitter(node: TreeNode) {
+  if (node.name === 'button') return fieldType(node) !== 'button' && fieldType(node) !== 'reset';
+  return ['input', 'n-input', 'n-button'].includes(node.name) && fieldType(node) === 'submit';
 }
 
 function unsupported(operation: string): never {
@@ -181,7 +201,22 @@ export class TreeRenderer implements Renderer2 {
   readonly document: NativeDocument;
   readonly data = Object.create(null);
   private readonly destroyedRoots = new Set<TreeNode>();
-  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) { this.document = new NativeDocument(host); }
+  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) {
+    this.document = new NativeDocument(host);
+    if (host.name === 'form') this.bindForm(host);
+  }
+  // Programmatic submission dispatches only a logical event. Never send a
+  // request, navigate, or synthesize a click. Ignore a recursive submission
+  // of the same form while its handler is running.
+  private bindForm(form: TreeNode) {
+    let submitting = false;
+    form.submitNative = submitter => {
+      if (submitting || form.ownerDocument !== this.document) return;
+      submitting = true;
+      try { this.emit(form, 'submit', {submitter}); }
+      finally { submitting = false; this.changed(); }
+    };
+  }
   // This renderer is shared by every component. Angular calls destroy() per component.
   destroy() {}
   destroyNode(node: TreeNode) {
@@ -202,6 +237,7 @@ export class TreeRenderer implements Renderer2 {
     node.parent = null;
     node.ownerDocument = null;
     node.focusNative = null;
+    node.submitNative = null;
     if (node.name === 'select') node.clearSelectionReference();
     if (this.document.activeElement === node) this.document.activeElement = null;
     node.listeners.clear();
@@ -220,7 +256,10 @@ export class TreeRenderer implements Renderer2 {
   }
   createElement(name: string, namespace?: string | null) {
     if (namespace) unsupported('element namespace ' + namespace);
-    const node = new TreeNode('element', name); node.ownerDocument = this.document; return node;
+    const node = new TreeNode('element', name);
+    node.ownerDocument = this.document;
+    if (name === 'form') this.bindForm(node);
+    return node;
   }
   createText(value: string) { return new TreeNode('text', '', value); }
   createComment(value: string) { return new TreeNode('comment', '', value); }

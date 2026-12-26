@@ -16,6 +16,7 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 }
 
 const modules = {
+  'libs/unlock/src/unlock-method.enum.ts': 'upstream/unlock-method.enum.ts',
   'libs/common/src/vault/enums/cipher-type.ts': 'upstream/common/cipher-type.ts',
   'libs/common/src/platform/misc/wordlist.ts': 'upstream/common/wordlist.ts',
   'libs/common/src/tools/models/send-deletion-date-preset.ts': 'upstream/common/send-deletion-date-preset.ts',

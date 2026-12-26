@@ -1,4 +1,4 @@
-import type { TreeNode, TreeRenderer } from './tree.js';
+import { fieldType, isSubmitter, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
 export interface NativeElement {
@@ -69,9 +69,6 @@ function text(node: TreeNode): string {
 }
 function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
-}
-function fieldType(node: TreeNode) {
-  return String(property(node, 'type') ?? '').toLowerCase();
 }
 function isInline(node: TreeNode): boolean {
   return node.kind !== 'element' || (inline.has(node.name) && node.children.every(isInline));
@@ -194,11 +191,6 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
     align: 'stretch'};
 }
 
-function isSubmitter(node: TreeNode) {
-  if (node.name === 'button') return fieldType(node) !== 'button' && fieldType(node) !== 'reset';
-  return ['input', 'n-input', 'n-button'].includes(node.name) && fieldType(node) === 'submit';
-}
-
 export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private closed = false;
@@ -215,7 +207,7 @@ export class Scene {
     const click = this.renderer.dispatch(node, 'click');
     const form = node.closest('form');
     if (!this.closed && !click.defaultPrevented && form && form.isConnected && !node.disabled && isSubmitter(node)) {
-      this.renderer.emit(form, 'submit', {submitter: node});
+      form.requestSubmit(node);
     }
     this.request();
   }
@@ -239,7 +231,7 @@ export class Scene {
     visit(form);
     if (submitter) this.activateButton(submitter);
     else if (fields === 1) {
-      this.renderer.emit(form, 'submit', {submitter: null});
+      form.requestSubmit();
       this.request();
     }
   }

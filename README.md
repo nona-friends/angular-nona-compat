@@ -34,6 +34,14 @@ the native heading role. Use separate Angular branches to switch an entry
 between masked and visible states. Single-line readonly fields are disabled.
 Multiline fields use the native text view's editable flag.
 
+An Angular template can call `form.requestSubmit()` on a connected
+`<form #form (submit)="...">`. It dispatches a single logical submit
+event with a null submitter. Supplying a submit button from that form
+sets `$event.submitter`. Disabled buttons, detached forms and recursive
+submissions are ignored. There is no synthetic click, browser validation,
+navigation or network action. The application handles validation and
+persistence. The same dispatch path handles GTK activation and Enter.
+
 For a single `select`, bind `[value]` or `[selectedIndex]` and read
 `$any($event.target).value` on `(change)`. Direct `option` children can
 come from `@for`. Disabled choices are omitted. With more than 256 enabled

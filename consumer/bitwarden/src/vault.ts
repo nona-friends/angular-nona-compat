@@ -13,7 +13,10 @@ import { ItemEditorComponent } from './editor.js';
 import { BulkComponent, type BulkChange, changeItems } from './bulk.js';
 import { SettingsComponent, type Preferences } from './settings.js';
 import { ProfileStorage } from './storage.js';
-import { LocalProfile, type VaultData } from './profile.js';
+import { LocalProfile, RejectedPin, StalePin, type VaultData, type ProfileCredential, type SessionPin } from './profile.js';
+import { pinLength } from './pin-policy.js';
+import { PinGate } from './pin-gate.js';
+import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { AccountGate, type Credentials } from './account.js';
 import { SwitcherComponent } from './switcher.js';
 import { profileMenu } from './session-profiles.js';
@@ -34,7 +37,7 @@ import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'shared' | 'membership';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'shared' | 'membership' | 'pin-setup';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -44,7 +47,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
-    SendComponent, ImportShellComponent, SwitcherComponent, MembershipComponent, SharedFoldersComponent],
+    SendComponent, ImportShellComponent, SwitcherComponent, MembershipComponent, SharedFoldersComponent, PinGate],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -55,6 +58,10 @@ export class VaultDesktop {
   readonly alias = signal('');
   readonly accounts = signal<string[]>([]);
   readonly recent = signal<string[]>([]);
+  private readonly pins = new Map<string, { access: SessionPin; remaining: number; length: number }>();
+  pinLength() { return this.pins.get(this.alias())?.length ?? 0; }
+  readonly pinRemaining = signal(0);
+  readonly pinPrompt = signal(false);
   readonly switchMenu = signal<ReturnType<typeof profileMenu> | null>(null);
   readonly alert = signal('');
   readonly interruptedWrite = signal(false);
@@ -183,6 +190,8 @@ export class VaultDesktop {
   choose(alias: string, server: 'register' | 'login' | null = null) {
     this.server.set(server);
     this.alias.set(alias);
+    this.pinRemaining.set(server ? 0 : this.pins.get(alias)?.remaining ?? 0);
+    this.pinPrompt.set(this.pinRemaining() > 0);
     this.alert.set('');
     this.screen.set('account');
   }
@@ -208,6 +217,7 @@ export class VaultDesktop {
   forgetProfile(alias: string) {
     if (this.busy() || !this.switchMenu()?.inactive.some(entry => entry.id === alias)) return;
     this.recent.update(ids => ids.filter(id => id !== alias));
+    this.pins.delete(alias);
     this.openSwitcher();
   }
 
@@ -236,19 +246,66 @@ export class VaultDesktop {
         'Sign-in failed. Check the test password, account and isolated service.');
       return;
     }
+    if (this.pinPrompt() || (this.alias() && this.alias() !== request.alias)) return;
+    this.openLocal(request.alias, { method: UnlockMethod.MasterPassword, value: request.password });
+  }
+
+  usePin(enabled: boolean) {
+    if (this.screen() !== 'account' || this.busy() || this.server() || !this.pins.has(this.alias())) return;
+    this.pinPrompt.set(enabled);
+    this.alert.set('');
+  }
+
+  unlockWithPin(pin: string) {
+    const alias = this.alias();
+    const entry = this.pins.get(alias);
+    if (!pin || !entry?.remaining || !this.pinPrompt() || this.screen() !== 'account' ||
+        this.busy() || this.switchMenu() || this.server()) return;
+    this.openLocal(alias, { method: UnlockMethod.Pin, value: pin, access: entry.access });
+  }
+
+  private openLocal(alias: string, credential: ProfileCredential) {
     const storage = this.storage;
     if (!storage) return;
-    if (!this.recent().includes(request.alias) && !profileMenu(this.recent(), '', false).canAddAccount) {
+    if (!this.recent().includes(alias) && !profileMenu(this.recent(), '', false).canAddAccount) {
       this.alert.set('Account limit reached. Use Switch account to forget an inactive profile first.');
       return;
     }
     const create = !this.alias();
     this.transact(async () => {
       const initial = create ? { ...sampleVault(), prefs: defaults } : undefined;
-      const { profile, data } = await LocalProfile.open(storage, request.alias, request.password, initial);
+      let opened: Awaited<ReturnType<typeof LocalProfile.open>>;
+      try { opened = await LocalProfile.open(storage, alias, credential, initial); }
+      catch (error) {
+        const entry = this.pins.get(alias);
+        if (credential.method !== UnlockMethod.Pin || !entry || this.destroyed) throw error;
+        if (error instanceof StalePin) {
+          this.pins.delete(alias);
+          this.choose(alias);
+          this.alert.set('The profile has changed. Use its password.');
+          return;
+        }
+        if (!(error instanceof RejectedPin)) throw error;
+        this.pinRemaining.set(--entry.remaining);
+        if (!entry.remaining) {
+          this.pins.delete(alias);
+          this.recent.update(ids => ids.filter(id => id !== alias));
+          this.end();
+          this.alert.set('PIN attempts exhausted. Select the local profile and enter its password.');
+        } else this.alert.set('Unable to unlock with this PIN.');
+        return;
+      }
+      const { profile, data } = opened;
       if (this.destroyed) { profile.dispose(); return; }
       this.profile = profile;
       this.alias.set(profile.alias);
+      this.pinPrompt.set(false);
+      const entry = this.pins.get(alias);
+      if (entry) {
+        if (profile.accepts(entry.access)) entry.remaining = 5;
+        else this.pins.delete(alias);
+      }
+      this.pinRemaining.set(this.pins.get(alias)?.remaining ?? 0);
       this.recent.update(ids => [profile.alias, ...ids.filter(id => id !== profile.alias)]);
       if (create) this.accounts.update(names => [...names, profile.alias].sort());
       this.install(data);
@@ -352,6 +409,29 @@ export class VaultDesktop {
     this.screen.set('verify');
   }
 
+  pinSettings(action: 'setup' | 'remove') {
+    if (!(this.profile instanceof LocalProfile) || this.screen() !== 'settings') return;
+    this.verify(() => {
+      if (action === 'setup') this.screen.set('pin-setup');
+      else {
+        this.pins.delete(this.alias());
+        this.pinRemaining.set(0);
+        this.alert.set('PIN disabled. Enter your profile password after locking.');
+      }
+    });
+  }
+
+  setPin(pin: string) {
+    if (!(this.profile instanceof LocalProfile) || this.screen() !== 'pin-setup' || this.busy()) return;
+    try {
+      const access = this.profile.enrollPin(pin);
+      this.pins.set(this.alias(), {access, remaining: 5, length: pinLength(pin)});
+      this.pinRemaining.set(5);
+      this.back();
+      this.alert.set('PIN enabled until you close the app.');
+    } catch { this.alert.set('Unable to set this PIN.'); }
+  }
+
   confirmPassword(password: string) {
     const action = this.verifiedAction;
     if (!this.profile || !action || this.screen() !== 'verify' || this.busy()) return;
@@ -446,6 +526,8 @@ export class VaultDesktop {
     this.folderId.set('');
     this.prefs.set(defaults);
     this.alias.set('');
+    this.pinPrompt.set(false);
+    this.pinRemaining.set(0);
     this.type.set(null);
     this.scope.set('All items');
     this.descending.set(false);
@@ -546,6 +628,7 @@ export class VaultDesktop {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.pins.clear();
     this.recent.set([]);
     this.connecting?.abort();
     if (this.profile instanceof ServerAccount) this.profile.cancel();

@@ -25,6 +25,10 @@ const settings: readonly SettingsSearchEntry[] = [
     keywords: ['lock', 'timeout', 'sign out', 'security'],
   },
   {
+    id: 'pin', page: 'security', labelKey: 'Unlock with PIN',
+    keywords: ['security', 'unlock', 'pin', 'password'],
+  },
+  {
     id: 'confirmTrash', page: 'general', labelKey: 'Confirm before moving to trash',
     keywords: ['delete', 'remove', 'confirmation'],
   },
@@ -42,6 +46,9 @@ function inRange(value: string, min: number, max: number) {
 })
 export class SettingsComponent {
   readonly prefs = input.required<Preferences>();
+  readonly local = input(false);
+  readonly hasPin = input(false);
+  readonly pinAction = output<'setup' | 'remove'>();
   readonly saved = output<Preferences>();
   readonly cancelled = output<void>();
   readonly query = signal('');
@@ -49,13 +56,17 @@ export class SettingsComponent {
   readonly showUsername = linkedSignal(() => this.prefs().showUsername);
   readonly lockMinutes = linkedSignal(() => String(this.prefs().lockMinutes));
   readonly confirmTrash = linkedSignal(() => this.prefs().confirmTrash);
+  readonly dirty = computed(() => this.pageSize() !== String(this.prefs().pageSize) ||
+    this.showUsername() !== this.prefs().showUsername || this.lockMinutes() !== String(this.prefs().lockMinutes) ||
+    this.confirmTrash() !== this.prefs().confirmTrash);
 
   readonly results = computed(() => {
     const query = this.query().trim();
+    const entries = settings.filter(entry => this.local() || entry.id !== 'pin');
     // This client provides English labels directly as the translation keys.
     return query
-      ? searchSettings(settings, query, key => key)
-      : settings.map(entry => ({ entry, label: entry.labelKey }));
+      ? searchSettings(entries, query, key => key)
+      : entries.map(entry => ({ entry, label: entry.labelKey }));
   });
 
   readonly error = computed(() => {

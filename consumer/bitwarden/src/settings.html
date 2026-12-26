@@ -28,6 +28,16 @@
           <p>{{ result.entry.descriptionKey }}</p>
         </n-column>
       }
+      @case ('pin') {
+        <n-row [gap]="8">
+          <span>{{ result.label }}</span>
+          <button type="button" [disabled]="dirty()" (click)="pinAction.emit('setup')">{{ hasPin() ? 'Change PIN' : 'Configure PIN' }}</button>
+          @if (hasPin()) {
+            <button type="button" [disabled]="dirty()" (click)="pinAction.emit('remove')">Disable PIN</button>
+          }
+        </n-row>
+        @if (dirty()) { <p>Save other settings before changing your PIN.</p> }
+      }
       @case ('confirmTrash') {
         <input type="checkbox" [attr.aria-label]="result.label"
           [checked]="confirmTrash()" (change)="confirmTrash.set($any($event.target).checked)">

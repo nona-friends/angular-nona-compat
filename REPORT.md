@@ -78,11 +78,35 @@ the first profile and cleared an incomplete password on the lock screen.
 Forgetting an alias left both sealed records intact. Separate metadata
 snapshots exercised the five-account limit of the pinned switcher service.
 
+The [PIN test](consumer/bitwarden/pin.test.mjs) on Windows configured
+a temporary PIN through the AOT settings form. It checked the password
+prompt, cancellation, input clearing, manual Enter and automatic
+submission, opening a new SDK client with the PIN envelope, replacement
+and disable. After five rejected submissions it verified that the
+session was gone and reopened the unchanged profile by password.
+It also reopened a record saved with PIN enabled, checked a Unicode
+PIN, retained attempts on a read failure and discarded stale unlock
+state when the stored profile ID changed. The two-profile test kept
+attempt counts separate across switches and removed only the forgotten
+profile's PIN. The focused PIN and switcher cases ran together on a new
+synthetic profile. The combined export, restore and PIN sequence is also
+registered in the hosted profile suite.
+The Linux test also requires a password after restarting the ELF.
+That restart check awaits a hosted result.
+
+The logical renderer on Angular 21 passed programmatic form submission
+with and without an explicit button, rejection of non-submit and foreign
+controls, disabled controls, recursive submission suppression, detachment,
+reattachment and destruction.
+
 The logical renderer exercised 512 choices, navigation without a change
 event, selection, reordering and reuse of the same dropdown. An independent
 consumer installed the tarball, reinstalled offline and rebuilt
 the external template with 300 choices on Angular 18.2.14, 21.2.27 and
-22.3.3. The GTK test definition now compiles the same workspace template
+22.3.3. On each of these three rows a separate external form called
+`requestSubmit()` twice. Each input delivered one submit event, no
+click and a visible count change. Angular 19 and 20 still need hosted
+results for this addition. The GTK test definition compiles the same workspace template
 with its dropdown and checks an adjacent choice with X11 input.
 The independent ticket desk
 check passed 100 editor cycles. The Angular 18.2.14 Taiga consumer exposed

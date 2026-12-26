@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, 
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseBackupData } from './backup-data.test.mjs'
 import { exerciseSwitcher } from './switcher.test.mjs'
+import { exercisePin } from './pin.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
 const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
@@ -393,6 +394,7 @@ try {
   assert.ok(added.find(item => item.name === doc)?.notes === 'Synthetic private note')
   assert.ok(!storage.read(alias).includes('Synthetic custom value'))
   console.log('PASS explicit partial export, invalid backup rejection, cancelled restore and five types after reopen')
+  await exercisePin(ui, alias, secret, doc)
   await exerciseSwitcher(ui, alias, secret, doc)
   await ui.click('Lock vault')
   await ui.click('Back to profiles')

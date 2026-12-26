@@ -15,6 +15,7 @@ const source = (file, anchor) => link('consumer/bitwarden/src/' + file, anchor);
 const vault = anchor => source('vault.ts', anchor);
 const logical = anchor => link('consumer/bitwarden/test.mjs', anchor);
 const profile = anchor => link('consumer/bitwarden/profile.test.mjs', anchor);
+const pin = anchor => link('consumer/bitwarden/pin.test.mjs', anchor);
 const server = anchor => link('consumer/bitwarden/server.test.mjs', anchor);
 const sharing = anchor => link('consumer/bitwarden/sharing.test.mjs', anchor);
 const gtk = anchor => link('ci/bitwarden-desktop.py', anchor);
@@ -37,10 +38,10 @@ function scenarioMap() {
       [source('open.ts', 'export async function openDesktop'), vault('export class VaultDesktop')],
       [logical("await control('f')")], [gtk('click("Start sample session")')]),
     'profile.lock': partial(
-      'Lock an offline profile or isolated server session. Reopen with the test password.',
-      'Offline server unlock, PIN, biometrics and remote unlock methods.',
+      'Lock an offline profile or isolated server session. Reopen with a test password or local session PIN.',
+      'Offline server unlock, PIN before first unlock, biometrics and remote unlock methods.',
       [vault('  lock() {'), source('profile.ts', 'static async open(')],
-      [profile('const unlock = async value'), server('assert.ok(aborted)')],
+      [profile('const unlock = async value'), pin("await ui.click('Use PIN')"), server('assert.ok(aborted)')],
       [gtk('click("x11fixture")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
     'vault.list': partial(
       'Browse, search and edit personal and shared items. Offline bulk operations and isolated V2 synchronization.',
@@ -129,14 +130,25 @@ function scenarioMap() {
       [gtk('click("Switch to x11fixture")'), gtk('click("Forget otherfixture")')]),
     'auth.otherHeaders': missing('Other authentication routes and their account-switcher outlets.'),
     'auth.devices': missing('Manage authenticated devices.'),
-    'auth.pin': missing('Configure PIN unlock.'),
+    'auth.pin': partial(
+      'Enroll a session PIN, open an offline profile, return to password and end a session after five failed attempts.',
+      'Persistent PIN unlock, server accounts and policy integration.',
+      [source('pin-gate.ts', 'export class PinGate'), source('profile.ts', '  enrollPin(pin:'),
+        source('profile.ts', '? { pinEnvelope:'), vault('  unlockWithPin(pin:')],
+      [pin("await ui.click('Use password')"), pin('for (let remaining = 4;')],
+      [gtk('click("Set PIN")'), gtk('test_password("Test PIN", pin=pin)'), gtk('Verified password-only unlock')]),
     'autofill.ssh': missing('Approve an SSH agent request.'),
     'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
     'desktop.messaging': missing('Verify a native messaging connection.'),
     'desktop.navigation': missing('Desktop sidebar, account avatar and routed header.'),
     'settings.layout': missing('Routed settings shell, sidebar, breadcrumbs and page selection.'),
     'settings.general': missing('Desktop appearance, startup, favicon and quick-copy options.'),
-    'settings.unlock': missing('Configure Desktop biometric and PIN unlock methods.'),
+    'settings.unlock': partial(
+      'Search, enroll, change or disable local PIN unlock behind a password prompt.',
+      'Biometric configuration, restart options, policy and server accounts.',
+      [vault("  pinSettings(action:"), source('settings.html', "@case ('pin')")],
+      [pin("await configure('Change PIN', replacement)"), pin("await ui.click('Disable PIN')")],
+      [gtk('click("Configure PIN")')]),
     'settings.controls': missing('Desktop settings select cards, selects and switches.'),
     'import.shell': partial(
       'Personal import with two steps, return to source selection, staged counts and return to the originating folder.',

@@ -92,7 +92,7 @@ test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
 test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
-if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
+if grep -qE 'Private native note|Saved with PIN|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
 done
 second_profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-otherfixture.enc"
 test -s "$second_profile"
@@ -102,7 +102,7 @@ shopt -s nullglob
 backups=("$NONA_BITWARDEN_TEST_DIR"/bitwarden-export-*.json)
 test "${#backups[@]}" -eq 1
 test "$(stat -c %a "${backups[0]}")" = 600
-if grep -qE 'Private native note|desktopFixtureOnly773|exportFixtureOnly562|alex@example.invalid|Imported test note|Synthetic CSV entry' "${backups[0]}"; then exit 1; fi
+if grep -qE 'Private native note|Saved with PIN|desktopFixtureOnly773|exportFixtureOnly562|alex@example.invalid|Imported test note|Synthetic CSV entry' "${backups[0]}"; then exit 1; fi
 kill "$fixture"
 wait "$fixture" || [[ $? -eq 143 ]]
 test ! -d "/proc/$fixture"

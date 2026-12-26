@@ -125,13 +125,39 @@ separate. The SDK's export format differs from the local profile format.
 An export requires the profile password first, followed by an independent
 password for the exported file.
 
+### Unlock with a temporary PIN
+
+After opening an offline test profile, go to **Settings**, choose
+**Configure PIN** and verify the profile password. Use a synthetic PIN
+with at least four Unicode code points. Letters are accepted. Whitespace alone
+is rejected. **Change PIN** and **Disable PIN** also require the password.
+Save pending settings changes before entering this flow.
+
+The app uses the pinned client's `UnlockMethod` and the SDK's
+`enroll_pin` and `initialize_user_crypto` with `pinEnvelope`. It keeps
+the envelope, account binding, PIN length and remaining attempts in
+memory. No PIN state is added to the sealed profile or backups. The
+local adapter requires the profile password after process restart.
+Before-first-unlock PIN, managed policies, biometrics and remote PIN
+sessions are unsupported.
+
+The [Desktop lock component](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/key-management-ui/src/lock/components/lock.component.ts)
+uses `requestSubmit()` when the input reaches the enrolled length.
+The native form follows that behavior, counting code points to match
+the GTK entry. **Use password** is available at any time. Only an SDK
+`WrongPin` response consumes an attempt. If the profile ID or wrapped
+key has changed, the old session PIN is discarded immediately.
+Five rejected attempts end the local session, clear that
+alias from the recent menu and drop its PIN. Select the stored profile
+again and enter its password. Other profiles keep their own sessions.
+
 ### Switch offline profiles
 
 After opening an offline profile choose **Switch account** to add another
 profile or reopen a recent one. A switch clears the visible vault, closes
-the previous SDK client and requires the destination password. The menu
+the previous SDK client and requires the destination password or PIN. The menu
 is also available from the lock screen. **Forget** removes an inactive
-alias from this menu only. It leaves the profile available on the start
+alias from this menu and discards its session PIN. It leaves the profile available on the start
 screen. The five-entry menu and its ordering live for one process. Other
 test server sessions are excluded.
 
@@ -250,8 +276,9 @@ encrypts ciphers and folders. The local data key seals their combined
 payload and preferences. The public header includes an ID, KDF parameters
 and wrapped keys. The local file format has no migration or recovery
 support. It is specific to this build. No sync or server login occurs.
-Locking discards unsaved edits and releases the SDK client, application
-references and renderer state. Immutable JS strings cannot be reliably
+Locking discards unsaved edits and releases the SDK client and rendered
+records. When PIN unlock is configured, its wrapped envelope remains
+available for this process. Immutable JS strings cannot be reliably
 zeroed. Do not rely on this preview for production secrets.
 
 The build installs a fresh local package archive with the row's lockfile.
@@ -358,7 +385,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 16 | 63 |
 | Lazy routes within those entries | 2 | 1 |
-| Desktop components | 22 | 25 |
+| Desktop components | 24 | 23 |
 | External route components | 3 | 16 |
 
 The map describes functional overlap. The account switcher appears in
@@ -373,7 +400,8 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
-| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | PIN, biometrics, recovery and concurrent remote sessions |
+| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
+| Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys and automatic sync |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
@@ -382,7 +410,8 @@ session and its limitations see the [verification report](../../REPORT.md).
 
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job
-to create, lock, close and reopen the same file in a second ELF process,
+to create, configure PIN unlock, lock, reopen with PIN, lock again and
+reopen the same file with its password in a second ELF process,
 then export, restore and switch between profiles.
 A third process tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It locks and
