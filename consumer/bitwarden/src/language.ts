@@ -36,6 +36,10 @@ const help = {
 // Local controls and instructions that differ from the web and Electron clients.
 const nativeLabels = new Map<string, string>([
   ['Appearance', 'Внешний вид'], ['All settings', 'Все настройки'], ['Search settings', 'Поиск в настройках'],
+  ['Test SSH request', 'Тест SSH'], ['Test SSH request for', 'Тест SSH для'],
+  ['Test request only. No SSH agent is connected.', 'Тестовый запрос. SSH-агент не подключён.'],
+  ['Test request authorized. Nothing was signed.', 'Тестовый запрос разрешён. Подпись не создавалась.'],
+  ['Test request denied.', 'Тестовый запрос отклонён.'],
   ['Back to results', 'К результатам'], ['Search results', 'Результаты поиска'],
   ['No matching settings.', 'Настройки не найдены.'], ['Save settings', 'Сохранить настройки'],
   ['Items per page', 'Элементов на странице'], ['Show usernames', 'Показывать имена пользователей'],

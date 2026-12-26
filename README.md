@@ -205,6 +205,10 @@ npx --no-install angular-nona-build 18 src main.ts app --elf
 
 Keep the consumer's package-lock.json. The CLI verifies the installed
 versions against the matching matrix and uses the pinned Nona SDK checksum.
+When distributing an ELF, include Nona's [LICENSE](https://github.com/nona-friends/nona/blob/3a785121c27273241c9b92d2efe42c8dbde96958/LICENSE)
+and [THIRD_PARTY_NOTICES.md](https://github.com/nona-friends/nona/blob/3a785121c27273241c9b92d2efe42c8dbde96958/THIRD_PARTY_NOTICES.md)
+alongside the executable, plus the notices and sources required by the
+application and its dependencies.
 
 ### Typed standalone controls
 
@@ -256,6 +260,14 @@ exposes `focus()` and accepts `[disabled]`. Nona 0.38 lacks an inline
 placeholder property. The typed control displays the hint below an empty
 entry and uses it as the fallback accessible name. The hint never enters
 the editable value. Use a normal masked input for passwords.
+
+Add `autofocus` to an `NInput`, an `NButton` or a native form control
+to focus it when its widget first appears. The renderer picks the first
+enabled candidate in tree order once the new widgets belong to the
+window. A hidden subtree gets new widgets when it becomes visible.
+Moving a retained row, enabling a field or changing an existing binding
+leaves the user's focus alone. Call `focus()` after `await app.applied()`
+to move focus explicitly.
 
 `NText` takes native numeric inputs for width, height, padding, radius,
 font size (`fontSize`) and line spacing (`lineHeight`). Width also accepts

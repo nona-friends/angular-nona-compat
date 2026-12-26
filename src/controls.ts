@@ -46,6 +46,7 @@ export class NText extends NativeBindings {
 @Component({selector: 'n-button', standalone: true, template: '<ng-content />'})
 export class NButton extends NativeBindings {
   @Input({transform: booleanAttribute}) disabled = false;
+  @Input({transform: booleanAttribute}) autofocus = false;
 }
 
 // Keep the inner entry on Angular's custom renderer instruction path even
@@ -57,7 +58,7 @@ export class NativeEntry {}
   selector: 'n-input', standalone: true, imports: [NativeEntry],
   host: { 'data-nona-field': 'text' },
   template: `
-    <input nonaEntry #entry type="text" [value]="value()" [disabled]="disabled"
+    <input nonaEntry #entry type="text" [value]="value()" [disabled]="disabled" [autofocus]="autofocus"
       [placeholder]="placeholder" (input)="value.set(entry.value)">
     @if (placeholder && !value()) { <span>{{ placeholder }}</span> }
   `,
@@ -66,6 +67,7 @@ export class NInput {
   readonly value = model('');
   @Input() placeholder = '';
   @Input({transform: booleanAttribute}) disabled = false;
+  @Input({transform: booleanAttribute}) autofocus = false;
   @ViewChild('entry', {static: true}) private entry!: ElementRef<{focus(): void}>;
   focus() { this.entry.nativeElement.focus(); }
 }

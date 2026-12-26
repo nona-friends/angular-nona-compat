@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseTeamCode } from './copy.test.mjs'
+import { checkSsh, generateSsh, sealedSsh } from './ssh-generation.test.mjs'
 import { exerciseSends } from './send.test.mjs'
 import { exerciseSendLink } from './send-link.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
@@ -114,6 +115,7 @@ async function exercise(port) {
         if (path !== finishPath) checkWire(!body.includes(token))
       }
       checkWire(!body.includes(marker) && !body.includes(password))
+      checkWire(sealedSsh(body) && sealedSsh(metadata))
       if (withDevice && path === '/api/accounts/resend-new-device-otp') {
         const reply = secondFactor.inspectResend(body, headers, checkWire, init)
         if (reply) return reply
@@ -506,6 +508,36 @@ async function exercise(port) {
     await click('Show navigation')
     assert.ok(find('button', 'Shared folders') && find('button', 'Send') && !find('button', 'Switch account'))
     console.log('PASS server list keeps sync and lock outside the collapsible navigation')
+    const sshName = 'ONLY_SYNTHETIC_SSH key'
+    async function addItems(types) {
+      let ssh
+      for (const type of types) {
+        await click('New item')
+        await click(type)
+        await enter('Name', 'ONLY_SYNTHETIC_' + type)
+        if (type === 'SSH key') {
+          ssh = await generateSsh({ client, click, dispatch, find, all, clipboard })
+          fault = data => checkWire(sealedSsh(JSON.stringify(data.ciphers)))
+        }
+        await click('Save')
+        assert.ok(item('ONLY_SYNTHETIC_' + type), 'Could not save ' + type)
+        if (type === 'SSH key') {
+          assert.ok(!fault && wireOk, 'Missing sealed SSH sync after save')
+          checkSsh(ssh, item(sshName))
+        }
+      }
+      return ssh
+    }
+    if (process.argv[2] === '--ssh') {
+      const expected = await addItems(['SSH key'])
+      assert.equal(await vault.testSshRequest(item(sshName).id), false)
+      await click('Lock vault')
+      locked()
+      await signIn(password)
+      checkSsh(expected, item(sshName))
+      console.log('PASS synthetic SSH key persistence across encrypted server sync and sign-in')
+      return
+    }
     if (sessions) {
       await sessions.exercise({vault, client, all, find, click, activate, enter, select, signIn, password, locked})
       return
@@ -631,13 +663,7 @@ async function exercise(port) {
       count('DELETE /api/sends/:id') === 1)
     console.log('PASS hidden text Send create, search, reveal, edit, expiry, disable and delete')
     const remaining = ['Card', 'Identity', 'SSH key', 'Bank account', 'Driver’s license', 'Passport']
-    for (const type of remaining) {
-      await click('New item')
-      await click(type)
-      await enter('Name', 'ONLY_SYNTHETIC_' + type)
-      await click('Save')
-      assert.ok(item('ONLY_SYNTHETIC_' + type), 'Could not save ' + type)
-    }
+    const ssh = await addItems(remaining)
     await click('Lock vault')
     locked()
     await click('Get password hint')
@@ -659,6 +685,8 @@ async function exercise(port) {
     await enter('Profile alias', alias)
     await signIn(password)
     assert.ok(item(note)?.notes === restored && item(login)?.favorite)
+    checkSsh(ssh, item(sshName))
+    console.log('PASS server SDK SSH generation, replacement, encrypted sync and V2 reopen')
     assert.ok(item(login)?.fields.password === 'ONLY_SYNTHETIC_updated')
     assert.ok(item(login)?.passwordHistory?.some(row => row.password === 'ONLY_SYNTHETIC_password'))
     assert.equal(new Set(vault.items().map(row => row.type)).size, 8)

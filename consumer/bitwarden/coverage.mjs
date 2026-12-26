@@ -239,7 +239,15 @@ function scenarioMap() {
         source('profile.ts', '? { pinEnvelope:'), vault('  unlockWithPin(pin:')],
       [pin("await ui.click('Use password')"), pin('for (let remaining = 4;')],
       [gtk('Verified PIN setup, Ctrl+L'), gtk('test_password("Test PIN", pin=pin)'), gtk('Verified password-only unlock')]),
-    'autofill.ssh': missing('Approve an SSH agent request.'),
+    'autofill.ssh': partial(
+      'Generate Ed25519 keys with the SDK. Approve or deny a single in-process test request for a saved personal key.',
+      'No live SSH agent, signatures, socket, caller identity verification, remembered authorization or host trust.',
+      [source('editor.ts', '  generateSshKey(replace = false)'), vault('  testSshRequest(cipherId:'),
+        source('ssh-approval.ts', 'class SshDialog extends SshRequestForm')],
+      [link('consumer/bitwarden/ssh-approval.test.mjs', 'PASS SDK key generation and one-shot SSH decisions'),
+        profile('await ui.click(\'Test SSH request for \' + sshName)'),
+        server('PASS synthetic SSH key persistence across encrypted server sync and sign-in')],
+      [gtk('def check_ssh_request():')]),
     'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
     'desktop.messaging': missing('Verify a native messaging connection.'),
     'desktop.navigation': partial(

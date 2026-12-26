@@ -8,6 +8,7 @@ import { exerciseSwitcher } from './switcher.test.mjs'
 import { exercisePin } from './pin.test.mjs'
 import { exercisePasswordChange } from './change-password.test.mjs'
 import { exerciseProtectedCopy } from './copy.test.mjs'
+import { checkSsh, generateSsh, sealedSsh } from './ssh-generation.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
 const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
@@ -30,7 +31,7 @@ async function launch() {
       if (handle && handle === inactivity) inactivity = undefined
       else clearTimeout(handle)
     },
-    console: { log(line) { assert.equal(line, 'closed') }, error() { throw Error('Unexpected error log') } },
+    console: { log(line) { assert.ok(line === 'closed') }, error() { throw Error('Unexpected error log') } },
     process: { platform: process.platform, geteuid: process.geteuid, env: {NONA_BITWARDEN_TEST_DIR: directory},
       getBuiltinModule(name) { assert.equal(name, 'node:fs'); return process.getBuiltinModule(name) } },
   }
@@ -61,10 +62,10 @@ async function launch() {
     assert.ok(all('text').some(node => node.props.text === 'Accessing offline.example.invalid'))
     assert.equal(client.instance.items().length, 0)
     assert.equal(client.instance.folders().length, 0)
-    assert.equal(client.instance.selected(), null)
+    assert.ok(client.instance.selected() === null, 'Selected item survived lock')
     assert.equal(client.instance.visible().length, 0)
     assert.equal(client.instance.query(), '')
-    assert.equal(client.instance.preview(), null)
+    assert.ok(client.instance.preview() === null, 'Import preview survived lock')
     assert.equal(client.instance.importFormat(), null)
     assert.equal(client.instance.files().length, 0)
     assert.equal(client.instance.verifiedAction, undefined)
@@ -109,6 +110,34 @@ async function runProfile() {
     await exercisePasswordChange(ui, alias, secret, launch)
     return
   }
+  const sshName = 'Desk SSH key'
+  async function checkSshLock(ssh) {
+    await ui.enter('Search vault', sshName, 'entry')
+    await ui.click(sshName)
+    checkSsh(ssh, ui.client.instance.selected(), ui)
+    await ui.click('Cancel')
+    await ui.click('Test SSH request for ' + sshName)
+    assert.ok(ui.client.instance.sshPrompt() && ui.find('button', 'Authorize'))
+    const pending = ui.client.instance.sshPrompt()
+    await ui.click('Lock vault')
+    pending.respond(true)
+    ui.locked()
+    assert.ok(ui.client.instance.sshPrompt() === null && !ui.find('button', 'Authorize'))
+    console.log('PASS offline SDK SSH generation, replacement, reopen and pending request cleared on lock')
+  }
+  if (process.argv[2] === '--ssh') {
+    await ui.click('New item')
+    await ui.click('SSH key')
+    await ui.enter('Name', sshName, 'entry')
+    const expected = await generateSsh(ui)
+    await ui.click('Save')
+    assert.ok(sealedSsh(ui.client.instance.storage.read(alias)))
+    await ui.click('Lock vault')
+    ui.locked()
+    await ui.unlock(secret)
+    await checkSshLock(expected)
+    return
+  }
   const menu = ui.find('button', 'Switch account')
   assert.ok(menu && !ui.find('button', 'Send') && !ui.find('button', 'Shared folders'))
   const openAccountMenu = menu.events.get('activate')
@@ -126,6 +155,7 @@ async function runProfile() {
   await ui.click('Clear search')
   console.log('PASS offline sidebar switcher projection and retired actions')
   const types = ['Login', 'Secure note', 'Card', 'Identity', 'SSH key', 'Bank account', 'Driver’s license', 'Passport']
+  let ssh
   for (const type of types) {
     await ui.click('New item')
     await ui.click(type)
@@ -145,12 +175,16 @@ async function runProfile() {
       await ui.click('Add hidden')
       await ui.enter('Field name', 'Test custom field', 'entry')
       await ui.enter('Field value', 'Synthetic custom value')
+    } else if (type === 'SSH key') {
+      ssh = await generateSsh(ui)
     }
     await ui.click('Save')
     assert.ok(ui.find('button', 'New item'), 'Failed to encrypt ' + type)
+    if (type === 'SSH key') checkSsh(ssh, ui.client.instance.items().find(row => row.name === sshName))
   }
   const stored = ui.client.instance.storage.read(alias)
   assert.ok(stored && JSON.parse(stored).encrypted.length > 100)
+  assert.ok(sealedSsh(stored), 'Unsealed SSH data in offline profile')
   for (const text of [secret, doc, 'Synthetic private note', 'Synthetic vault value', 'Synthetic custom value',
     'Personal', 'Travel checklist', 'alex@example.invalid', 'Desk Login']) {
     assert.ok(!stored.includes(text), 'Unsealed profile data')
@@ -192,6 +226,7 @@ async function runProfile() {
   assert.ok(ui.find('button', 'Lock vault'), 'Failed to reopen the SDK profile')
   const snapshot = ui.client.instance.items()
   assert.equal(snapshot.length, 14)
+  checkSsh(ssh, snapshot.find(row => row.name === sshName))
   assert.equal(new Set(snapshot.map(item => item.type)).size, 8)
   assert.equal(ui.client.instance.folders().length, 2)
   assert.ok(snapshot.find(item => item.name === doc)?.notes === 'Synthetic private note')
@@ -318,6 +353,7 @@ async function runProfile() {
   await ui.click('Back to vault')
   assert.ok(!ui.client.instance.allowPartial())
   const envelope = JSON.parse(exported)
+  assert.ok(sealedSsh(exported), 'Unsealed SSH data in export')
   assert.ok(envelope.encrypted && envelope.passwordProtected && envelope.data && envelope.encKeyValidation_DO_NOT_EDIT)
   assert.ok(!exported.includes(doc) && !exported.includes(backupPassword) && !exported.includes('Desk Login'))
   console.log('PASS Bitwarden SDK password-protected JSON envelope')
@@ -380,8 +416,8 @@ async function runProfile() {
   assert.equal(ui.client.instance.folders().length, 3)
   const imported = storage.read(alias)
   assert.ok(imported !== stored && !imported.includes('synthetic_csv_cell') && !imported.includes('Private fixture'))
-  await ui.click('Lock vault')
-  ui.locked()
+  await ui.select('Filter by folder', 'All folders')
+  await checkSshLock(ssh)
   await ui.unlock(secret)
   await ui.enter('Search vault', 'hiddenuser', 'entry')
   assert.equal(ui.client.instance.results().length, 0)
@@ -494,6 +530,7 @@ async function runProfile() {
   await ui.unlock(secret)
   const added = ui.client.instance.items().filter(item => !existingIds.has(item.id))
   assert.equal(added.length, 11)
+  checkSsh(ssh, added.find(row => row.name === sshName))
   assert.equal(new Set(added.map(item => item.type)).size, 5)
   assert.equal(ui.client.instance.folders().length, 3)
   const restored = added.find(item => item.name === 'Desk Login')

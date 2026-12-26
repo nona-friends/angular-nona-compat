@@ -628,6 +628,42 @@ def check_language():
     print("Verified Desktop language selection and retained search across both locales")
 
 
+def check_ssh_request():
+    name = "GTK test key"
+    command = "Test SSH request for " + name
+    click("New item")
+    click("SSH key")
+    paste("Name", name)
+    click("Generate SSH key")
+    # Never reveal or inspect private key data. The replacement prompt
+    # proves generation populated the draft before we cancel the change.
+    click("Generate SSH key")
+    find("Replace SSH key")
+    click("Cancel")
+    find("Generate SSH key")
+    click("Save")
+    paste("Search vault", name)
+    check_filtered(name)
+    click(command)
+    find("Confirm SSH key usage", pyatspi.ROLE_HEADING, sensitive=False)
+    find("Warning: Agent Forwarding", pyatspi.ROLE_HEADING, sensitive=False)
+    wait_for("focus on Deny", lambda: any(
+        button.getState().contains(pyatspi.STATE_FOCUSED)
+        for button in visible("Deny", pyatspi.ROLE_PUSH_BUTTON)
+    ))
+    xdo("key", "Escape")
+    find("Test request denied.", pyatspi.ROLE_LABEL, sensitive=False)
+    click(command)
+    click("Deny")
+    find("Test request denied.", pyatspi.ROLE_LABEL, sensitive=False)
+    click(command)
+    find("Deny")
+    click("Authorize")
+    find("Test request authorized. Nothing was signed.", pyatspi.ROLE_LABEL, sensitive=False)
+    wait_text("Search vault", name)
+    print("Verified SSH generation, cancelled replacement and both test request decisions")
+
+
 def sample_session():
     find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
     click("Start sample session")
@@ -659,6 +695,7 @@ def sample_session():
     paste("Search vault", "Test native note")
     check_filtered("Test native note")
     check_language()
+    check_ssh_request()
     click("End session")
     find("Start sample session")
     print("Verified return to session start")

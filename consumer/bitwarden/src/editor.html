@@ -1,6 +1,9 @@
 @if (generating()) {
   <vault-generator (generated)="usePassword($event)"
     (usernameGenerated)="draft.fields['username'] = $event; generating.set(false)" (cancelled)="generating.set(false)" />
+} @else if (confirmingSshKey) {
+  <h2>Replace SSH key?</h2>
+  <p>This will replace the private key, public key and fingerprint in this draft with a new Ed25519 pair.</p>
 } @else {
   <form (submit)="save()">
     <h2>{{ readOnly() ? 'View' : draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
@@ -127,4 +130,18 @@
       <button type="button" (click)="cancelled.emit()">Cancel</button>
     </n-row>
   </form>
+}
+@if (draft.type === types.SshKey && tab === 'details' && !readOnly()) {
+  <n-row [gap]="8">
+    <!-- Keep the same native button focused so Escape and a second click both cancel. -->
+    <button type="button" (click)="confirmingSshKey ? escape() : generateSshKey()">
+      {{ confirmingSshKey ? 'Cancel' : 'Generate SSH key' }}
+    </button>
+    @if (confirmingSshKey) {
+      <button type="button" (click)="generateSshKey(true)">Replace SSH key</button>
+    }
+  </n-row>
+  @if (sshKeyError) {
+    <p>Could not generate an SSH key.</p>
+  }
 }

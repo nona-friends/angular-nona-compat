@@ -103,7 +103,7 @@ for (const title of ['Первый', 'Второй']) {
     } @else {
       <n-column [width]="styled() ? 'fill' : 'auto'" [gap]="6" [padding]="8">
         <n-row [width]="styled() ? 360 : 'fill'" [gap]="4" [padding]="2">
-          <n-input [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
+          <n-input autofocus [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
             (keydown.f8)="styled.set(!styled())"></n-input>
           <n-input [value]="query()" (valueChange)="edit($event)" placeholder="Копия" [disabled]="disabled()"></n-input>
         </n-row>
@@ -241,7 +241,7 @@ for (const title of ['Первый', 'Второй']) {
   const edit = input.events.get('input')
   const change = mirror.events.get('input')
   const activate = style.events.get('activate')
-  input.focus()
+  assert.ok(focused() === input, 'NInput receives focus when its screen opens')
   edit({text: 'Генератор'})
   await applied()
   assert.equal(instance.query(), 'Генератор')

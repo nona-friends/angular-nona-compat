@@ -34,6 +34,7 @@ import { newId } from './sdk.js';
 import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
 import { GeneratorComponent } from './generator.js';
+import { SshApprovalComponent, type SshPrompt } from './ssh-approval.js';
 import { cancelRequests, selectTestOrigin, testOrigin, testOrigins } from '@bitwarden/sdk-internal/nona-http.js';
 import { EnvironmentSelectorComponent } from './environment.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
@@ -61,7 +62,7 @@ import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
-  'authenticator' | 'device' | 'devices' | 'copy' | 'change-password';
+  'authenticator' | 'device' | 'devices' | 'copy' | 'change-password' | 'ssh-request';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -75,7 +76,8 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
     NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
-    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, VaultChangePassword, EnvironmentSelectorComponent, VaultDevices],
+    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, VaultChangePassword, EnvironmentSelectorComponent,
+    VaultDevices, SshApprovalComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -195,9 +197,57 @@ export class VaultDesktop {
   private readonly clipboard = inject(NATIVE_CLIPBOARD);
   private clipboardAllowed = false;
   readonly quickCopy = signal(false);
+  readonly sshPrompt = signal<SshPrompt | null>(null);
+  private sshSequence = 0;
+  private sshPending?: { id: number; item: VaultItem; reply: (allowed: boolean) => void };
+
+  canTestSsh(item: VaultItem) {
+    return !this.server() && !item.organizationId && !item.deleted && !item.archived && !item.reprompt &&
+      item.type === CipherType.SshKey && !!item.id && !!item.fields.privateKey &&
+      !!item.fields.publicKey && !!item.fields.keyFingerprint;
+  }
+
+  // In-process fixture only. No agent socket, signing operation or key exchange.
+  // The fixture receives a single decision and the dialog only gets display data.
+  testSshRequest(cipherId: string, namespace = 'git', forwarding = true): Promise<boolean> {
+    if (this.destroyed || this.screen() !== 'list' || this.busy() || this.switchMenu() || this.sshPending) {
+      return Promise.resolve(false);
+    }
+    const item = this.visible().find(row => row.id === cipherId);
+    if (!item || !this.canTestSsh(item)) return Promise.resolve(false);
+    this.clearTask();
+    const id = ++this.sshSequence;
+    const decision = new Promise<boolean>(reply => { this.sshPending = { id, item, reply }; });
+    this.sshPrompt.set({
+      cipherName: item.name, applicationName: namespace ? 'SSH fixture' : this.language.t('unknownApplication'),
+      namespace, isAgentForwarding: forwarding, respond: allowed => this.answerSsh(id, allowed),
+    });
+    this.screen.set('ssh-request');
+    return decision;
+  }
+
+  private answerSsh(id: number, allow: boolean) {
+    const pending = this.sshPending;
+    if (!pending || pending.id !== id) return;
+    const current = !this.destroyed && !this.busy() && this.screen() === 'ssh-request' && !this.switchMenu();
+    const allowed = current && allow === true && this.items().includes(pending.item) && this.canTestSsh(pending.item);
+    this.clearSsh(allowed);
+    if (current) {
+      this.back();
+      this.alert.set(this.label(allowed ? 'Test request authorized. Nothing was signed.' : 'Test request denied.'));
+    }
+  }
+
+  private clearSsh(allowed = false) {
+    const pending = this.sshPending;
+    this.sshPending = undefined;
+    this.sshPrompt.set(null);
+    pending?.reply(allowed);
+  }
+
   separateCopyRow(item: VaultItem) {
     // Keep at most five 160-pixel buttons on a single line.
-    return expandedCopy(item, this.quickCopy()) ||
+    return expandedCopy(item, this.quickCopy()) || this.canTestSsh(item) ||
       (!!this.server() && !!this.collections().length && !item.archived && !item.organizationId);
   }
   readonly copyRequest = signal<{ id: string; field?: CopyField } | null>(null);
@@ -1059,6 +1109,7 @@ export class VaultDesktop {
   }
 
   private clearTask() {
+    this.clearSsh();
     this.devices.set([]);
     this.clearCopy();
     this.displayedLink.set('');
@@ -1326,6 +1377,7 @@ export class VaultDesktop {
         break;
       case 'hint': case 'expired': this.returnToLogin(); break;
       case 'list': this.search(''); break;
+      case 'ssh-request': this.sshPrompt()?.respond(false); break;
       case 'change-password': this.closePasswordChange(false); break;
       case 'import':
         if (this.server() && this.preview()) this.backToFile();

@@ -273,6 +273,8 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
 export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private scroller?: NativeElement;
+  private opened = false;
+  private focusOnMount: TreeNode | null = null;
   private closed = false;
   private readonly shortcuts = new Set<() => void>();
   readonly window: NativeWindow;
@@ -409,6 +411,7 @@ export class Scene {
           [pad, pad + trackSize, pad + trackSize, pad];
       }
     }
+    const mounting = !this.opened || !entry;
     if (!entry) {
       const widget = new this.gui.Element(kind, props, reattach ? [] : children);
       const record: RecordEntry = {kind, widget, parent: node.parent, props, children, unsubscribe: []};
@@ -503,6 +506,12 @@ export class Scene {
       entry.parent = node.parent;
       entry.children = children;
     }
+    // A pre-rendered widget mounts when the window opens. Re-evaluate
+    // the final order then, but leave retained focus alone on later moves.
+    if (mounting && !this.focusOnMount && node.focusNative && props.enabled &&
+        (node.properties.get('autofocus') ?? node.hasAttribute('autofocus'))) {
+      this.focusOnMount = node;
+    }
     seen.add(node);
     return entry.widget;
   }
@@ -524,8 +533,14 @@ export class Scene {
       from.children = kept;
     }
   }
+  private applyInitialFocus() {
+    const target = this.focusOnMount;
+    this.focusOnMount = null;
+    if (!this.closed) target?.focusNative?.();
+  }
   commit() {
     if (this.closed) return;
+    this.focusOnMount = null;
     this.renderer.flushDestroyed();
     this.detachMoves();
     const seen = new Set<TreeNode>();
@@ -541,6 +556,9 @@ export class Scene {
       this.release(node, record);
       record.widget.dispose();
     }
+    // focus() needs an attached native widget. The first frame is attached
+    // only after setRoot and open, later frames after all insertions.
+    if (this.opened) this.applyInitialFocus();
     return root;
   }
   open() {
@@ -556,6 +574,8 @@ export class Scene {
       throw Error('Native scrolling requires Element.scrollTo, viewport and bounds');
     }
     this.window.open();
+    this.opened = true;
+    this.applyInitialFocus();
   }
   addShortcut(keyval: number, modifiers: number, callback: () => void) {
     if (this.closed) throw Error('Cannot register a shortcut on a closed window');
@@ -576,6 +596,7 @@ export class Scene {
   dispose() {
     if (this.closed) return;
     this.closed = true;
+    this.focusOnMount = null;
     for (const off of Array.from(this.shortcuts)) off();
     for (const [node, record] of this.live) {
       if (!this.renderer.host.contains(node)) this.renderer.destroyNode(node);

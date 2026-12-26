@@ -32,6 +32,7 @@ npm run test:bitwarden
 npm run test:profiles
 npm run test:profiles -- --change-password
 npm run test:profiles -- --switcher
+npm run test:profiles -- --ssh
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
@@ -48,6 +49,7 @@ npm run test:server -- --new-device --authenticator
 npm run test:server -- --new-device --authenticator --switch-challenge
 npm run test:server -- --new-device --close-after-submit
 npm run test:server -- --devices
+npm run test:server -- --ssh
 npm run test:server -- --background
 npm run test:server -- --team-code
 npm run test:server -- --my-items
@@ -735,6 +737,22 @@ email** uses a random name or a manually entered test hostname such as
 Applying a generated username leaves the drafted password intact. The
 generator contacts no provider and sets up no forwarding.
 
+### SSH keys and the isolated approval dialog
+
+Choose **New item → SSH key**, enter a test name and press **Generate SSH key**.
+This uses the pinned SDK's `generate_ssh_key("Ed25519")`. The private key
+stays out of the widget tree until **Show private key**. A second generation
+requires **Replace SSH key**. **Cancel** or Escape keeps all three draft
+fields. Save the record to keep it. Use only disposable test keys.
+
+For an active, unshared SSH record in the sample or offline vault,
+**Test SSH request** opens the original Desktop approval template. The
+in-process fixture asks about a forwarded Git request. **Deny** gets focus.
+Escape, locking and closing decline the pending request. **Authorize**
+answers only that request. No SSH agent, signature, remembered permission
+or external connection is involved. Archived, deleted and reprompted
+records, incomplete entries and server sessions have no such action.
+
 ### List navigation
 
 **Hide navigation** gives the list the space occupied by the sidebar.
@@ -805,6 +823,11 @@ ellipsis and card formatting pipes, custom field types and link IDs, the
 EFF word list, Send deletion presets, generator limits, EmailCalculator, import vendor and
 format tables, item type counts, Desktop settings state and search,
 and the password hint and registration request classes.
+The build keeps the [SSH dialog template](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/autofill/components/approve-ssh-request.html)
+and extracts the form, request fields, namespace mapping and submit handler
+from the adjacent TypeScript file. Native projection and a one-shot reply
+replace the overlay. The build also adjusts the ellipsis pipe to keep
+UTF-16 surrogate pairs intact when it truncates a label.
 The build extracts the action types and per-field protection flags from
 [the pinned copy service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/vault/src/services/copy-cipher-field.service.ts).
 It removes event reporting metadata in the generated copy. The field
@@ -946,7 +969,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 41 | 38 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 37 | 10 |
+| Desktop components | 38 | 9 |
 | External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
@@ -961,6 +984,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
 | Device history | Original dialog, compact device list, current device lookup, refresh and removal of past test entries | Device trust, approvals, persistent identity, real session revocation |
+| SSH | SDK generation and confirmed replacement, offline unlock and loopback sync, Desktop approval template in English and Russian | System agent, process and host identity, signatures, policy and remembered decisions |
 | Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field and local profile initials | Routed navigation, breadcrumbs, remote avatars and product tour |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |

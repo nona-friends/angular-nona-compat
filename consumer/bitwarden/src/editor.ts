@@ -1,7 +1,7 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output, signal, type SimpleChanges } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, DestroyRef, inject, input, output, signal, type SimpleChanges } from '@angular/core';
 import { CipherType, toCipherTypeName } from '@bitwarden/common/vault/enums';
 import { CreditCardNumberPipe } from '@bitwarden/vault/pipes/credit-card-number.pipe';
-import { UriMatchType } from '@bitwarden/sdk-internal';
+import { generate_ssh_key, UriMatchType } from '@bitwarden/sdk-internal';
 import { CustomFieldsComponent, customFieldError } from './custom-fields.js';
 import { GeneratorComponent } from './generator.js';
 import { VerificationCode } from './verification-code.js';
@@ -132,9 +132,17 @@ export class ItemEditorComponent {
   position = 0;
   customFields: CustomField[] = [];
   readonly generating = signal(false);
+  private readonly lifetime = inject(DestroyRef);
+  confirmingSshKey = false;
+  sshKeyError = false;
   revealed = '';
 
   ngOnChanges(changes: SimpleChanges) {
+    if (changes['readOnly']) {
+      this.confirmingSshKey = false;
+      this.sshKeyError = false;
+      this.revealed = '';
+    }
     if (!changes['item']) return;
     const item = this.item();
     this.draft = { ...item, fields: { ...item.fields }, collectionIds: item.collectionIds?.slice() };
@@ -150,6 +158,10 @@ export class ItemEditorComponent {
     this.showPage(0);
   }
 
+  ngOnDestroy() {
+    if (this.draft?.type === CipherType.SshKey) delete this.draft.fields.privateKey;
+  }
+
   showPage(page: number) {
     this.showTab('details');
     this.page = page;
@@ -157,6 +169,8 @@ export class ItemEditorComponent {
 
   showTab(tab: ItemEditorComponent['tab']) {
     this.revealed = '';
+    this.confirmingSshKey = false;
+    this.sshKeyError = false;
     this.tab = tab;
   }
 
@@ -214,8 +228,27 @@ export class ItemEditorComponent {
     this.generating.set(false);
   }
 
+  generateSshKey(replace = false) {
+    if (this.lifetime.destroyed || this.readOnly() || this.draft.type !== CipherType.SshKey ||
+        this.tab !== 'details' || replace !== this.confirmingSshKey) return;
+    this.revealed = '';
+    this.sshKeyError = false;
+    const fields = this.draft.fields;
+    if (!replace && (fields.privateKey || fields.publicKey || fields.keyFingerprint)) {
+      this.confirmingSshKey = true;
+      return;
+    }
+    this.confirmingSshKey = false;
+    try {
+      const { privateKey, publicKey, fingerprint } = generate_ssh_key('Ed25519');
+      this.draft.fields = { ...fields, privateKey, publicKey, keyFingerprint: fingerprint };
+    } catch {
+      this.sshKeyError = true;
+    }
+  }
+
   save() {
-    if (this.readOnly() || this.error) return;
+    if (this.lifetime.destroyed || this.confirmingSshKey || this.readOnly() || this.error) return;
     const customFields = this.customFields.map(field => ({ ...field, name: field.name.trim() }));
     const item = { ...this.draft, name: this.draft.name.trim(), fields: { ...this.draft.fields }, customFields };
     if (item.type === CipherType.Login) {

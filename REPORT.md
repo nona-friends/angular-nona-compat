@@ -2,6 +2,43 @@
 
 ## Desktop vault on GTK
 
+### SSH keys and focus on entry
+
+On Windows the installed Angular 21.2.27 consumer compiled both Desktop
+entry points with six linked libraries and no runtime platform-browser.
+The [approval test](consumer/bitwarden/ssh-approval.test.mjs) created a
+synthetic Ed25519 pair with the pinned SDK. It exercised the pinned
+Desktop approval template, English and Russian text, the forwarding
+warning, Deny as the default focus, Escape, explicit authorization and
+late actions after replacement, session end and window teardown.
+Neither form submission without a click nor an old callback approved
+a new request. The fixture only returns a boolean. It cannot sign.
+
+The [profile](consumer/bitwarden/profile.test.mjs) and
+[loopback](consumer/bitwarden/server.test.mjs) checks took `--ssh`.
+They compared the SDK fingerprint against the public blob, checked
+cancellation and replacement, and compared a private-key digest across
+unlock and V2 sign-in. The in-memory profile and the fixture requests
+were checked for plaintext markers. No real account or SSH agent was
+involved. The inventory now has partial equivalents for 38 of 47
+Desktop components, 41 of 79 routes and 13 of 19 external targets.
+Live SSH integration, Linux profile files and X11 input for this
+change remain unverified.
+
+### Earlier SDK and form checks
+
+At `284c9b0` the [standalone SDK ELF](https://github.com/nona-friends/angular-nona-compat/actions/runs/51993398402/job/160757935591)
+ran in isolated Ubuntu and exited 0. Its SHA-256 was
+`0d4af83dde242a30e60791a5e4554fe7bb9f220097bda648826e5e812319fb78`.
+The compiler took 1073.06 seconds. [The form job](https://github.com/nona-friends/angular-nona-compat/actions/runs/51993398402/job/160757935343)
+passed the logical tests and failed on X11 while checking that the
+button for continuing sign-in was disabled. Nona 0.38 sets sensitivity
+on the [clipping wrapper](https://github.com/nona-friends/nona/blob/3a785121c27273241c9b92d2efe42c8dbde96958/src/runtime/gui-input.ts#L1610).
+[GTK 4.14.5](https://github.com/GNOME/gtk/blob/4.14.5/gtk/a11y/gtkatspicontext.c#L205-L212)
+exposes the local state of each accessible. The driver now follows the
+parent chain and retries detached controls. Seven driver tests passed
+locally. The failed job remains separate from the pending rerun.
+
 ### First SDK-backed Desktop ELF
 
 [Job 160673613595](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942/job/160673613595)
@@ -227,6 +264,13 @@ of Node in a network-isolated runtime container.
 
 ## Typed native components and local profile badges
 
+The [renderer test](native.test.mjs) now commits a scene before opening
+its window. This reproduced the loss of initial focus on Angular 21.
+The fix checks focus eligibility in the final tree when the window opens
+and only on newly mounted widgets thereafter. Tests on Angular 18–22
+passed for pre-rendering, disabled controls, competing focus requests,
+reordering and remounting a previously hidden branch.
+
 The [installed consumer](consumer.test.mjs) imports NColumn, NRow, NText,
 NButton and NInput directly. Its standalone template has no application
 marker directive or schema override. NInput uses Angular's string model,
@@ -268,7 +312,7 @@ installed Desktop build and two synthetic encrypted profiles in memory.
 It checked the initials and foreground and background colors computed
 from each alias, switching and locking, independent PIN budgets, removal
 of a badge and retention of the associated profile file contents. No
-remote images or real identities were used. The static inventory now maps
+remote images or real identities were used. At this checkpoint the inventory mapped
 37 of 47 Desktop components, 41 of 79 routes and 13 of 19 external targets
 to partial equivalents. The GTK badge scenario awaits hosted execution.
 

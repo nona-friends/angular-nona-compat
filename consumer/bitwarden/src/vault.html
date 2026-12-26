@@ -241,7 +241,15 @@
                     }
                   </n-row>
                   @if (!item.deleted && separateCopyRow(item)) {
-                    <vault-copy-actions [item]="item" [quick]="quickCopy()" (requested)="beginCopy(item, $event)" />
+                    @if (canTestSsh(item)) {
+                      <n-row [gap]="6">
+                        <vault-copy-actions [item]="item" [quick]="false" (requested)="beginCopy(item, $event)" />
+                        <button type="button" [attr.aria-label]="label('Test SSH request for') + ' ' + (item.name | ellipsis:80)"
+                          (click)="testSshRequest(item.id)">{{ label('Test SSH request') }}</button>
+                      </n-row>
+                    } @else {
+                      <vault-copy-actions [item]="item" [quick]="quickCopy()" (requested)="beginCopy(item, $event)" />
+                    }
                   }
                 } @empty {
                   <p>{{ language.t('noMatchingItems') }}.</p>
@@ -279,6 +287,12 @@
         @case ('generator') {
           <vault-generator (generated)="generated('password', $event)"
             (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
+        }
+        @case ('ssh-request') {
+          @if (sshPrompt(); as request) {
+            <p>{{ label('Test request only. No SSH agent is connected.') }}</p>
+            <vault-ssh-approval [request]="request" />
+          }
         }
         @case ('copy') {
           <ng-container [ngTemplateOutlet]="copyPicker" />

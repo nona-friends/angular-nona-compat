@@ -148,7 +148,11 @@ def visible_pair():
     return fields
 
 field, mirror = visible_pair()
-click(field)
+deadline = time.monotonic() + 10
+while not field.getState().contains(pyatspi.STATE_FOCUSED):
+    if time.monotonic() >= deadline:
+        raise AssertionError("NInput did not receive initial focus")
+    time.sleep(.05)
 
 def keys(*names):
     subprocess.run(["xdotool", "key", *names], check=True, timeout=5)

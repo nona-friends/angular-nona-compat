@@ -27,6 +27,8 @@ const modules = {
   'libs/common/src/platform/services/translation.service.ts': 'upstream/common/platform/services/translation.service.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.ts': 'upstream/export/export-desktop.component.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.html': 'upstream/export/export-desktop.component.html',
+  'apps/desktop/src/autofill/components/approve-ssh-request.ts': 'upstream/ssh/approve-ssh-request.ts',
+  'apps/desktop/src/autofill/components/approve-ssh-request.html': 'upstream/ssh/approve-ssh-request.html',
   'apps/desktop/src/auth/device-management/device-management-dialog.component.ts':
     'upstream/devices/device-management-dialog.component.ts',
   'apps/desktop/src/auth/device-management/device-management-dialog.component.html':
@@ -301,6 +303,47 @@ async function compile() {
       source = '// Bitwarden GPL-3.0. Modified for Nona on 2026-12-26. Return native hex text colors.\n' +
         'export class AvatarColors {\n' + contrast + color + '}\n'
     }
+    if (target === 'upstream/angular/ellipsis.pipe.ts') {
+      // GTK receives UTF-8 labels. A UTF-16 cut inside a surrogate pair
+      // would make the Angular value impossible to submit without loss.
+      const text = source.toString('utf8')
+      const cut = 'return value.substring(0, limit) + ellipsis;'
+      if (text.split(cut).length !== 2) throw Error('Review Desktop caption truncation')
+      source = '// Modified for Nona on 2026-12-26. Preserve UTF-16 pairs at the cutoff.\n' +
+        text.replace(cut, 'const last = value.charCodeAt(limit - 1);\n' +
+          '    if (last >= 0xd800 && last <= 0xdbff) limit--;\n    ' + cut)
+    }
+    if (target === 'upstream/ssh/approve-ssh-request.ts') {
+      // Preserve the request fields, namespace choice, form and submit handler.
+      // The native screen consumes open()'s data instead of spawning an overlay.
+      const text = source.toString('utf8')
+      const contract = text.indexOf('export interface ApproveSshRequestParams {')
+      const end = text.indexOf('\n}', contract)
+      const form = text.indexOf('  approveSshRequestForm = this.formBuilder.group({});')
+      const constructor = text.indexOf('  constructor(', form)
+      const open = text.indexOf('  static open(\n    dialogService: DialogService,\n')
+      const launch = text.indexOf('    return dialogService.open<boolean, ApproveSshRequestParams>(ApproveSshRequestComponent, {\n      data: {', open)
+      const close = text.indexOf('      },\n    });\n  }', launch)
+      const submit = text.indexOf('  submit = async () => {', close)
+      if (contract < 0 || end <= contract || form <= end || constructor <= form || open <= constructor ||
+          launch <= open || close <= launch || submit <= close ||
+          !text.includes('templateUrl: "approve-ssh-request.html"') ||
+          !text.slice(open, launch).includes('if (namespace === "git")') ||
+          !text.slice(launch, close).includes('action: actioni18nKey,') ||
+          !text.slice(submit).includes('await this.dialogRef.close(true);')) {
+        throw Error('Review Desktop SSH approval form and action')
+      }
+      source = '// Bitwarden GPL-3.0. Modified for Nona on 2026-12-26. Native dialog binding and inline request data.\n' +
+        'import { inject } from "@angular/core";\nimport { FormBuilder } from "@angular/forms";\n' +
+        text.slice(contract, end + 2) + '\nexport abstract class SshRequestForm {\n' +
+        '  private readonly formBuilder = inject(FormBuilder);\n' +
+        '  protected abstract readonly dialogRef: { close(allowed: boolean): void };\n' +
+        text.slice(form, constructor) +
+        text.slice(open, launch).replace('    dialogService: DialogService,\n', '')
+          .replace('  ) {', '  ): ApproveSshRequestParams {') +
+        '    return ' + text.slice(text.indexOf('data: {', launch) + 'data: '.length, close) +
+        '    };\n  }\n\n' + text.slice(submit)
+    }
     if (target === 'upstream/devices/device-management.component.ts') {
       // Keep the exact data contract for the shared item list and sorting
       // functions. The message bus and login approval dialog are unavailable.
@@ -330,6 +373,9 @@ async function compile() {
         'default', 'language', 'general', 'security', 'settings', 'clearSearch', 'searchVault', 'cancel',
         'vault', 'allItems', 'favorites', 'archiveNoun', 'trash', 'generator', 'folders', 'lockVault',
         'myItemsV2', 'allVaultItems', 'changeMasterPassword',
+        'sshkeyApprovalTitle', 'sshkeyApprovalMessageInfix', 'sshkeyApprovalMessageSuffix',
+        'agentForwardingWarningTitle', 'agentForwardingWarningText', 'unknownApplication',
+        'sshActionLogin', 'sshActionGitSign', 'sshActionSign', 'authorize', 'deny',
         'devices', 'desktop', 'firstLogin', 'currentSession', 'requestPending', 'trusted', 'recentlyActive',
         'recentlyActiveToday', 'recentlyActivePast7Days', 'recentlyActivePast14Days',
         'recentlyActivePast30Days', 'recentlyActiveOver30Days', 'close',
