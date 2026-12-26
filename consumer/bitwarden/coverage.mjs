@@ -193,12 +193,18 @@ function scenarioMap() {
       [gtk('click("Configure PIN")')]),
     'settings.controls': partial(
       'Choose a preset timeout, restore a custom duration and change a boolean preference.',
-      'Native templates omit form cards, policy indicators and reactive forms integration.',
-      [source('settings-controls.ts', 'export class SettingsSelectComponent'),
+      'Policy indicators, form control parity and reactive forms integration.',
+      [source('settings-controls.ts', 'export class SelectComponent'),
         source('settings-controls.ts', 'export class SettingsSwitchComponent')],
       [logical("await timeout('Custom')"), logical("await dispatch(find('toggle', 'Show usernames')")],
       [gtk('find("Inactivity timeout preset", pyatspi.ROLE_COMBO_BOX)')]),
-    'settings.card': missing('Desktop settings select card, projected control and validation.'),
+    'settings.card': partial(
+      'Use the pinned Desktop select card and template to project the timeout field, label, hint and validation error.',
+      'Browser select and form controls, required-field variants, styling, localization and GTK description announcements.',
+      [source('settings.html', '<app-settings-select-card>'), source('settings-controls.ts', 'export class ControlCardComponent'),
+        link('consumer/bitwarden/build.mjs', 'shared/settings-select-card.component.ts')],
+      [logical('PASS Desktop settings select card projection')],
+      [gtk('Verified timeout validation in the projected Desktop card')]),
     'import.shell': partial(
       'Two steps for offline profiles and a third destination step on the isolated server. Return to the source or file.',
       'Routed shell, file progress and policy-dependent steps.',
@@ -248,7 +254,7 @@ function scenarioMap() {
 }
 
 // Include non-routed dialogs, nested components and every external route target.
-// No component in this inventory is classified as a native port of its source.
+// Even reused Desktop components are partial when host controls or behavior differ.
 const groups = {
   'desktop.workspace': ['App', 'DesktopLayout'],
   'desktop.navigation': ['Avatar', 'DesktopSideNav', 'DesktopHeader'],

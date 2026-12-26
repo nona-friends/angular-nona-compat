@@ -4,7 +4,19 @@ import { SETTINGS_STATE_PAGES, SettingsStateService } from './upstream/settings/
 import { searchSettings } from './upstream/settings/search/search-settings.js';
 import type { SettingsPage } from './upstream/settings/settings-pages.js';
 import type { SettingsSearchEntry } from './settings-search-entry.js';
-import { SettingsSelectComponent, SettingsSwitchComponent } from './settings-controls.js';
+import { SelectComponent, SettingsSwitchComponent } from './settings-controls.js';
+import { SettingsSelectCardComponent } from './upstream/settings/shared/settings-select-card.component.js';
+import { I18nService } from '@bitwarden/common/platform/abstractions/i18n.service';
+
+// The timeout card has a custom error. Keep the other English messages
+// scoped to the card's required-field path.
+const fieldMessages: Pick<I18nService, 't'> = {
+  t(id) {
+    if (id === 'required') return 'Required';
+    if (id === 'inputRequired') return 'A value is required.';
+    throw Error('Unsupported field message ' + id);
+  },
+};
 
 export interface Preferences {
   pageSize: number;
@@ -74,8 +86,9 @@ function inRange(value: string, min: number, max: number) {
 @Component({
   standalone: true,
   selector: 'vault-settings',
-  imports: [SettingsSelectComponent, SettingsSwitchComponent],
+  imports: [SettingsSelectCardComponent, SelectComponent, SettingsSwitchComponent],
   providers: [
+    { provide: I18nService, useValue: fieldMessages },
     { provide: SETTINGS_STATE_PAGES, useFactory: settingsPages },
     SettingsStateService,
   ],
@@ -120,11 +133,14 @@ export class SettingsComponent {
         .map(entry => ({ entry, label: entry.labelKey }));
   });
 
+  readonly timeoutError = computed(() => inRange(this.lockMinutes(), 0, 1440) ? '' :
+    'Enter a whole number of minutes from 0 to 1440.');
   readonly error = computed(() => {
     if (!inRange(this.pageSize(), 1, 6)) return 'Items per page must be a whole number from 1 to 6.';
-    if (!inRange(this.lockMinutes(), 0, 1440)) return 'Enter a whole number of minutes from 0 to 1440.';
-    return '';
+    return this.timeoutError();
   });
+  readonly cardHasError = computed(() => !!this.timeoutError() &&
+    this.results().some(row => row.entry.id === 'lockMinutes'));
 
   navigate(section: Section) {
     this.section.set(section);

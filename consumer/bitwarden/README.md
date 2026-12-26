@@ -371,6 +371,9 @@ results** to return without losing your draft. Choose a timeout preset or
 enter a custom number of minutes. Zero disables the inactivity timer only.
 Changing sections preserves edits, including invalid values. Save is
 disabled until the whole draft is valid. Cancel discards changes.
+The timeout preset uses the original Desktop select card. Its projected
+hint remains visible while a custom duration is being edited. An invalid
+duration adds the error above the minutes field.
 
 By default search matches all terms against item names, summaries, host
 names and ID prefixes. Prefix a query with `>` to use Lunr. For example,
@@ -449,8 +452,21 @@ The temporary copy of `engine/email-calculator.ts` also gains three
 type-only non-null assertions for named match groups. The build checks
 the number of sites. The pinned SDK supplies the random characters.
 The pinned `SettingsStateService` resolves a local General and Security
-catalogue injected through `SETTINGS_STATE_PAGES`. The importer
-uses the client's format identifiers, extensions, API service, both import
+catalogue injected through `SETTINGS_STATE_PAGES`. The build takes both
+the [Desktop settings card](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/shared/settings-select-card.component.ts)
+and its external HTML unchanged. Angular runs the card's required
+content query and effect. Named projection distributes the label and
+hint. The field container directive, error component and translation
+pipe also come from the pinned sources. The package aliases expose a
+small native control card, single select and form field module. The
+scope is a string-valued preset with an English error message. This
+does not provide the full web component library, Angular Forms, a
+translation catalogue, CSS or required-field presentation. The label
+becomes the dropdown's accessible name. Description IDs are present in
+the logical tree. Nona 0.38.0 has no separate description property for
+this control, so announcements of the hint and error remain unverified.
+
+The importer uses the client's format identifiers, extensions, API service, both import
 request classes and index pairs. The local `upstream/` declarations provide
 type-only interfaces for these dependencies, including the subset of encrypted
 request fields used here, without loading the entire tools registry.
@@ -484,8 +500,9 @@ the SDK calls needed here. Nona provides the HTTP transport through
 the explicit loopback port and method and path allowlist, rejects redirects
 and uses a 15-second timeout and an 8 MiB response bound. The client uses
 this transport for server settings, registration start, password hints,
-profile, full sync, folder removal, fixture team setup,
-collection administration and batch import. The SDK owns the other write requests.
+profile, account revision checks, full sync, folder removal, fixture team setup,
+collection administration and batch import. The SDK uses it for the
+recipient grant and encrypted Send retrieval as well as the other write requests.
 The fixture issues unique whole-second revisions to
 match the [SDK V2 edit serialization](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-vault/src/cipher/cipher.rs).
 
@@ -546,13 +563,14 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 23 | 56 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 29 | 18 |
+| Desktop components | 30 | 17 |
 | External route components | 8 | 11 |
 
 The map describes functional overlap. The account switcher appears in
 sixteen original route declarations. Only the lock screen header counts
-as a partial analogue. No row claims full parity, reuse of the original
-component or a passing test. For the first native sample
+as a partial analogue. Even the original select card counts as partial
+because its host controls differ. The map alone establishes no passing
+tests or complete routes. For the first native sample
 session and its limitations see the [verification report](../../REPORT.md).
 
 | Area | Exercised in the logical AOT test | Remaining |

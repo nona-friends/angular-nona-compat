@@ -39,14 +39,17 @@
       }
       @case ('lockMinutes') {
         <n-column [gap]="4">
-          <vault-settings-select label="Inactivity timeout preset" [options]="presets"
-            [value]="preset()" (valueChange)="preset.set($event)" />
+          <app-settings-select-card>
+            <span ngProjectAs="bit-label">Inactivity timeout preset</span>
+            <span ngProjectAs="bit-hint">{{ result.entry.descriptionKey }}</span>
+            <bit-select controlId="timeout-preset" [options]="presets" [message]="timeoutError()"
+              [value]="preset()" (valueChange)="preset.set($event)" />
+          </app-settings-select-card>
           <n-row [gap]="8">
             <label for="lockMinutes">{{ result.label }}</label>
             <input id="lockMinutes" type="text" [attr.aria-label]="result.label"
               [value]="lockMinutes()" (input)="editMinutes($any($event.target).value)">
           </n-row>
-          <span>{{ result.entry.descriptionKey }}</span>
         </n-column>
       }
       @case ('pin') {
@@ -67,7 +70,7 @@
   } @empty {
     <p>No matching settings.</p>
   }
-  @if (error()) {
+  @if (error() && (!cardHasError() || error() !== timeoutError())) {
     <span>{{ error() }}</span>
   }
   <n-row [gap]="8">

@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: taiga-native-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
 jobs:
   taiga:
     runs-on: ubuntu-24.04

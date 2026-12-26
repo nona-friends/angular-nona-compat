@@ -43,6 +43,39 @@ distinguish slow progress, a stalled compiler or a particular phase.
 The original job did not record a hash of the input bundle. Later probes
 also refresh generated views on memory growth and check that behavior.
 
+## Reproduction with the Desktop SDK
+
+The Linux run for
+[`ac712d4f5c54c3c2b97d52c6204211b45bdd0293`](https://github.com/nona-friends/angular-nona-compat/actions/runs/51944948335)
+compiled both inputs with the same published CLI. On 2026-12-26 the
+[SDK-only job](https://github.com/nona-friends/angular-nona-compat/actions/runs/51944948335/job/160603690269)
+ran from 16:08:49 to 16:23:49 UTC inside `timeout 900`. The
+[Desktop compile command](https://github.com/nona-friends/angular-nona-compat/actions/runs/51944948335/job/160603689970)
+ran from 16:09:15 to 16:24:15 UTC. Both returned 124 before an ELF
+could be verified. The SDK control completed through `SDK closed`.
+The Desktop Node checks also passed, including the private file test.
+Neither failure identifies the slow compiler phase.
+
+To reproduce the Desktop case at that revision, use the Linux prerequisites
+above and a fresh checkout of the compatibility repository.
+
+```sh
+mkdir -p out/bitwarden/receipts out/21
+git init out/upstream
+git -C out/upstream fetch --depth=1 https://github.com/bitwarden/clients.git 6fdd01bf2bdcee11012e77942ebdff66062b3296
+git -C out/upstream checkout --detach FETCH_HEAD
+npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
+npm run build:bitwarden -- out/upstream
+npm run test:bitwarden
+npm run test:profiles
+cp out/bitwarden/desktop.js out/21/probe.js
+bash ci/build-elf.sh 21
+```
+
+Acceptance requires the SDK control and ELF to emit the same markers,
+followed by the full Desktop scenario in clean Ubuntu. Increasing a
+timeout or obtaining a successful compiler exit alone cannot establish this.
+
 ## Current experiment
 
 Use the [build instructions](../README.md#build) and the

@@ -39,6 +39,16 @@ does not identify a compiler phase. No SDK executable was tested.
 The [other job in that run](https://github.com/nona-friends/angular-nona-compat/actions/runs/51942489657/job/160595975955)
 exercised an earlier GTK sample without the SDK.
 
+At [ac712d4](https://github.com/nona-friends/angular-nona-compat/actions/runs/51944948335)
+the Ubuntu Node control passed the Desktop AOT tests, SDK encryption of all
+eight item types, private profile file and process-independent profile
+listing, unlock, encrypted JSON export, lock during save and damaged data
+rejection. The [evidence archive](https://github.com/nona-friends/angular-nona-compat/actions/runs/51944948335/artifacts/17921214940)
+has SHA-256 `fa4d6bcd28925d29c0d8763539275a52761a8edf42e7ca613f9812120705ca01`
+according to the upload step. It contains test records. Both the standalone
+SDK and Desktop compile commands hit 900 seconds and returned 124.
+No executable was verified in this run.
+
 The revised probe passed its eight ordered status checks in the Node
 22.22.3 VM on Windows. The input produced by
 `node consumer/bitwarden/sdk/build.mjs out/sdk-source/sdk.tgz` measured
@@ -193,6 +203,15 @@ that changing a preset preserved custom minutes, and that Cancel and
 Save discarded or applied the draft respectively. The test used the
 logical GUI with Angular 21.2.27.
 
+The installed consumer compiled the pinned Desktop
+`SettingsSelectCardComponent` and its unmodified external template.
+The test checked that the projected label referenced the actual dropdown.
+A custom duration of 1441 minutes added the error ID before the hint ID.
+Changing the duration to 25 removed the error and kept the same widget.
+The logical tree and adapter checks passed. The X11 test definition also
+checks that invalid input disables Save and correcting it enables Save.
+GTK execution and any announcement of the description remain unverified.
+
 The offline profile checks used 14 synthetic items. Three types are
 absent from the pinned SDK's JSON export format. The test required
 explicit consent to a partial export, reopened the result and restored
@@ -272,8 +291,20 @@ The logical adapter supplies bounds for this test. The independent
 consumer builds a long external template with a return button and checks
 that changing the scroll position retains the select and other controls.
 The X11 scripts add wheel input, a short window and Ctrl+F recovery.
-These GTK scenarios, including keyboard traversal into clipped controls,
-still need native evidence. No Wayland run is claimed.
+These GTK scenarios still need native evidence. Tab traversal into
+fully clipped controls is a separate open check. No Wayland run is claimed.
+
+## Scheduling repeated builds
+
+The external consumer and ELF workflows group development pushes by
+workflow and branch. The Taiga and Desktop workflows group PR runs by
+workflow and pull request. In each group the running job continues and
+only the newest additional run waits. Default-branch pushes, manual runs
+and the tag release workflow use separate groups. See
+[GitHub's concurrency rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+The YAML check compared triggers, permissions, jobs and matrices to
+the previous revision. Hosted results still need to match the candidate
+commit.
 
 ## Build and Node witness
 

@@ -81,8 +81,8 @@ def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
 
 def wait_text(name, value):
     if name not in ("Name", "Search vault", "Search sources", "Search settings",
-                    "Profile alias", "Shared folder name"):
-        raise AssertionError("Only synthetic name and search fields may be read")
+                    "Profile alias", "Shared folder name", "Inactivity timeout (minutes)"):
+        raise AssertionError("Only allowlisted synthetic controls may be read")
 
     def matches():
         for field in visible(name, pyatspi.ROLE_TEXT):
@@ -351,6 +351,14 @@ click("General")
 paste("Search settings", "lock minutes")
 click("Open timeout")
 find("Inactivity timeout preset", pyatspi.ROLE_COMBO_BOX)
+paste("Inactivity timeout (minutes)", "1441")
+wait_for("invalid timeout disables save", lambda: any(
+    not button.getState().contains(pyatspi.STATE_SENSITIVE)
+    for button in visible("Save settings", pyatspi.ROLE_PUSH_BUTTON, sensitive=False)
+))
+paste("Inactivity timeout (minutes)", "5")
+find("Save settings")
+print("Verified timeout validation in the projected Desktop card")
 click("Back to results")
 wait_text("Search settings", "lock minutes")
 click("Clear search")

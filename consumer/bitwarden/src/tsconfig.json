@@ -2,16 +2,18 @@
   "compilerOptions": {
     "paths": {
       "@bitwarden/common/abstractions/api.service": ["./upstream/common/abstractions/api.service.d.ts"],
+      "@bitwarden/common/platform/abstractions/i18n.service": ["./upstream/common/platform/abstractions/i18n.service.ts"],
       "@bitwarden/common/models/request/*": ["./upstream/common/models/request/*"],
       "@bitwarden/admin-console/common": ["./upstream/admin-console/common.d.ts"],
       "@bitwarden/common/vault/enums": ["./enums.ts"],
       "@bitwarden/common/platform/misc/wordlist": ["./upstream/common/wordlist.ts"],
       "@bitwarden/common/tools/util": ["./upstream/common/tools/util.ts"],
       "@bitwarden/common/vault/utils/cipher-view-like-utils": ["./model.ts"],
+      "@bitwarden/components": ["./settings-controls.ts"],
       "@bitwarden/components/*": ["./upstream/components/*"],
       "@bitwarden/generator/*": ["./upstream/generator/*"],
       "@bitwarden/importer/*": ["./upstream/importer/*"],
-      "@bitwarden/ui-common": ["./upstream/ui-common/safe-injection-token.ts"],
+      "@bitwarden/ui-common": ["./ui-common.ts"],
       "@bitwarden/vault/*": ["./upstream/vault/*"],
       "@bitwarden/angular/*": ["./upstream/angular/*"]
     }

@@ -35,9 +35,11 @@ const modules = {
   'libs/angular/src/platform/pipes/ellipsis.pipe.ts': 'upstream/angular/ellipsis.pipe.ts',
   'libs/angular/src/pipes/pluralize.pipe.ts': 'upstream/angular/pluralize.pipe.ts',
   'libs/ui/common/src/di/safe-injection-token.ts': 'upstream/ui-common/safe-injection-token.ts',
+  'libs/ui/common/src/i18n.pipe.ts': 'upstream/ui-common/i18n.pipe.ts',
   'libs/common/src/auth/models/request/password-hint.request.ts': 'upstream/common/password-hint.request.ts',
 }
 for (const file of ['models/response/base.response.ts', 'platform/services/config/config-api.service.ts',
+  'platform/abstractions/i18n.service.ts', 'platform/abstractions/translation.service.ts',
   'platform/abstractions/config/config-api.service.abstraction.ts', 'platform/models/response/server-config.response.ts',
   'platform/models/domain/server-settings.ts', 'platform/services/default-server-settings.service.ts']) {
   modules['libs/common/src/' + file] = 'upstream/common/' + file
@@ -47,6 +49,7 @@ for (const file of ['register-send-verification-email.request.ts', 'register-sta
   modules['libs/common/src/auth/models/request/registration/' + file] = 'upstream/registration/' + file
 }
 for (const file of ['definitions/setting-definition.ts', 'definitions/settings-state.service.ts',
+  'shared/settings-select-card.component.ts', 'shared/settings-select-card.component.html',
   'search/settings-search-entry.ts', 'search/search-settings.ts']) {
   modules['apps/desktop/src/app/accounts/settings/' + file] = 'upstream/settings/' + file
 }
@@ -67,6 +70,7 @@ for (const file of ['components/import-source-select/picker-vendor-data.ts', 'mo
   modules['libs/importer/src/' + file] = 'upstream/importer/' + file
 }
 for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'item/item-group.component.ts',
+  'form-field/field-container.directive.ts', 'form-field/error.component.ts',
   'card/card-content.component.ts']) {
   modules['libs/components/src/' + file] = 'upstream/components/' + file
 }

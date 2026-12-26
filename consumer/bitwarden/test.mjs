@@ -281,9 +281,36 @@ try {
   assert.ok(hasText('Security · Inactivity timeout (minutes)'))
   const minutes = () => find('entry', 'Inactivity timeout (minutes)').props.text
   const timeout = label => select('Inactivity timeout preset', label)
+  const descendants = node => [node, ...node.children.flatMap(descendants)]
+  function checkCard(invalid) {
+    const nodes = descendants(client.renderer.host)
+    const cards = nodes.filter(node => node.name === 'app-settings-select-card')
+    assert.equal(cards.length, 1, 'Missing pinned Desktop select card')
+    const inside = descendants(cards[0])
+    const select = inside.find(node => node.name === 'select')
+    assert.ok(select?.id)
+    const label = inside.find(node => node.name === 'label' && node.getAttribute('for') === select.id)
+    assert.equal(label?.textContent.trim(), 'Inactivity timeout preset')
+    const ids = select.getAttribute('aria-describedby').split(' ')
+    const referenced = ids.map(id => nodes.filter(node => node.id === id))
+    assert.ok(referenced.every(matches => matches.length === 1 && inside.includes(matches[0])))
+    const hint = 'Lock a profile or end a sample session after 1 to 1440 minutes. Set 0 to disable.'
+    const error = 'Enter a whole number of minutes from 0 to 1440.'
+    assert.ok(hasText(hint))
+    assert.deepEqual(referenced.map(([node]) => node.textContent.trim()), invalid ? [error, hint] : [hint])
+    assert.equal(hasText(error), invalid)
+    return find('dropdown', 'Inactivity timeout preset')
+  }
+  const presetWidget = checkCard(false)
   await timeout('15 minutes')
   assert.equal(minutes(), '15')
   await input('Inactivity timeout (minutes)', '1441')
+  assert.ok(checkCard(true) === presetWidget)
+  await input('Inactivity timeout (minutes)', '25')
+  assert.ok(checkCard(false) === presetWidget)
+  await input('Inactivity timeout (minutes)', '1441')
+  assert.ok(checkCard(true) === presetWidget)
+  console.log('PASS Desktop settings select card projection, hint, live validation and retained dropdown')
   await click('Back to results')
   assert.equal(find('entry', 'Search settings').props.text, 'LoCK minutes')
   await click('Clear search')
