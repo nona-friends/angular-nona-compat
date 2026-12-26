@@ -2,6 +2,7 @@
 // No persistent state is enabled by default, even between instances.
 const prefix = 'nona-bitwarden-test-v1-';
 const suffix = '.enc';
+const csvName = /^bitwarden-import-[a-zA-Z0-9_-]{1,48}\.csv$/;
 const limit = 8 * 1024 * 1024;
 
 export function validAlias(name: string): boolean {
@@ -138,13 +139,31 @@ class PrivateDirectory {
   }
 
   read(name: string): string | null {
+    return this.readPrivate(this.path(name), limit);
+  }
+
+  csvFiles() {
     this.verifyDirectory();
-    const path = this.path(name);
+    const files = this.fs.readdirSync(this.directory).filter(file => csvName.test(file));
+    this.verifyDirectory();
+    return files.sort();
+  }
+
+  csv(file: string): string {
+    check(csvName.test(file), unsafe);
+    const data = this.readPrivate(this.directory + '/' + file, 1024 * 1024);
+    check(data !== null, 'Missing test CSV.');
+    return data;
+  }
+
+  private readPrivate(path: string, maxBytes: number): string | null {
+    this.verifyDirectory();
     const before = this.inspectFile(path);
     if (!before) {
       this.verifyDirectory();
       return null;
     }
+    check(Number(before.size) <= maxBytes, 'Test file too large.');
     const bytes = this.fs.readFileSync(path);
     this.verifyDirectory();
     check(bytes.length === Number(before.size) && sameFile(before, this.inspectFile(path)), changed);
@@ -194,6 +213,13 @@ export class ProfileStorage {
 
   names(): string[] {
     return this.disk ? this.disk.names() : [...this.memory.keys()].sort();
+  }
+
+  csvFiles() { return this.disk?.csvFiles() ?? []; }
+
+  csv(file: string) {
+    check(this.disk, 'Import requires a private test directory.');
+    return this.disk.csv(file);
   }
 
   exportFile(id: string, encrypted: string) {

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { posix, resolve } from 'node:path';
+import { buildCoverage } from './coverage.mjs';
 
 const revision = '6fdd01bf2bdcee11012e77942ebdff66062b3296';
 const desktop = 'apps/desktop/src';
@@ -35,6 +36,9 @@ const components = [];
 const platformImports = new Map();
 const refs = { ipc: [], browser: [] };
 for (const [file, source] of sources) {
+  if ([...source.matchAll(/^@Component\(/gm)].length > 1) {
+    throw Error('Multiple components require an explicit mapping in ' + file);
+  }
   const component = source.match(/^@Component\(\{([\s\S]*?)^\}\)\s*export class (\w+)/m);
   if (component) {
     const template = component[1].match(/\btemplateUrl:\s*"([^"]+)"/)?.[1];
@@ -92,6 +96,7 @@ const settings = sources.get(settingsRoutes);
 const settingsComponent = settings.match(/component: (\w+),/)?.[1];
 if (!pages.length || !settingsComponent || !settings.includes('redirectTo: SETTINGS_PAGES[0].id') ||
     !settings.includes('path: page.id')) throw Error('Unexpected settings routes');
+const lazyTargets = new Map();
 
 for (const [i, declaration] of declarations.entries()) {
   const { index, indent, segment } = declaration;
@@ -100,6 +105,11 @@ for (const [i, declaration] of declarations.entries()) {
   parents.push({ indent, path });
   const block = routeLines.slice(index, declarations[i + 1]?.index).join('\n');
   const lazy = block.match(/\bmod\.(\w+Component)/)?.[1];
+  if (block.includes('loadComponent:') || lazy) {
+    const target = block.match(/\bloadComponent:\s*\(\)\s*=>\s*import\("(\.\/[^"]+)"\)\.then\(\s*\(mod\) => mod\.(\w+Component),?\s*\)/);
+    if (!target || target[2] !== lazy) throw Error('Unexpected lazy route at line ' + (index + 1));
+    lazyTargets.set(index + 1, posix.join(posix.dirname(routeFile), target[1] + '.ts'));
+  }
   const component = lazy ?? block.match(/\bcomponent:\s*(\w+)/)?.[1];
   const route = {
     file: routeFile, line: index + 1, path, segment,
@@ -134,9 +144,15 @@ for (const route of routes) {
   if (!route.component) continue;
   route.componentFile = componentPaths.get(route.component);
   if (!route.componentFile) throw Error('Missing component source for ' + route.component);
+  if (route.lazy && lazyTargets.get(route.line) !== route.componentFile) {
+    throw Error('Lazy component does not match its import at line ' + route.line);
+  }
 }
 
-if (components.length !== 47 || declarations.length !== 76 || routes.length !== 79) {
+if (components.length !== 47 || componentPaths.size !== components.length + external.size ||
+    declarations.length !== 76 || routes.length !== 79 || lazyTargets.size !== 3 ||
+    (sources.get(routeFile).match(/\bloadComponent\s*:/g) ?? []).length !== lazyTargets.size ||
+    /\bloadChildren\s*:/.test(sources.get(routeFile))) {
   throw Error('Unexpected component or route count in the pinned Desktop sources');
 }
 
@@ -154,6 +170,7 @@ const inventory = {
     externalRouteComponents: external.size },
   components,
   routes,
+  coverage: buildCoverage(routes, componentPaths),
   platform: {
     scope: 'Selected import references including type-only imports, plus lexical IPC and browser global references. Transitive dependencies are outside the scan.',
     dependencies,

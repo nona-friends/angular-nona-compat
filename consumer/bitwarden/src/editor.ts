@@ -1,10 +1,11 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, input, output, type SimpleChanges } from '@angular/core';
 import { CipherType, toCipherTypeName } from '@bitwarden/common/vault/enums';
 import { CreditCardNumberPipe } from '@bitwarden/vault/pipes/credit-card-number.pipe';
+import { UriMatchType } from '@bitwarden/sdk-internal';
 import { CustomFieldsComponent, customFieldError } from './custom-fields.js';
 import { GeneratorComponent } from './generator.js';
 import { VerificationCode } from './verification-code.js';
-import type { CustomField, Folder, VaultItem } from './model.js';
+import type { CustomField, Folder, LoginAddress, VaultItem } from './model.js';
 
 interface Field {
   key: string;
@@ -102,6 +103,7 @@ const fieldsByType: Record<CipherType, readonly Field[]> = {
 @Component({
   selector: 'vault-editor',
   standalone: true,
+  host: { '(keydown.escape)': 'escape()' },
   imports: [CreditCardNumberPipe, GeneratorComponent, CustomFieldsComponent, VerificationCode],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './editor.html',
@@ -109,6 +111,7 @@ const fieldsByType: Record<CipherType, readonly Field[]> = {
 export class ItemEditorComponent {
   readonly item = input.required<VaultItem>();
   readonly folders = input.required<Folder[]>();
+  readonly canReprompt = input(false);
   readonly saved = output<VaultItem>();
   readonly cancelled = output<void>();
   readonly types = CipherType;
@@ -118,7 +121,14 @@ export class ItemEditorComponent {
   typeName = '';
   fields: readonly Field[] = [];
   page = 0;
-  tab: 'details' | 'organize' | 'custom' | 'history' = 'details';
+  tab: 'details' | 'organize' | 'custom' | 'history' | 'websites' = 'details';
+  readonly matches = [
+    { id: UriMatchType.Domain, label: 'Base domain' }, { id: UriMatchType.Host, label: 'Host' },
+    { id: UriMatchType.StartsWith, label: 'Starts with' }, { id: UriMatchType.Exact, label: 'Exact' },
+    { id: UriMatchType.RegularExpression, label: 'Regular expression' }, { id: UriMatchType.Never, label: 'Never' },
+  ];
+  addresses: LoginAddress[] = [];
+  position = 0;
   customFields: CustomField[] = [];
   generating = false;
   revealed = '';
@@ -127,6 +137,11 @@ export class ItemEditorComponent {
     if (!changes['item']) return;
     const item = this.item();
     this.draft = { ...item, fields: { ...item.fields } };
+    this.addresses = [
+      { uri: item.fields.uri ?? '', match: item.uriMatch },
+      ...(item.additionalUris ?? []).map(row => ({ ...row })),
+    ];
+    this.position = 0;
     this.customFields = (item.customFields ?? []).map(field => ({ ...field }));
     this.typeName = toCipherTypeName(item.type)?.replace(/([a-z])([A-Z])/g, '$1 $2') ?? '';
     this.fields = fieldsByType[item.type];
@@ -144,9 +159,43 @@ export class ItemEditorComponent {
     this.tab = tab;
   }
 
+  escape() {
+    this.revealed = '';
+    if (this.generating) this.generating = false;
+    else this.showPage(0);
+  }
+
   get error() {
     if (!this.draft.name.trim()) return 'Enter an item name to save.';
+    if (this.addresses.length > 1 && this.addresses.some(row => !row.uri.trim())) {
+      return 'Enter or remove each empty website.';
+    }
     return customFieldError(this.customFields, this.draft.type);
+  }
+
+  changeField(key: string, value: string) {
+    if (key === 'uri') this.addresses[0].uri = value;
+    else this.draft.fields[key] = value;
+  }
+
+  addAddress() {
+    this.addresses.push({ uri: '' });
+    this.position = this.addresses.length - 1;
+  }
+
+  removeAddress() {
+    this.addresses.splice(this.position, 1);
+    if (!this.addresses.length) this.addresses.push({ uri: '' });
+    this.position = Math.min(this.position, this.addresses.length - 1);
+  }
+
+  promoteAddress() {
+    this.addresses.unshift(...this.addresses.splice(this.position, 1));
+    this.position = 0;
+  }
+
+  setMatch(id: string) {
+    this.addresses[this.position].match = this.matches.find(match => String(match.id) === id)?.id;
   }
 
   toggleReveal(key: string) {
@@ -167,6 +216,14 @@ export class ItemEditorComponent {
   save() {
     if (this.error) return;
     const customFields = this.customFields.map(field => ({ ...field, name: field.name.trim() }));
-    this.saved.emit({ ...this.draft, name: this.draft.name.trim(), fields: { ...this.draft.fields }, customFields });
+    const item = { ...this.draft, name: this.draft.name.trim(), fields: { ...this.draft.fields }, customFields };
+    if (item.type === CipherType.Login) {
+      const [first, ...rest] = this.addresses;
+      if (first.uri) item.fields.uri = first.uri;
+      else delete item.fields.uri;
+      item.uriMatch = first.uri ? first.match : undefined;
+      item.additionalUris = rest.map(row => ({ ...row }));
+    }
+    this.saved.emit(item);
   }
 }

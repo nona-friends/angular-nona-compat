@@ -33,7 +33,7 @@ jobs:
           curl -fsSL --retry 3 -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
           node consumer/bitwarden/sdk/build.mjs
       - name: Compile the same SDK probe to an ELF
-        run: bash ci/build-elf.sh sdk-probe
+        run: bash ci/bitwarden-desktop.build.sh sdk-probe
       - name: Run the SDK in Ubuntu without Node
         run: |
           cd out/sdk-probe
@@ -54,6 +54,7 @@ jobs:
             out/sdk-probe/SHA256SUMS
             out/sdk-probe/file.txt
             out/sdk-probe/sdk.log
+            out/sdk-probe/receipts/
   desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -85,7 +86,7 @@ jobs:
         run: |
           mkdir -p out/21
           cp out/bitwarden/desktop.js out/21/probe.js
-          bash ci/build-elf.sh 21
+          bash ci/bitwarden-desktop.build.sh 21
           cp out/21/probe out/bitwarden/desktop
       - name: Exercise GTK with native input on X11
         run: |

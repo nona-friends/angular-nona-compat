@@ -1,10 +1,11 @@
 import {
-  CardLinkedId, CipherType, FieldType, IdentityLinkedId, LoginLinkedId,
+  CardLinkedId, CipherRepromptType, CipherType, FieldType, IdentityLinkedId, LoginLinkedId,
 } from '@bitwarden/common/vault/enums';
 import type {
-  CipherId, CipherView, FieldView, FolderId, LinkedIdType, LoginView, PasswordHistoryView,
+  CipherId, CipherView, FieldView, FolderId, LinkedIdType, LoginUriView, LoginView, PasswordHistoryView,
 } from '@bitwarden/sdk-internal';
-import type { CustomField, VaultItem } from './model.js';
+import { UriMatchType } from '@bitwarden/sdk-internal';
+import type { CustomField, LoginAddress, VaultItem } from './model.js';
 
 // The editor copies items with object spread. Keep SDK-only data on an enumerable
 // symbol so those copies retain it without exposing it as an editable field.
@@ -124,12 +125,22 @@ function history(entry: PasswordHistoryView): PasswordHistoryView {
   return { password: entry.password, lastUsedDate: timestamp(entry.lastUsedDate) };
 }
 
+function address(item: LoginUriView | LoginAddress): LoginAddress {
+  only(item, ['uri', 'match', 'uriChecksum']);
+  requireSupported(typeof item.uri === 'string', 'missing login address');
+  requireSupported(item.match === undefined || (typeof item.match === 'number' &&
+    Object.values(UriMatchType).includes(item.match)), 'unknown address matching rule');
+  return { uri: item.uri, match: item.match };
+}
+
 /** Map an editable, personal item. The caller manages revision dates on edits. */
 export function toCipherView(item: VaultItem): CipherView {
   const extra = (item as EditorItem)[metadata];
   requireSupported(!extra || (extra.id === item.id && extra.type === item.type), 'changed identity or type');
   const kind = payload[item.type];
   requireSupported(kind, 'unknown cipher type');
+  requireSupported(kind === 'login' || (!item.additionalUris?.length && item.uriMatch === undefined),
+    'unexpected addresses');
   const special = kind === 'login' ? ['uri'] : kind === 'sshKey' ? ['keyFingerprint'] : [];
   only(item.fields, [...direct[kind], ...special]);
   const fields = strings(item.fields, direct[kind]);
@@ -138,7 +149,9 @@ export function toCipherView(item: VaultItem): CipherView {
     id: uuid<CipherId>(item.id),
     folderId: item.folderId === null ? undefined : uuid<FolderId>(item.folderId),
     collectionIds: [], name: item.name, notes: item.notes || undefined,
-    favorite: item.favorite, type: item.type, reprompt: 0, edit: true, viewPassword: true,
+    favorite: item.favorite, type: item.type,
+    reprompt: item.reprompt ? CipherRepromptType.Password : CipherRepromptType.None,
+    edit: true, viewPassword: true,
     organizationUseTotp: extra?.organizationUseTotp ?? false,
     permissions: extra?.permissions && { ...extra.permissions },
     localData: extra?.localData && { ...extra.localData },
@@ -152,12 +165,16 @@ export function toCipherView(item: VaultItem): CipherView {
   };
   switch (kind) {
     case 'login': {
-      const uri = item.fields.uri;
-      const original = extra?.login?.uris?.[0];
-      // The SDK recomputes the checksum when the address changes.
-      cipher.login = { ...extra?.login, ...fields, uris: uri === undefined ? [] : [
-        original && original.uri === uri ? { ...original } : { uri, match: original?.match },
-      ] };
+      const addresses: LoginAddress[] = [];
+      if (item.fields.uri !== undefined) addresses.push({ uri: item.fields.uri, match: item.uriMatch });
+      addresses.push(...item.additionalUris ?? []);
+      // Keep a checksum only with its original URI. The SDK computes it for new values.
+      const original = new Map(extra?.login?.uris?.map(previous => [previous.uri, previous]));
+      const uris = addresses.map(row => {
+        const value = address(row);
+        return { ...value, uriChecksum: original.get(value.uri)?.uriChecksum };
+      });
+      cipher.login = { ...extra?.login, ...fields, uris };
       break;
     }
     case 'secureNote': cipher.secureNote = { type: 0 }; break;
@@ -175,15 +192,15 @@ export function toCipherView(item: VaultItem): CipherView {
 }
 
 /**
- * Restricted or partial views must never become unrestricted editor input.
- * This editor supports one URI, personal ownership and no attachments or
- * passkeys. Reject unrepresented data before showing an editable record.
+ * Only personal ciphers without attachments or passkeys are editable.
+ * Preserve the reprompt flag so the desktop can gate access to the editor.
  */
 export function fromCipherView(cipher: CipherView): VaultItem {
   const kind = payload[cipher.type];
   requireSupported(kind, 'unknown cipher type');
   requireSupported(!cipher.partial && cipher.edit === true && cipher.viewPassword === true &&
-    cipher.reprompt === 0, 'restricted or partial cipher');
+    (cipher.reprompt === CipherRepromptType.None || cipher.reprompt === CipherRepromptType.Password),
+    'restricted or partial cipher');
   requireSupported(cipher.collectionIds.length === 0 && cipher.organizationId === undefined,
     'shared or organization cipher');
   requireSupported(!cipher.attachments?.length && !cipher.attachmentDecryptionFailures?.length,
@@ -206,20 +223,16 @@ export function fromCipherView(cipher: CipherView): VaultItem {
     permissions: cipher.permissions && { ...cipher.permissions },
     localData: cipher.localData && { ...cipher.localData },
   };
+  let addresses: LoginAddress[] = [];
   if (cipher.login) {
     const login = cipher.login;
     only(login, [...direct.login, 'uris', 'passwordRevisionDate', 'autofillOnPageLoad',
       'httpAuthenticationEnabled', 'fido2Credentials']);
     requireSupported(!login.fido2Credentials?.length, 'passkeys');
-    requireSupported((login.uris?.length ?? 0) <= 1, 'multiple login addresses');
-    const address = login.uris?.[0];
-    if (address) {
-      only(address, ['uri', 'match', 'uriChecksum']);
-      requireSupported(typeof address.uri === 'string', 'missing login address');
-      fields.uri = address.uri;
-    }
+    addresses = login.uris?.map(address) ?? [];
+    if (addresses.length) fields.uri = addresses[0].uri;
     extra.login = {
-      uris: address ? [{ ...address }] : [],
+      uris: login.uris?.map(value => ({ ...value })),
       passwordRevisionDate: login.passwordRevisionDate,
       autofillOnPageLoad: login.autofillOnPageLoad,
       httpAuthenticationEnabled: login.httpAuthenticationEnabled,
@@ -235,6 +248,8 @@ export function fromCipherView(cipher: CipherView): VaultItem {
   }
   const item: EditorItem = {
     id, type: cipher.type, name: cipher.name, notes: cipher.notes ?? '', favorite: cipher.favorite,
+    reprompt: cipher.reprompt === CipherRepromptType.Password,
+    uriMatch: addresses[0]?.match, additionalUris: addresses.slice(1),
     folderId: cipher.folderId === undefined ? null : uuid<string>(cipher.folderId),
     fields, customFields: cipher.fields?.map(field => customField(field, cipher.type)),
     passwordHistory: cipher.passwordHistory?.map(history),

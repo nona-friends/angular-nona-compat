@@ -24,9 +24,22 @@ For large generated JavaScript inputs, `--compact` removes whitespace from
 the bundle without enabling identifier or syntax minification.
 
 The renderer supports semantic containers, labels, headings, custom component
-hosts and submit events. Use separate Angular branches to switch an entry
+hosts and submit events. A disabled `fieldset` disables the controls in it,
+except for its first direct legend. Captions referenced by `aria-labelledby`
+follow the ID order and exclude editable values. Text-only headings expose
+the native heading role. Use separate Angular branches to switch an entry
 between masked and visible states. Single-line readonly fields are disabled.
 Multiline fields use the native text view's editable flag.
+
+Use `(keydown.escape)` or `(keyup.control.k)` to observe navigation and
+shortcut keys from focused controls. The event travels through the logical
+tree. Matching includes the modifier keys. Printable keystrokes in password
+widgets stay private. For ordinary entries and text views use `(input)`
+for text, including input method edits. GTK owns Tab traversal and activation.
+These delayed Angular events cannot cancel native editing. To consume a key
+before default handling use the window shortcut API, for example
+`app.addShortcut(102, 4, focusSearch)` for Ctrl+F. The scene unregisters
+these shortcuts on close.
 
 ## Ticket workspace
 

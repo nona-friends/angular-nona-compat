@@ -1,0 +1,283 @@
+import { readFileSync } from 'node:fs';
+
+// Static links into this checkout. Require an unambiguous anchor so that
+// moving a test changes the line number and deleting it invalidates the map.
+const lines = new Map();
+function link(file, anchor) {
+  if (!lines.has(file)) {
+    lines.set(file, readFileSync(new URL('../../' + file, import.meta.url), 'utf8').split(/\r?\n/));
+  }
+  const hits = lines.get(file).flatMap((line, index) => line.includes(anchor) ? [index + 1] : []);
+  if (hits.length !== 1) throw Error('Review coverage anchor in ' + file + ' for ' + anchor);
+  return file + '#L' + hits[0];
+}
+const source = (file, anchor) => link('consumer/bitwarden/src/' + file, anchor);
+const vault = anchor => source('vault.ts', anchor);
+const logical = anchor => link('consumer/bitwarden/test.mjs', anchor);
+const profile = anchor => link('consumer/bitwarden/profile.test.mjs', anchor);
+const gtk = anchor => link('ci/bitwarden-desktop.py', anchor);
+
+function partial(scope, gap, code, logicalTests, gtkX11 = []) {
+  return { status: 'partial', relationship: 'functional-analogue', scope, gap,
+    code, tests: { logical: logicalTests, gtkX11 } };
+}
+function missing(gap) {
+  return { status: 'missing', relationship: 'none', scope: null, gap,
+    code: [], tests: { logical: [], gtkX11: [] } };
+}
+
+function scenarioMap() {
+  return {
+    'desktop.workspace': partial(
+      'Open a native window, start a sample session and switch local screens.',
+      'Electron lifecycle, Angular Router, IPC, menus and operating system integrations.',
+      [source('open.ts', 'export async function openDesktop'), vault('export class VaultDesktop')],
+      [logical("await control('f')")], [gtk('click("Start sample session")')]),
+    'profile.lock': partial(
+      'Lock and unlock one synthetic local profile with its test password.',
+      'Server account state, PIN, biometrics and remote unlock methods.',
+      [vault('  lock() {'), source('profile.ts', 'static async open(')],
+      [profile('const unlock = async value')], [gtk('click("Unlock")'), gtk('click("Lock vault")')]),
+    'vault.list': partial(
+      'Browse, search, edit and bulk-update personal items.',
+      'Shared data, enterprise policy, attachments and full table interaction.',
+      [vault('readonly results = computed('), source('search.ts', 'export function compileSearch('),
+        source('editor.ts', 'export class ItemEditorComponent'), vault('  applyBulk(')],
+      [logical("await click('A to Z')"), link('consumer/bitwarden/search.test.mjs', 'const search = async (text'),
+        profile('new Set(snapshot.map(item => item.type)).size')],
+      [gtk('click("Mail")'), gtk('check_filtered("Календарь")')]),
+    'vault.scopes': partial(
+      'Show favorites, archive and trash in the current personal vault.',
+      'Vault ID navigation, organization scope and saved filter restoration.',
+      [vault('  show(scope: Scope)')], [logical("await click('Archive item')"), logical("await click('Restore')")]),
+    'folders.manage': partial(
+      'Create, rename and remove personal folders.',
+      'Full folder hierarchy and Desktop navigation.',
+      [vault('  saveFolder()'), vault('  removeFolder(id: string)')],
+      [logical("await click('Folders')"), logical("await click('Remove folder')")]),
+    'folders.filter': partial(
+      'Select a folder in the personal vault and create an item there.',
+      'Folder deep links and route scope restoration.',
+      [vault('  selectFolder(id: string)'), source('vault.html', 'aria-label="Filter by folder"')],
+      [logical("await click('Test native note')")]),
+    'settings.search': partial(
+      'Search a local settings list with the upstream search function.',
+      'Desktop results navigation, localized settings catalogue and account restrictions.',
+      [source('settings.ts', '? searchSettings(')], [logical("await input('Search settings',")]),
+    'settings.timeout': partial(
+      'Configure inactivity timeout and lock an offline profile or end a sample session.',
+      'Unlock methods, policy-enforced timeouts and configurable timeout actions.',
+      [source('settings.ts', "id: 'lockMinutes'"), vault('this.timeout = setTimeout(')],
+      [logical("await input('Search settings',"), profile('const idle = ui.idle()')]),
+    'tools.generator': partial(
+      'Generate credentials from the vault or editor and apply the result.',
+      'Generator history, account policies and third-party alias services.',
+      [source('generator.ts', 'export class GeneratorComponent'), vault("  generated(key: 'username'")],
+      [logical("await control('g')"), logical("await click('Use passphrase')")],
+      [gtk('click("Use password")')]),
+    'tools.export': partial(
+      'Export a synthetic profile to password-protected JSON.',
+      'Other export formats, organizations and restoration of exported JSON.',
+      [vault('  exportBackup('), source('profile.ts', 'async exportEncrypted(')],
+      [profile("await ui.click('Save export')")]),
+    'import.csv': partial(
+      'Read a private test CSV, preview it and append logins or notes to the current profile.',
+      'Other formats, vendor integrations, online import and route-specific validation.',
+      [source('csv-import.ts', 'export function prepareCsv('), vault('  previewImport()'), vault('  importBackup()')],
+      [link('consumer/bitwarden/csv.test.mjs', 'const { items, folders } = prepare('),
+        profile("await ui.click('Confirm import')")],
+      [gtk('click("Preview import")'), gtk('click("Confirm import")')]),
+    'routing.guard': missing('Angular route guards, redirects and wrapper routes.'),
+    'routing.layout': missing('Anonymous layout, nested router outlets and secondary pages.'),
+    'auth.timeout': missing('Authentication request timeout screen.'),
+    'auth.deviceVerification': missing('Verification of a new device.'),
+    'auth.signup': missing('Remote registration and completion of sign-up.'),
+    'auth.login': missing('Remote account login and decryption method selection.'),
+    'auth.environment': missing('Selection and configuration of server environments.'),
+    'auth.sso': missing('Single sign-on.'),
+    'auth.approval': missing('Login by device or administrator approval.'),
+    'auth.hint': missing('Master password hint request.'),
+    'auth.mfa': missing('Account two-factor authentication.'),
+    'auth.password': missing('Set, change or remove an account master password.'),
+    'auth.connector': missing('Key Connector domain confirmation.'),
+    'auth.switch': missing('Switch signed-in accounts in the Desktop header.'),
+    'auth.devices': missing('Manage authenticated devices.'),
+    'auth.pin': missing('Configure PIN unlock.'),
+    'autofill.ssh': missing('Approve an SSH agent request.'),
+    'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
+    'desktop.messaging': missing('Verify a native messaging connection.'),
+    'desktop.navigation': missing('Desktop sidebar, account avatar and routed header.'),
+    'settings.layout': missing('Routed settings shell, sidebar, breadcrumbs and page selection.'),
+    'settings.general': missing('Desktop appearance, startup, favicon and quick-copy options.'),
+    'settings.unlock': missing('Configure Desktop biometric and PIN unlock methods.'),
+    'settings.controls': missing('Desktop settings select cards, selects and switches.'),
+    'import.shell': missing('Multi-step import shell, progress and back navigation.'),
+    'import.source': missing('Select a provider or format from the source catalogue.'),
+    'import.destination': missing('Choose an account, organization or collection for staged items.'),
+    'vault.organization': missing('Organization items, shared folders and collection assignment.'),
+    'vault.share': missing('Share a vault item.'),
+    'tools.send': missing('Create, filter, edit or deliver a Bitwarden Send.'),
+  };
+}
+
+// Include non-routed dialogs, nested components and every external route target.
+// No component in this inventory is classified as a native port of its source.
+const groups = {
+  'desktop.workspace': ['App', 'DesktopLayout'],
+  'desktop.navigation': ['Avatar', 'DesktopSideNav', 'DesktopHeader'],
+  'desktop.messaging': ['VerifyNativeMessagingDialog'],
+  'profile.lock': ['Lock'],
+  'vault.list': ['Vault', 'VaultListTable'],
+  'folders.manage': ['MyFolders'],
+  'vault.organization': ['SharedFolders', 'AssignCollectionsDesktop'],
+  'vault.share': ['ShareItemDesktop'],
+  'tools.generator': ['CredentialGenerator', 'CredentialGeneratorDialog'],
+  'tools.export': ['ExportDesktop'],
+  'tools.send': ['Send', 'SendFiltersNav'],
+  'import.csv': ['ImportDesktop', 'ImportControlsDesktop'],
+  'import.shell': ['ImportShellDesktop'],
+  'import.source': ['ImportSourceSelectDesktop'],
+  'import.destination': ['ImportDestinationDesktop'],
+  'settings.search': ['SettingsSearch'],
+  'settings.timeout': ['SettingsDialog', 'SettingsPage', 'SessionTimeoutSettingsSection'],
+  'settings.general': ['AppearanceSettingsSection', 'StartupSettingsSection', 'VaultDisplaySettingsSection'],
+  'settings.layout': ['SettingsNav', 'SettingsLayout'],
+  'settings.controls': ['SettingsSelectCard', 'SettingsSelect', 'SettingsSwitch'],
+  'settings.unlock': ['UnlockSettingsSection'],
+  'routing.layout': ['AnonLayoutWrapper'],
+  'auth.timeout': ['AuthenticationTimeout'],
+  'auth.deviceVerification': ['NewDeviceVerification'],
+  'auth.signup': ['RegistrationStart', 'RegistrationStartSecondary', 'RegistrationFinish'],
+  'auth.login': ['Login', 'LoginSecondaryContent', 'LoginDecryptionOptions'],
+  'auth.environment': ['EnvironmentSelector'],
+  'auth.sso': ['Sso'],
+  'auth.approval': ['LoginViaAuthRequest'],
+  'auth.hint': ['PasswordHint'],
+  'auth.mfa': ['TwoFactorAuth'],
+  'auth.password': ['SetInitialPassword', 'ChangePassword', 'ChangePasswordDialog', 'RemovePassword'],
+  'auth.connector': ['ConfirmKeyConnectorDomain'],
+  'auth.switch': ['AccountSwitcherV2'],
+  'auth.devices': ['DeviceManagementDialog'],
+  'auth.pin': ['SetPin'],
+  'autofill.ssh': ['ApproveSshRequest'],
+  'autofill.fido2': ['Fido2Create', 'Fido2CredentialNotFound', 'Fido2ExcludedCiphers', 'Fido2ModalHeader',
+    'Fido2ModalPage', 'Fido2RpIdNotAllowed', 'Fido2Vault'],
+};
+
+// Each path can represent multiple outlets or wrappers. A shared component
+// can implement distinct scenarios, including unsupported organization scopes.
+function routeRules(byComponent) {
+  const rules = new Map();
+  function add(path, name, scenario, outlet = 'primary', lazy = false) {
+    const component = name ? name + 'Component' : null;
+    const key = routeKey({ path, component, outlet, lazy });
+    if (rules.has(key)) throw Error('Duplicate route rule ' + key);
+    rules.set(key, scenario ?? byComponent.get(component));
+  }
+  function account(path, name, secondary, environment = false, wrapper = false) {
+    if (wrapper) add(path, 'AnonLayoutWrapper');
+    else add(path, null, 'routing.guard');
+    add(path, name);
+    if (secondary) add(path, secondary, undefined, 'secondary');
+    if (environment) add(path, 'EnvironmentSelector', undefined, 'environment-selector');
+    add(path, 'AccountSwitcherV2', undefined, 'header-actions');
+  }
+  add('/', null, 'routing.guard');
+  add('/', 'AnonLayoutWrapper');
+  account('/authentication-timeout', 'AuthenticationTimeout', null, false, true);
+  account('/device-verification', 'NewDeviceVerification', null, false, true);
+  add('/fido2-assertion', 'Fido2Vault');
+  add('/fido2-creation', 'Fido2Create');
+  add('/fido2-excluded', 'Fido2ExcludedCiphers');
+  add('/fido2-credential-not-found', 'Fido2CredentialNotFound');
+  add('/fido2-rp-id-not-allowed', 'Fido2RpIdNotAllowed');
+  account('/signup', 'RegistrationStart', 'RegistrationStartSecondary');
+  account('/finish-signup', 'RegistrationFinish');
+  account('/login', 'Login', 'LoginSecondaryContent', true);
+  account('/login-initiated', 'LoginDecryptionOptions');
+  account('/sso', 'Sso', null, true);
+  account('/login-with-device', 'LoginViaAuthRequest', null, true);
+  account('/admin-approval-requested', 'LoginViaAuthRequest');
+  account('/hint', 'PasswordHint', null, true);
+  account('/lock', 'Lock');
+  account('/2fa', 'TwoFactorAuth');
+  account('/set-initial-password', 'SetInitialPassword');
+  account('/change-password', 'ChangePassword');
+  account('/remove-password', 'RemovePassword');
+  account('/confirm-key-connector-domain', 'ConfirmKeyConnectorDomain');
+  add('/', 'DesktopLayout');
+  add('/vault', null, 'routing.guard');
+  add('/vault', 'Vault');
+  add('/vault/:vaultId', 'Vault', 'vault.scopes');
+  add('/vault/:vaultId/my-items', 'Vault', 'vault.organization');
+  add('/vault/:vaultId/shared-folders', 'SharedFolders');
+  add('/vault/:vaultId/shared-folders/:collectionId', 'Vault', 'vault.organization');
+  add('/folders', 'MyFolders');
+  add('/folders/:folderId', 'Vault', 'folders.filter');
+  add('/send', 'Send');
+  add('/settings', 'SettingsLayout');
+  add('/settings', null, 'routing.guard');
+  add('/settings/security', 'SettingsPage', 'settings.timeout');
+  add('/settings/general', 'SettingsPage', 'settings.general');
+  add('/import', 'ImportShellDesktop');
+  add('/import', 'ImportSourceSelectDesktop', undefined, 'primary', true);
+  add('/import/:importType', 'ImportControlsDesktop', undefined, 'primary', true);
+  add('/import/:importType/destination', 'ImportDestinationDesktop', undefined, 'primary', true);
+  return rules;
+}
+
+function routeKey(route) {
+  return JSON.stringify([route.path, route.outlet, route.component ?? null, !!route.lazy]);
+}
+
+function counts(rows) {
+  const partial = rows.filter(row => row.status === 'partial').length;
+  return { total: rows.length, partial, missing: rows.length - partial };
+}
+
+export function buildCoverage(routes, componentPaths) {
+  const scenarios = scenarioMap();
+  const used = new Set();
+  function mapping(scenario) {
+    if (!Object.hasOwn(scenarios, scenario)) throw Error('Missing coverage scenario ' + scenario);
+    used.add(scenario);
+    return { scenario, status: scenarios[scenario].status };
+  }
+  const byComponent = new Map();
+  for (const [scenario, names] of Object.entries(groups)) {
+    for (const short of names) {
+      const name = short + 'Component';
+      if (!componentPaths.has(name) || byComponent.has(name)) throw Error('Review component rule ' + name);
+      byComponent.set(name, scenario);
+    }
+  }
+  const components = [...componentPaths].map(([name, file]) => {
+    if (!byComponent.has(name)) throw Error('Unmapped component ' + name);
+    const origin = file.startsWith('apps/desktop/') ? 'desktop' : 'external';
+    return { name, file, origin, ...mapping(byComponent.get(name)) };
+  });
+  const rules = routeRules(byComponent);
+  const mapped = routes.map((route, routeIndex) => {
+    const key = routeKey(route);
+    if (!rules.has(key)) throw Error('Unmapped or repeated route ' + key);
+    const scenario = rules.get(key);
+    rules.delete(key);
+    return { routeIndex, path: route.path, outlet: route.outlet, component: route.component ?? null,
+      redirectTo: route.redirectTo, lazy: !!route.lazy, ...mapping(scenario) };
+  });
+  if (rules.size) throw Error('Stale route rule ' + rules.keys().next().value);
+  for (const key of Object.keys(scenarios)) {
+    if (!used.has(key)) throw Error('Unused coverage scenario ' + key);
+  }
+  return {
+    schemaVersion: 1,
+    evidence: 'Static functional comparison only. Partial means a local analogue. No upstream component port, router parity or test outcome is inferred.',
+    references: 'Paths are relative to the compat repository. Test links locate definitions only. GTK links are X11 scenarios. routeIndex is zero-based in the original routes array.',
+    counts: {
+      routes: counts(mapped), lazyRoutes: counts(mapped.filter(row => row.lazy)),
+      desktopComponents: counts(components.filter(row => row.origin === 'desktop')),
+      externalRouteComponents: counts(components.filter(row => row.origin === 'external')),
+    },
+    scenarios, routes: mapped, components,
+  };
+}

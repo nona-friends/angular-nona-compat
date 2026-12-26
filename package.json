@@ -6,7 +6,7 @@
   "scripts": {
     "test:consumer": "node consumer.test.mjs",
     "build:bitwarden": "node consumer/bitwarden/build.mjs",
-    "test:bitwarden": "node consumer/bitwarden/test.mjs",
+    "test:bitwarden": "node consumer/bitwarden/test.mjs && node consumer/bitwarden/search.test.mjs && node consumer/bitwarden/csv.test.mjs",
     "test:profiles": "node consumer/bitwarden/profile.test.mjs"
   },
   "bin": {"angular-nona-build": "./consumer-cli.mjs"},

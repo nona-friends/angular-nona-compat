@@ -6,6 +6,9 @@
     <h2>{{ draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
     <n-row [gap]="8">
       <button type="button" [disabled]="tab === 'details'" (click)="showTab('details')">Details</button>
+      @if (draft.type === types.Login) {
+        <button type="button" [disabled]="tab === 'websites'" (click)="showTab('websites')">Websites</button>
+      }
       <button type="button" [disabled]="tab === 'organize'" (click)="showTab('organize')">
         Folder &amp; notes
       </button>
@@ -14,7 +17,25 @@
         <button type="button" [disabled]="tab === 'history'" (click)="showTab('history')">Password history</button>
       }
     </n-row>
-    @if (tab === 'history') {
+    @if (tab === 'websites') {
+      <h3>Website {{ position + 1 }} of {{ addresses.length }}</h3>
+      <p>Matching rules are saved with the item. This preview does not autofill websites.</p>
+      <input aria-label="Website address" [value]="addresses[position].uri"
+        (input)="addresses[position].uri = $any($event.target).value" />
+      <select aria-label="Match detection" (change)="setMatch($any($event.target).value)">
+        <option value="" [selected]="addresses[position].match === undefined">Default</option>
+        @for (match of matches; track match.id) {
+          <option [value]="match.id" [selected]="match.id === addresses[position].match">{{ match.label }}</option>
+        }
+      </select>
+      <n-row [gap]="8">
+        <button type="button" [disabled]="position === 0" (click)="position = position - 1">Previous website</button>
+        <button type="button" [disabled]="position + 1 >= addresses.length" (click)="position = position + 1">Next website</button>
+        <button type="button" [disabled]="!addresses[position].uri.trim()" (click)="addAddress()">Add website</button>
+        <button type="button" [disabled]="!position" (click)="promoteAddress()">Make primary</button>
+        <button type="button" (click)="removeAddress()">Remove website</button>
+      </n-row>
+    } @else if (tab === 'history') {
       @for (entry of draft.passwordHistory; track $index) {
         <n-row [gap]="8">
           <span>{{ entry.lastUsedDate }}</span>
@@ -41,6 +62,11 @@
       </n-row>
       <input type="checkbox" aria-label="Favorite" [checked]="draft.favorite"
         (change)="draft.favorite = $any($event.target).checked" />
+      @if (canReprompt()) {
+        <input type="checkbox" aria-label="Require profile password" [checked]="!!draft.reprompt"
+          (change)="draft.reprompt = $any($event.target).checked" />
+        <p>Ask for the profile password before opening or changing this item.</p>
+      }
     } @else {
       <n-row [gap]="8">
         <label for="item-name">Name</label>
@@ -60,7 +86,8 @@
               [value]="draft.fields[field.key] || ''" (input)="draft.fields[field.key] = $any($event.target).value" />
           } @else {
             <input type="text" [id]="field.key" [attr.aria-label]="field.label"
-              [value]="draft.fields[field.key] || ''" (input)="draft.fields[field.key] = $any($event.target).value" />
+              [value]="field.key === 'uri' ? addresses[0].uri : draft.fields[field.key] || ''"
+              (input)="changeField(field.key, $any($event.target).value)" />
           }
           @if (field.sensitive) {
             <button type="button" (click)="toggleReveal(field.key)">

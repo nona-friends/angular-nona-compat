@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
 import { readFile } from 'node:fs/promises'
-import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, unlinkSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createTestGui } from '../../test-gui.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
@@ -11,7 +11,7 @@ const secret = 'isolated fixture only 42'
 const doc = 'Закрытый блокнот'
 const file = directory + '/nona-bitwarden-test-v1-' + alias + '.enc'
 async function launch() {
-  const { gui, all, close } = createTestGui()
+  const { gui, all, close, shortcut } = createTestGui()
   let inactivity
   const context = {
     testGui: gui, WebAssembly: undefined, TextEncoder, TextDecoder,
@@ -43,6 +43,12 @@ async function launch() {
   const click = name => dispatch('button', name, 'activate', {})
   const enter = (name, text, kind = 'password') => dispatch(kind, name, 'input', {text})
   const unlock = async value => { await enter('Test password', value); await click('Unlock') }
+  const verify = async value => { await enter('Test password', value); await click('Verify password') }
+  const select = async (name, label) => {
+    const option = find('dropdown', name).props.items.find(row => row.label === label)
+    assert.ok(option)
+    await dispatch('dropdown', name, 'change', { selectedId: option.id })
+  }
   const locked = () => {
     assert.ok(find('button', 'Unlock'))
     assert.equal(client.instance.items().length, 0)
@@ -50,6 +56,8 @@ async function launch() {
     assert.equal(client.instance.selected(), null)
     assert.equal(client.instance.visible().length, 0)
     assert.equal(client.instance.query(), '')
+    assert.equal(client.instance.preview(), null)
+    assert.equal(client.instance.verifiedAction, undefined)
     assert.equal(find('password', 'Test password').props.text.length, 0)
     assert.equal(all('textview').length, 0)
     assert.ok(!find('button', doc))
@@ -60,7 +68,7 @@ async function launch() {
     await client.instance.settled()
     await client.applied()
   }
-  return { close, click, enter, find, unlock, locked, client, idle }
+  return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut }
 }
 
 let ui = await launch()
@@ -84,6 +92,12 @@ try {
       await ui.enter('Notes', 'Synthetic private note', 'textview')
     } else if (type === 'Login') {
       await ui.enter('Password', 'Synthetic vault value')
+      await ui.enter('Website', 'https://first.invalid', 'entry')
+      await ui.click('Websites')
+      await ui.select('Match detection', 'Base domain')
+      await ui.click('Add website')
+      await ui.enter('Website address', 'https://extra.invalid', 'entry')
+      await ui.select('Match detection', 'Never')
       await ui.click('Custom fields')
       await ui.click('Add hidden')
       await ui.enter('Field name', 'Test custom field', 'entry')
@@ -106,7 +120,7 @@ try {
   const lock = profile.lock.bind(profile)
   const latch = Promise.withResolvers()
   profile.lock = async () => { await latch.promise; await lock() }
-  ui.find('button', 'Lock vault').events.get('activate')({})
+  ui.shortcut(108, 4)
   await ui.client.applied()
   ui.locked()
   assert.ok(ui.client.instance.busy(), 'Lock did not exercise pending SDK cleanup')
@@ -141,11 +155,15 @@ try {
   const login = snapshot.find(item => item.name === 'Desk Login')
   assert.ok(login?.fields.password === 'Synthetic vault value')
   assert.ok(login?.customFields[0]?.value === 'Synthetic custom value')
+  assert.ok(login.uriMatch === 0 && login.fields.uri === 'https://first.invalid')
+  assert.ok(login.additionalUris.length === 1 && login.additionalUris[0].uri === 'https://extra.invalid' &&
+    login.additionalUris[0].match === 5)
   console.log('PASS rejected wrong password and restored SDK ciphers and folders')
   const backupPassword = 'synthetic export only'
   let exported
   if (directory) {
     await ui.click('Export vault')
+    await ui.verify(secret)
     await ui.enter('Test password', backupPassword)
     await ui.enter('Confirm test password', backupPassword)
     await ui.click('Save export')
@@ -162,6 +180,68 @@ try {
   assert.ok(envelope.encrypted && envelope.passwordProtected && envelope.data && envelope.encKeyValidation_DO_NOT_EDIT)
   assert.ok(!exported.includes(doc) && !exported.includes(backupPassword) && !exported.includes('Desk Login'))
   console.log('PASS Bitwarden SDK password-protected JSON envelope')
+  const storage = ui.client.instance.storage
+  const fixture = 'bitwarden-import-synthetic.csv'
+  const csv = 'folder,type,name,login_username,login_password,reprompt\nWork/Test,login,Private fixture,hiddenuser,synthetic_csv_cell,1\nWork,note,CSV note,,,0'
+  if (directory) {
+    const target = directory + '/' + fixture
+    assert.throws(() => storage.csv('../' + fixture), /Unsafe/)
+    symlinkSync(file, target)
+    assert.throws(() => storage.csv(fixture), /Unsafe/)
+    unlinkSync(target)
+    writeFileSync(target, csv, { mode: 0o600, flag: 'wx' })
+  } else {
+    // Exercise the same UI with an injected file source. No filesystem claim on Windows.
+    storage.persistent = true
+    storage.csvFiles = () => [fixture]
+    storage.csv = name => { assert.equal(name, fixture); return csv }
+    await ui.click('Favorites')
+    await ui.click('All items')
+  }
+  await ui.click('Import CSV')
+  await ui.click('Preview import')
+  assert.equal(ui.client.instance.preview()?.items.length, 2)
+  await ui.click('Cancel')
+  assert.equal(ui.client.instance.preview(), null)
+  assert.ok(storage.read(alias) === stored)
+  await ui.click('Import CSV')
+  await ui.click('Preview import')
+  await ui.click('Confirm import')
+  assert.equal(ui.client.instance.items().length, 16)
+  assert.equal(ui.client.instance.folders().length, 3)
+  const imported = storage.read(alias)
+  assert.ok(imported !== stored && !imported.includes('synthetic_csv_cell') && !imported.includes('Private fixture'))
+  await ui.click('Lock vault')
+  ui.locked()
+  await ui.unlock(secret)
+  await ui.enter('Search vault', 'hiddenuser', 'entry')
+  assert.equal(ui.client.instance.results().length, 0)
+  await ui.enter('Search vault', 'Private fixture', 'entry')
+  await ui.click('Private fixture')
+  assert.ok(!ui.find('password', 'Password') && ui.find('button', 'Verify password'))
+  await ui.verify('incorrect test password')
+  assert.ok(!ui.find('password', 'Password') && ui.find('button', 'Verify password'))
+  assert.ok(!ui.find('password', 'Test password').props.text)
+  await ui.verify(secret)
+  assert.ok(ui.find('password', 'Password').props.text === 'synthetic_csv_cell')
+  await ui.click('Folder & notes')
+  assert.ok(ui.find('toggle', 'Require profile password').props.checked)
+  await ui.click('Cancel')
+  await ui.click('Bulk actions')
+  await ui.click('Select all matches')
+  await ui.click('Add to favorites')
+  assert.ok(ui.find('button', 'Verify password'))
+  await ui.click('Cancel')
+  assert.ok(storage.read(alias) === imported)
+  await ui.click('Favorite')
+  await ui.verify(secret)
+  assert.ok(ui.client.instance.results()[0]?.favorite)
+  await ui.click('Private fixture')
+  await ui.click('Lock vault')
+  ui.locked()
+  await ui.unlock(secret)
+  assert.ok(ui.client.instance.items().some(item => item.name === 'Private fixture' && item.favorite && item.reprompt))
+  console.log('PASS staged CSV import, protected item reprompt, bulk cancellation and encrypted reopen')
   const delayed = Promise.withResolvers()
   const account = ui.client.instance.profile
   const save = account.save.bind(account)
@@ -172,6 +252,12 @@ try {
   ui.find('button', 'Save').events.get('activate')({})
   await ui.client.applied()
   assert.ok(ui.client.instance.busy())
+  assert.equal(ui.find('button', 'Save').props.enabled, false)
+  assert.equal(ui.find('entry', 'Name').props.enabled, false)
+  assert.ok(ui.find('button', 'Lock vault').props.enabled)
+  ui.find('entry', 'Name').events.get('input')({text: 'Ignored edit'})
+  await ui.client.applied()
+  assert.ok(ui.find('entry', 'Name').props.text === 'Pending update', 'Disabled edit changed the pending value')
   const idle = ui.idle()
   await ui.client.applied()
   ui.locked()
@@ -179,6 +265,23 @@ try {
   await idle
   ui.locked()
   console.log('PASS locked scene before key teardown and during an outstanding save')
+  await ui.unlock(secret)
+  await ui.enter('Search vault', 'Pending update', 'entry')
+  await ui.click('Pending update')
+  const refused = Promise.withResolvers()
+  ui.client.instance.profile.save = async () => { await refused.promise; throw Error('Synthetic write failure') }
+  ui.find('button', 'Save').events.get('activate')({})
+  await ui.client.applied()
+  ui.shortcut(108, 4)
+  await ui.client.applied()
+  ui.locked()
+  refused.resolve()
+  await ui.client.instance.settled()
+  await ui.client.applied()
+  assert.ok(ui.find('button', 'Dismiss warning'))
+  await ui.click('Dismiss warning')
+  assert.ok(!ui.client.instance.interruptedWrite())
+  console.log('PASS late failure warning after lock without showing the draft')
   await ui.click('Back to profiles')
   const updated = ui.client.instance.storage.read(alias)
   assert.ok(updated !== stored)

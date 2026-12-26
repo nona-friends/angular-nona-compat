@@ -1,5 +1,5 @@
-import { openNative } from 'angular-nona-compat';
-import { VaultDesktop } from './vault.js';
+import { openDesktop, type DesktopGui } from './open.js';
+import { prepareCsv } from './csv-import.js';
 
-declare const testGui: Parameters<typeof openNative>[0];
-Object.assign(globalThis, { desktopReady: openNative(testGui, VaultDesktop, 'vault-desktop') });
+declare const testGui: DesktopGui;
+Object.assign(globalThis, { prepareCsv, desktopReady: openDesktop(testGui) });

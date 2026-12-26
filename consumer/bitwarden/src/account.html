@@ -1,5 +1,8 @@
 <form (submit)="submit()">
-  @if (exporting()) {
+  @if (reprompt()) {
+    <h2>Confirm profile password</h2>
+    <p>Enter the password for {{ alias() }} to continue.</p>
+  } @else if (exporting()) {
     <h2>Export encrypted JSON</h2>
     <p>Use a separate export password. The private test directory will receive all folders and items outside Trash.</p>
   } @else {
@@ -18,7 +21,7 @@
     <p>Use at least 12 characters.</p>
   }
   <n-row [gap]="8">
-    <button type="submit" [disabled]="!valid()">{{ exporting() ? 'Save export' : alias() ? 'Unlock' : 'Create profile' }}</button>
-    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ exporting() ? 'Cancel' : 'Back to profiles' }}</button>
+    <button type="submit" [disabled]="!valid()">{{ reprompt() ? 'Verify password' : exporting() ? 'Save export' : alias() ? 'Unlock' : 'Create profile' }}</button>
+    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ exporting() || reprompt() ? 'Cancel' : 'Back to profiles' }}</button>
   </n-row>
 </form>

@@ -38,6 +38,11 @@ timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; don
 
 export NONA_BITWARDEN_TEST_DIR
 NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
+(
+  umask 077
+  printf '%s\n' 'folder,type,name,notes' 'Work/Test,note,Imported test note,Synthetic CSV entry' \
+    > "$NONA_BITWARDEN_TEST_DIR/bitwarden-import-x11.csv"
+)
 profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-x11fixture.enc"
 for phase in create reopen; do
 # Keep only lifecycle markers. Never capture the GUI, raw application output or field contents.
@@ -68,6 +73,6 @@ test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
 test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
-if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid' "$profile"; then exit 1; fi
+if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
 done
 echo 'PASS Bitwarden profile on GTK X11 with two normal shutdowns' | tee -a /receipts/x11.log

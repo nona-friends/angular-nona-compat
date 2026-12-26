@@ -19,6 +19,7 @@ const modules = {
   'libs/common/src/vault/enums/cipher-type.ts': 'upstream/common/cipher-type.ts',
   'libs/common/src/platform/misc/wordlist.ts': 'upstream/common/wordlist.ts',
   'libs/common/src/vault/enums/field-type.enum.ts': 'upstream/common/enums/field-type.enum.ts',
+  'libs/common/src/vault/enums/cipher-reprompt-type.ts': 'upstream/common/enums/cipher-reprompt-type.ts',
   'libs/common/src/vault/enums/linked-id-type.enum.ts': 'upstream/common/enums/linked-id-type.enum.ts',
   'libs/common/src/vault/types/union-of-values.ts': 'upstream/common/types/union-of-values.ts',
   'libs/vault/src/utils/vault-filter-predicates.ts': 'upstream/vault/utils/vault-filter-predicates.ts',
@@ -57,13 +58,23 @@ async function compile() {
   const lock = JSON.parse(await readFile(resolve(matrix, 'package-lock.json'), 'utf8'))
   const upstream = JSON.parse(git('show', revision + ':package-lock.json')).packages
   const sdk = 'node_modules/@bitwarden/sdk-internal'
-  if (upstream[sdk].version !== '0.2.0-main.1389') throw Error('Unexpected SDK version')
-  for (const name of [sdk, sdk + '/node_modules/type-fest', 'node_modules/tagged-tag']) {
+  const dependencies = {
+    '@bitwarden/sdk-internal': '0.2.0-main.1389',
+    lunr: '2.3.9', '@types/lunr': '2.3.7',
+    papaparse: '5.7.0', '@types/papaparse': '5.5.2',
+  }
+  const packages = Object.keys(dependencies).map(name => 'node_modules/' + name)
+  for (const name of [...packages, sdk + '/node_modules/type-fest', 'node_modules/tagged-tag',
+    'node_modules/@types/node', 'node_modules/@types/node/node_modules/undici-types']) {
     if (!upstream[name].integrity || lock.packages[name]) throw Error('Cannot pin ' + name)
     lock.packages[name] = upstream[name]
   }
-  manifest.dependencies['@bitwarden/sdk-internal'] = upstream[sdk].version
-  lock.packages[''].dependencies['@bitwarden/sdk-internal'] = upstream[sdk].version
+  for (const [name, version] of Object.entries(dependencies)) {
+    if (upstream['node_modules/' + name].version !== version) throw Error('Unexpected version of ' + name)
+    const section = name.startsWith('@types/') ? 'devDependencies' : 'dependencies'
+    manifest[section][name] = version
+    lock.packages[''][section][name] = version
+  }
   manifest.dependencies['angular-nona-compat'] = 'file:./' + archive.filename
   await writeFile(resolve(project, 'package.json'), JSON.stringify(manifest))
   await writeFile(resolve(project, 'package-lock.json'), JSON.stringify(lock))
@@ -71,6 +82,11 @@ async function compile() {
   runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], project)
   const installed = resolve(project, sdk)
   await adaptViews(installed)
+  // Use the upstream standalone parser. The main entry also imports Node's streams.
+  const papaPath = resolve(project, 'node_modules/papaparse/package.json')
+  const papa = JSON.parse(await readFile(papaPath, 'utf8'))
+  if (papa.browser !== 'papaparse.min.js') throw Error('Unexpected standalone CSV parser')
+  await writeFile(papaPath, JSON.stringify({ ...papa, main: papa.browser }))
   await copyFile(resolve(installed, 'LICENSE'), resolve(output, 'LICENSE_sdk.txt'))
   await copyFile(resolve(installed, 'VERSION'), resolve(output, 'sdk-revision.txt'))
   await cp(resolve(consumer, 'src'), resolve(project, 'src'), {
@@ -90,6 +106,7 @@ async function compile() {
   }
   for (const [name, path] of Object.entries({
     angular: '@angular/core/LICENSE', rxjs: 'rxjs/LICENSE.txt', tslib: 'tslib/LICENSE.txt',
+    lunr: 'lunr/LICENSE', papaparse: 'papaparse/LICENSE',
   })) {
     await copyFile(resolve(project, 'node_modules', path), resolve(output, 'LICENSE_' + name + '.txt'))
   }

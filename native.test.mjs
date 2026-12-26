@@ -50,14 +50,14 @@ function append(parent, tag, attributes = {}, caption = '') {
 
 const main = append(host, 'main')
 const section = append(main, 'account-settings')
-const heading = append(section, 'h1', {}, 'Edit ')
+const heading = append(section, 'h1', { id: 'title' }, 'Edit ')
 append(heading, 'strong', {}, 'profile')
 const form = append(section, 'form')
-append(form, 'label', { for: 'email' }, 'Email')
+const emailLabel = append(form, 'label', { for: 'email', id: 'email-label' }, 'Email')
 const email = append(form, 'input', { type: 'email', id: 'email', disabled: '' })
 const wrapped = append(form, 'label', {}, 'Passphrase')
 const secret = append(wrapped, 'input', { type: 'password', placeholder: 'Required' })
-const notes = append(form, 'textarea', { 'aria-label': 'Notes', readonly: '' }, 'A\nB')
+const notes = append(form, 'textarea', { id: 'memo', 'aria-label': 'Notes', readonly: '' }, 'A\nB')
 append(form, 'button', { type: 'button' }, 'Back')
 const submit = append(form, 'button', { disabled: '' }, 'Save')
 const events = []
@@ -76,6 +76,8 @@ renderer.listen(form, 'submit', event => {
 })
 scene.open()
 assert.equal(mock.all('text')[0].props.text, 'Edit profile')
+assert.equal(mock.all('text')[0].props.role, 'heading')
+assert.equal(mock.all('text')[0].props.accessibleName, 'Edit profile')
 const [entry] = mock.all('entry')
 assert.equal(mock.all('entry').length, 1)
 assert.equal(entry.props.accessibleName, 'Email')
@@ -94,6 +96,45 @@ back.events.get('activate')({})
 save.events.get('activate')({})
 password.events.get('activate')({})
 assert.deepEqual(events, [])
+
+// Label references follow template order, update in place and omit editable values.
+renderer.setAttribute(secret, 'aria-labelledby', 'email-label memo missing title email-label')
+scene.commit()
+assert.equal(password.props.accessibleName, 'Email Edit profile')
+renderer.setValue(emailLabel.children[0], 'Почта')
+scene.commit()
+assert.equal(password.props.accessibleName, 'Почта Edit profile')
+renderer.removeAttribute(secret, 'aria-labelledby')
+
+// Key notifications observe native dispatch, including events on descendants.
+// They must not synthesize a second submit or expose typed password characters.
+const keys = []
+const removeKeys = [
+  renderer.listen(form, 'keydown', event => {
+    assert.equal(event.currentTarget, form)
+    assert.equal('keyval' in event, false)
+    keys.push(event.key)
+  }),
+  renderer.listen(secret, 'keydown.shift.tab', () => keys.push('backwards')),
+  renderer.listen('window', 'keydown.escape', () => keys.push('dismiss')),
+  renderer.listen(renderer.document, 'keyup.control.k', () => keys.push('search')),
+  renderer.listen(notes, 'keydown.arrowDown', () => keys.push('next')),
+]
+save.events.get('keydown')({keyval: 0xff0d}) // disabled
+password.events.get('keydown')({keyval: 65, modifiers: 1})
+password.events.get('keyup')({keyval: 107, modifiers: 4})
+password.events.get('keydown')({keyval: 0xfe20})
+password.events.get('keydown')({keyval: 0xff1b, modifiers: 1})
+password.events.get('keydown')({keyval: 0xff1b})
+password.events.get('keydown')({keyval: 0xff8d})
+textview.events.get('keydown')({keyval: 0xff54})
+textview.events.get('keyup')({keyval: 107, modifiers: 12}) // AltGr
+textview.events.get('keyup')({keyval: 107, modifiers: 4})
+assert.deepEqual(keys, ['backwards', 'Tab', 'Escape', 'Escape', 'dismiss', 'Enter', 'next', 'ArrowDown', 'search'])
+assert.deepEqual(events, [])
+for (const remove of removeKeys) remove()
+password.events.get('keydown')({keyval: 0xff1b})
+assert.equal(keys.length, 9)
 
 renderer.removeAttribute(email, 'disabled')
 renderer.setProperty(email, 'readOnly', true)
@@ -214,6 +255,29 @@ for (const node of [revealed, masked, memo, memoText]) {
   assert.equal(node.ownerDocument, null)
 }
 assert.equal(panel.children.length, 0)
+
+const group = append(section, 'fieldset', {disabled: ''})
+const override = append(append(group, 'legend'), 'button', {type: 'button'}, 'Stop')
+const second = append(append(group, 'legend'), 'button', {type: 'button'}, 'Other')
+const nested = append(group, 'entry-editor')
+const draft = append(nested, 'input', {'aria-label': 'Draft name'})
+const apply = append(nested, 'button', {type: 'button'}, 'Apply')
+let actions = 0
+for (const button of [override, second, apply]) renderer.listen(button, 'click', () => { actions++ })
+scene.commit()
+const draftWidget = mock.all('entry').find(widget => widget.props.accessibleName === 'Draft name')
+const byName = name => mock.all('button').find(widget => widget.props.text === name)
+assert.ok(byName('Stop').props.enabled && !byName('Other').props.enabled)
+assert.ok(!draftWidget.props.enabled && !byName('Apply').props.enabled)
+draftWidget.events.get('input')({text: 'ignored'})
+for (const button of ['Stop', 'Other', 'Apply']) byName(button).events.get('activate')({})
+assert.ok(actions === 1 && !draft.value)
+renderer.setProperty(group, 'disabled', false)
+scene.commit()
+assert.ok(draftWidget.props.enabled && byName('Apply').props.enabled && byName('Other').props.enabled)
+draftWidget.events.get('input')({text: 'accepted'})
+byName('Apply').events.get('activate')({})
+assert.ok(actions === 2 && draft.value === 'accepted')
 renderer.listen('window', 'focus', () => {})
 renderer.listen('document', 'change', () => {})
 renderer.setProperty(email, 'value', 'visible on close')

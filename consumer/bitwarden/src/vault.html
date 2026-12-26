@@ -1,6 +1,12 @@
-<bit-page (click)="activity()" (input)="activity()" (change)="activity()">
+<bit-page (click)="activity()" (input)="activity()" (change)="activity()" (keydown.escape)="escape()">
   <n-column [padding]="16" [gap]="8">
     @if (alert()) { <p>{{ alert() }}</p> }
+    @if (interruptedWrite()) {
+      <n-row [gap]="8">
+        <p>The last change failed while the vault was locking. It was not saved.</p>
+        <button (click)="interruptedWrite.set(false)">Dismiss warning</button>
+      </n-row>
+    }
     @if (screen() === 'start') {
       <bit-card-content>
         <h1>Vault workspace</h1>
@@ -17,17 +23,20 @@
         }
       </bit-card-content>
     } @else if (screen() === 'account') {
-      <vault-account [alias]="alias()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
+      <fieldset [disabled]="busy()">
+        <vault-account [alias]="alias()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
+      </fieldset>
     } @else {
       <n-row [gap]="8">
+        <h1>{{ alias() ? alias() + ' · Offline vault' : 'Sample vault' }}</h1>
+        @if (screen() === 'list') { <button [disabled]="busy()" (click)="screen.set('generator')">Generator</button> }
         @if (alias()) {
-          <h1>{{ alias() }} · Offline vault</h1>
           <button (click)="lock()">Lock vault</button>
         } @else {
-          <h1>Sample vault</h1>
           <button (click)="end()">End session</button>
         }
       </n-row>
+      <fieldset [disabled]="busy()" [attr.gap]="8">
       @switch (screen()) {
         @case ('list') {
           <n-row [gap]="8">
@@ -38,10 +47,11 @@
           </n-row>
           <n-row [gap]="8">
             <label for="search">Search vault</label>
-            <input id="search" type="search" [value]="query()" (input)="search($any($event.target).value)" />
+            <input #searchInput id="search" type="search" placeholder="Name or &gt;name:mail" [value]="query()" (input)="search($any($event.target).value)" />
             <button [disabled]="!query()" (click)="search('')">Clear search</button>
             <button (click)="descending.set(!descending())">{{ descending() ? 'Z to A' : 'A to Z' }}</button>
           </n-row>
+          @if (searchPlan().error) { <p>{{ searchPlan().error }}</p> }
           <n-row [gap]="8">
             <select aria-label="Filter by type" (change)="filterType($any($event.target).value)">
               <option value="" [selected]="!type()">All types</option>
@@ -70,7 +80,7 @@
                   <button (click)="remove(item)">Delete forever</button>
                 } @else {
                   <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
-                  <span>{{ typeLabels[item.type] }} {{ prefs().showUsername ? (item.fields['username'] || '' | ellipsis:24) : '' }}</span>
+                  <span>{{ typeLabels[item.type] }} {{ item.reprompt ? 'Protected' : prefs().showUsername ? (item.fields['username'] || '' | ellipsis:24) : '' }}</span>
                   <button (click)="move(item, {favorite: !item.favorite})">{{ item.favorite ? 'Unfavorite' : 'Favorite' }}</button>
                   <button (click)="move(item, {archived: !item.archived})">{{ item.archived ? 'Unarchive' : 'Archive item' }}</button>
                   <button (click)="remove(item)">Move to trash</button>
@@ -85,9 +95,40 @@
             <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
             <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
             @if (alias() && storage?.persistent) {
-              <button (click)="exported.set(''); screen.set('export')">Export vault</button>
+              <button (click)="openImport()">Import CSV</button>
+              <button (click)="openExport()">Export vault</button>
             }
           </n-row>
+        }
+        @case ('generator') {
+          <vault-generator (generated)="generated('password', $event)"
+            (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
+        }
+        @case ('verify') {
+          <vault-account [alias]="alias()" [reprompt]="true" [busy]="busy()"
+            (submitted)="confirmPassword($event.password)" (cancelled)="back()" />
+        }
+        @case ('import') {
+          <h2>Import Bitwarden CSV</h2>
+          @if (preview(); as staged) {
+            <p>Add {{ staged.items.length | pluralize:'item':'items' }} and {{ staged.folders.length | pluralize:'folder':'folders' }}?</p>
+            <p>Import appends new records. Importing the same file twice creates duplicates.</p>
+            <button [disabled]="busy()" (click)="importBackup()">Confirm import</button>
+          } @else {
+            <p>Use synthetic logins and notes only. CSV contains readable data. Custom fields import as text.</p>
+            <p>Use a file named bitwarden-import-example.csv with mode 0600 in the private test directory.</p>
+            @if (files().length) {
+              <select aria-label="CSV file" (change)="file.set($any($event.target).value)">
+                @for (name of files(); track name) {
+                  <option [value]="name" [selected]="file() === name">{{ name }}</option>
+                }
+              </select>
+              <button (click)="previewImport()">Preview import</button>
+            } @else {
+              <p>No matching files. Reopen this screen after adding a file.</p>
+            }
+          }
+          <button [disabled]="busy()" (click)="back()">Cancel</button>
         }
         @case ('export') {
           @if (exported()) {
@@ -138,7 +179,8 @@
         }
         @case ('edit') {
           @if (selected(); as item) {
-            <vault-editor [item]="item" [folders]="folders()" (saved)="save($event)" (cancelled)="back()" />
+            <vault-editor [item]="item" [folders]="folders()" [canReprompt]="!!alias()"
+              (saved)="save($event)" (cancelled)="back()" />
           }
         }
         @case ('confirm') {
@@ -152,6 +194,7 @@
           }
         }
       }
+      </fieldset>
     }
   </n-column>
 </bit-page>

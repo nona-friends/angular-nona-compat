@@ -30,7 +30,19 @@ export class TreeNode extends NativeEventTarget {
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
-  get disabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
+  private get ownDisabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
+  get disabled() {
+    if (this.ownDisabled) return true;
+    // Native controls can be nested under component hosts and a disabled
+    // fieldset. The first direct legend stays active, even when it wraps controls.
+    for (let branch: TreeNode = this; branch.parent; branch = branch.parent) {
+      const group = branch.parent;
+      if (group.name !== 'fieldset' || !group.ownDisabled) continue;
+      if (branch.name === 'legend' && group.children.find(node => node.name === 'legend') === branch) continue;
+      return true;
+    }
+    return false;
+  }
   get readOnly() {
     return Boolean(this.properties.get('readOnly') ?? this.properties.get('readonly') ?? this.hasAttribute('readonly'));
   }
@@ -239,32 +251,44 @@ export class TreeRenderer implements Renderer2 {
   }
   setStyle(node: TreeNode, name: string, value: unknown) { node.styles.set(name, String(value)); this.changed(); }
   removeStyle(node: TreeNode, name: string) { node.styles.delete(name); this.changed(); }
+  observes(target: TreeNode, name: string) {
+    if (this.document.eventListeners.has(name) || this.document.defaultView.eventListeners.has(name)) return true;
+    for (let node: TreeNode | null = target; node; node = node.parent) {
+      if (node.listeners.has(name) || node.eventListeners.has(name)) return true;
+    }
+    return false;
+  }
   listen(target: NativeEventTarget | string, name: string, callback: Listener) {
     const parts = name.split('.');
     name = parts.shift()!;
-    const modifiers = parts;
+    const modifiers = parts.map(part => part.toLowerCase());
     if (typeof target === 'string') {
       const global = target === 'window' ? this.document.defaultView : target === 'document' ? this.document : target === 'body' ? this.host : null;
       if (!global) return unsupported('global event target ' + target);
-      const handler = (event: any) => { if (modifiers.includes('prevent')) event.preventDefault(); return callback(event); };
-      global.addEventListener(name, handler);
-      return () => global.removeEventListener(name, handler);
+      target = global;
     }
-    if (!(target instanceof TreeNode)) {
-      if (!(target instanceof NativeEventTarget)) return unsupported('event target ' + name);
-      target.addEventListener(name, callback);
-      return () => target.removeEventListener(name, callback);
-    }
+    if (!(target instanceof NativeEventTarget)) return unsupported('event target ' + name);
+    const keys = modifiers.filter(part => !['self','prevent','stop','capture','zoneless','once','passive','control','alt','shift','meta'].includes(part));
+    const keyboard = name === 'keydown' || name === 'keyup';
     const original = callback;
     callback = (event: any) => {
       if (modifiers.includes('self') && event.target !== target) return;
+      if (keys.length) {
+        const key = String(event.key ?? '').toLowerCase();
+        if (!keys.includes(key === ' ' ? 'space' : key === '.' ? 'dot' : key)) return;
+      }
+      for (const key of ['control','alt','shift','meta']) {
+        const required = modifiers.includes(key);
+        if ((required || (keyboard && keys.length)) && required !== !!event[key === 'control' ? 'ctrlKey' : key + 'Key']) return;
+      }
       if (modifiers.includes('prevent')) event.preventDefault();
       if (modifiers.includes('stop')) event.stopPropagation();
-      const keys = modifiers.filter(part => !['self','prevent','stop','capture','zoneless','once','passive','control','alt','shift','meta'].includes(part));
-      if (keys.length && !keys.includes(String(event.key ?? '').toLowerCase())) return;
-      for (const key of ['control','alt','shift','meta']) if (modifiers.includes(key) && !event[key === 'control' ? 'ctrlKey' : key + 'Key']) return;
       return original(event);
     };
+    if (!(target instanceof TreeNode)) {
+      target.addEventListener(name, callback);
+      return () => target.removeEventListener(name, callback);
+    }
     const listeners = target.listeners.get(name) ?? new Set<Listener>();
     target.listeners.set(name, listeners);
     listeners.add(callback);

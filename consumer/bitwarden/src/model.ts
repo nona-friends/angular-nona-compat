@@ -3,6 +3,8 @@ import { newId } from './sdk.js';
 
 export interface Folder { id: string; name: string; revisionDate?: string }
 
+export interface LoginAddress { uri: string; match?: number }
+
 export interface CustomField {
   name: string;
   value: string;
@@ -17,6 +19,9 @@ export interface VaultItem {
   favorite: boolean;
   folderId: string | null;
   fields: Record<string, string>;
+  uriMatch?: number;
+  additionalUris?: LoginAddress[];
+  reprompt?: boolean;
   customFields?: CustomField[];
   passwordHistory?: { password: string; lastUsedDate: string }[];
   creationDate?: string;

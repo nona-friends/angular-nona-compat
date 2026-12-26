@@ -4,7 +4,7 @@ type Props = Record<string, unknown>;
 export interface NativeElement {
   update(props: Props): void;
   setChildren(children: NativeElement[]): void;
-  on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string}) => void): () => void;
+  on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string; keyval?: number; modifiers?: number}) => void): () => void;
   focus?(): void;
   dispose(): void;
 }
@@ -34,6 +34,31 @@ const containers = new Set([
 ]);
 const inline = new Set(['span', 'strong', 'b', 'em', 'i', 'small', 'code', 'kbd', 'mark', 's', 'u', 'time', 'br']);
 const headingSizes = new Map([['h1', 26], ['h2', 22], ['h3', 20], ['h4', 18], ['h5', 16], ['h6', 14]]);
+
+// GDK key symbols, not hardware scan codes. GTK still owns Tab traversal, activation
+// and editing. Observers run after dispatch and cannot cancel GTK's default action.
+const navigationKeys = new Map<number, string>([
+  [0xff08, 'Backspace'], [0xff09, 'Tab'], [0xff89, 'Tab'], [0xfe20, 'Tab'],
+  [0xff0d, 'Enter'], [0xff8d, 'Enter'], [0xff1b, 'Escape'], [0xff50, 'Home'],
+  [0xff51, 'ArrowLeft'], [0xff52, 'ArrowUp'], [0xff53, 'ArrowRight'], [0xff54, 'ArrowDown'],
+  [0xff55, 'PageUp'], [0xff56, 'PageDown'], [0xff57, 'End'], [0xff63, 'Insert'], [0xffff, 'Delete'],
+]);
+
+function navigationKey(kind: string, keyval: number, modifiers: number) {
+  const ctrlKey = !!(modifiers & 4);
+  const altKey = !!(modifiers & 8);
+  const metaKey = !!(modifiers & 0x14000000); // Super or Meta
+  const shiftKey = !!(modifiers & 1) || keyval === 0xfe20;
+  let key = navigationKeys.get(keyval);
+  if (keyval >= 0xffbe && keyval <= 0xffc9) key = 'F' + (keyval - 0xffbd);
+  // Never forward printable password keyvals. Text comes via IME-aware input,
+  // not individual keystrokes (including AltGr combinations).
+  if (!key && kind !== 'password' && keyval >= 32 && keyval <= 126) {
+    const editing = kind === 'entry' || kind === 'textview';
+    if (!editing || ((ctrlKey || metaKey) && !altKey)) key = String.fromCharCode(keyval);
+  }
+  return key ? {key, ctrlKey, altKey, metaKey, shiftKey} : null;
+}
 
 function text(node: TreeNode): string {
   if (node.kind === 'text') return node.value;
@@ -65,8 +90,8 @@ function controlKind(node: TreeNode): string {
   if (node.name === 'button' || node.name === 'n-button') return 'button';
   if (node.name === 'select') return 'dropdown';
   if (node.name === 'n-row' || (node.name === 'div' && node.classList.contains('make-row'))) return 'row';
-  if (node.name === 'n-text' || node.name === 'legend' || node.name === 'br') return 'text';
-  if (node.name === 'label' || node.name === 'p' || headingSizes.has(node.name) || inline.has(node.name)) {
+  if (node.name === 'n-text' || node.name === 'br') return 'text';
+  if (node.name === 'label' || node.name === 'legend' || node.name === 'p' || headingSizes.has(node.name) || inline.has(node.name)) {
     // A wrapping label or paragraph may own real controls. Never flatten them into their captions.
     return node.children.every(isInline) ? 'text' : 'column';
   }
@@ -79,26 +104,47 @@ function labelText(node: TreeNode): string {
   return node.kind === 'text' ? node.value : node.children.map(labelText).join('');
 }
 
-function collectLabels(node: TreeNode, labels: Map<string, string>) {
+interface Labels {
+  explicit: Map<string, string>;
+  references: Map<string, TreeNode>;
+}
+
+function collectLabels(node: TreeNode, labels: Labels) {
+  const id = node.id;
+  if (id && !labels.references.has(id)) labels.references.set(id, node);
   if (node.name === 'label') {
-    const id = node.properties.get('htmlFor') ?? property(node, 'for');
-    if (id) labels.set(String(id), labelText(node).trim());
+    const control = node.properties.get('htmlFor') ?? property(node, 'for');
+    if (control) labels.explicit.set(String(control), labelText(node).trim());
   }
   for (const child of node.children) collectLabels(child, labels);
 }
 
-function accessibleName(node: TreeNode, labels: Map<string, string>, fallback = '') {
+function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
+  const references = property(node, 'aria-labelledby');
+  if (references) {
+    // Resolve in author-specified order, using only caption text, never editable values.
+    const parts: string[] = [];
+    for (const id of new Set(String(references).trim().split(/\s+/))) {
+      const target = labels.references.get(id);
+      const caption = target && labelText(target).trim();
+      if (caption) parts.push(caption);
+    }
+    if (parts.length) return parts.join(' ');
+  }
   const parentLabel = node.closest('label');
-  const label = labels.get(node.id) ?? (parentLabel ? labelText(parentLabel).trim() : undefined);
+  const label = labels.explicit.get(node.id) ?? (parentLabel ? labelText(parentLabel).trim() : undefined);
   return String(property(node, 'aria-label') ?? node.properties.get('ariaLabel') ?? label ??
     property(node, 'placeholder') ?? fallback);
 }
 
-function properties(node: TreeNode, kind: string, labels: Map<string, string>): Props {
+function properties(node: TreeNode, kind: string, labels: Labels): Props {
   const fontSize = headingSizes.get(node.name);
-  if (kind === 'text') return {text: text(node), ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
-    ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
-    width: 'fill', ...(fontSize ? {fontSize} : {})};
+  if (kind === 'text') {
+    const caption = text(node);
+    return {text: caption, ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
+      ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
+      width: 'fill', ...(fontSize ? {fontSize, role: 'heading', accessibleName: accessibleName(node, labels, caption)} : {})};
+  }
   if (kind === 'button') {
     const caption = node.name === 'input' || node.name === 'n-input' ? node.value : text(node).trim();
     const name = accessibleName(node, labels, caption);
@@ -106,7 +152,7 @@ function properties(node: TreeNode, kind: string, labels: Map<string, string>): 
   }
   if (kind === 'toggle') {
     const label = accessibleName(node, labels);
-    const hasVisibleLabel = node.closest('label') || labels.has(node.id) || node.parent?.children.some(child => child.name === 'label');
+    const hasVisibleLabel = node.closest('label') || labels.explicit.has(node.id) || node.parent?.children.some(child => child.name === 'label');
     return {text: hasVisibleLabel ? '' : label, accessibleName: label, checked: node.checked,
       enabled: !node.disabled, height: 40, ...(hasVisibleLabel ? {width: 48} : {})};
   }
@@ -186,7 +232,7 @@ export class Scene {
     if (this.renderer.document.activeElement === node) this.renderer.document.activeElement = null;
     this.live.delete(node);
   }
-  private sync(node: TreeNode, seen: Set<TreeNode>, labels: Map<string, string>,
+  private sync(node: TreeNode, seen: Set<TreeNode>, labels: Labels,
     replacements: RecordEntry[]): NativeElement {
     const kind = node === this.renderer.host ? 'column' : controlKind(node);
     let entry = this.live.get(node);
@@ -254,6 +300,13 @@ export class Scene {
       if (kind === 'entry' || kind === 'password') on('activate', () => this.activateEntry(node));
       if (['button', 'entry', 'password', 'textview', 'toggle', 'dropdown'].includes(kind)) {
         node.focusNative = widget.focus ? () => widget.focus!() : null;
+        for (const type of ['keydown', 'keyup']) on(type, event => {
+          if (node.disabled || !record.props.enabled || event.keyval === undefined || !this.renderer.observes(node, type)) return;
+          const detail = navigationKey(kind, event.keyval, event.modifiers ?? 0);
+          if (!detail) return;
+          this.renderer.emit(node, type, detail);
+          this.request();
+        });
         on('focus', () => { this.renderer.focus(node); this.request(); });
         on('blur', () => {
           if (record.edited) {
@@ -292,7 +345,7 @@ export class Scene {
     if (this.closed) return;
     this.renderer.flushDestroyed();
     const seen = new Set<TreeNode>();
-    const labels = new Map<string, string>();
+    const labels: Labels = {explicit: new Map(), references: new Map()};
     collectLabels(this.renderer.host, labels);
     const replacements: RecordEntry[] = [];
     const root = this.sync(this.renderer.host, seen, labels, replacements);

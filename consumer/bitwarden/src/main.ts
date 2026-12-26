@@ -1,8 +1,5 @@
-import { openNative } from 'angular-nona-compat';
-import { VaultDesktop } from './vault.js';
+import { openDesktop, type DesktopGui } from './open.js';
 
-declare const process: { getBuiltinModule(name: 'nona:gui'): Parameters<typeof openNative>[0] };
+declare const process: { getBuiltinModule(name: 'nona:gui'): DesktopGui };
 
-void openNative(process.getBuiltinModule('nona:gui'), VaultDesktop, 'vault-desktop',
-  { title: 'Vault workspace · Offline preview', width: 980, height: 740 })
-  .then(() => console.log('ready'));
+void openDesktop(process.getBuiltinModule('nona:gui')).then(() => console.log('ready'));

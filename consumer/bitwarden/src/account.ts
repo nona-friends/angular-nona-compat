@@ -13,6 +13,7 @@ export class AccountGate {
   readonly alias = input.required<string>();
   readonly busy = input.required<boolean>();
   readonly exporting = input(false);
+  readonly reprompt = input(false);
   readonly submitted = output<Credentials>();
   readonly cancelled = output<void>();
   readonly name = signal('');

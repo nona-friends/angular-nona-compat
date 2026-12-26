@@ -143,6 +143,16 @@ export class LocalProfile {
     return content;
   }
 
+  verifyPassword(password: string) {
+    if (this.disposed || !password) throw Error('Unavailable profile');
+    const { wrappedUserKey, kdf } = this.header;
+    // Local reprompt is a UI confirmation. The active client already has the
+    // unlocked vault. Verify against its authenticated wrapped key and discard.
+    const key = PureCrypto.decrypt_user_key_with_master_password(
+      wrappedUserKey, password, this.alias + '@example.invalid', kdf);
+    key.fill(0);
+  }
+
   async exportEncrypted(password: string) {
     if (!this.previous || this.disposed || password.length < 12) throw Error('Unavailable export');
     const data = this.contents(JSON.parse(this.previous).encrypted);

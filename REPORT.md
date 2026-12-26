@@ -1,5 +1,34 @@
 # Verification
 
+## Desktop vault on GTK
+
+The initial sample session on [head 314bc57](https://github.com/nona-friends/angular-nona-compat/commit/314bc57a61bc20ee19d5bf4ec01c48827a63a905)
+passed [job 160592084685](https://github.com/nona-friends/angular-nona-compat/actions/runs/51941241598/job/160592084685)
+on the PR merge commit `f0df40e005405eb4cfcddb57da2af4436f3e3f00`.
+The job used bitwarden/clients `6fdd01bf2bdcee11012e77942ebdff66062b3296`,
+Node 22.22.3 at build time, Angular AOT 21.2.27 and Nona 0.38.0.
+The Linux x86-64 ELF ran in Ubuntu 24.04 with GTK 4.14.5 on X11/Xvfb.
+The runtime container checked for the absence of Node, npm, Electron
+and common browsers. AT-SPI observed a password control, Cyrillic filtering,
+creation and rediscovery of a note and the return to the start screen.
+Closing the window produced the teardown marker and exit code 0.
+
+The downloaded [binary and source archive](https://github.com/nona-friends/angular-nona-compat/actions/runs/51941241598/artifacts/17911283446)
+matched the following SHA-256 values. The
+[evidence archive](https://github.com/nona-friends/angular-nona-compat/actions/runs/51941241598/artifacts/17911995796)
+contains the library list, package versions and runtime receipts.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| desktop | 35074048 | `5d0f363fa74637f53798ea6cb47ba45a217a947eba263fea6e838b7b7653d212` |
+| desktop-vault-ubuntu-x64.zip | 8103793 | `6f2639db3ba80e956cd5b23836f251a14ddda1602ae6adac9cd16b2c9fdbceb6` |
+
+Extract the archive, run `sha256sum -c SHA256SUMS`, restore execute
+permission with `chmod +x desktop` and run `./desktop` in a graphical session.
+Use synthetic data only. This artifact predates the SDK, encrypted profiles,
+indexed search, CSV import and keyboard changes. Those features need their
+own Linux receipts. This run provides no Wayland evidence.
+
 ## Build and Node witness
 
 Observed on Windows with Node 22.22.3, using the local two-CPU BelowNormal

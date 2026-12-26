@@ -1,4 +1,4 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, untracked } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, untracked, viewChild, type ElementRef } from '@angular/core';
 import { CipherType } from '@bitwarden/common/vault/enums';
 import { matchesFavorite, matchesFolder, matchesType, NO_FOLDER } from '@bitwarden/vault/utils/vault-filter-predicates';
 import { VaultRemountOnDirective } from '@bitwarden/vault/directives/remount-on.directive';
@@ -15,8 +15,12 @@ import { ProfileStorage } from './storage.js';
 import { LocalProfile, type VaultData } from './profile.js';
 import { AccountGate, type Credentials } from './account.js';
 import { newId } from './sdk.js';
+import { compileSearch } from './search.js';
+import { prepareCsv } from './csv-import.js';
+import { GeneratorComponent } from './generator.js';
 
-type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' | 'bulk' | 'export';
+type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
+  'bulk' | 'verify' | 'export' | 'import' | 'generator';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -25,7 +29,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   selector: 'vault-desktop',
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
-    EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate],
+    EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -36,8 +40,13 @@ export class VaultDesktop {
   readonly alias = signal('');
   readonly accounts = signal<string[]>([]);
   readonly alert = signal('');
+  readonly interruptedWrite = signal(false);
   readonly busy = signal(false);
   readonly exported = signal('');
+  readonly files = signal<string[]>([]);
+  readonly file = signal('');
+  readonly preview = signal<ReturnType<typeof prepareCsv> | null>(null);
+  private verifiedAction?: () => void;
   // SDK I/O must not hold Angular stability open. The locked scene has to
   // render even if an earlier save or the SDK key teardown is still pending.
   private pending: Promise<void> = Promise.resolve();
@@ -49,6 +58,7 @@ export class VaultDesktop {
   readonly scopes: Scope[] = ['All items', 'Favorites', 'Archive', 'Trash'];
   readonly scope = signal<Scope>('All items');
   readonly query = signal('');
+  private readonly searchInput = viewChild<ElementRef<{ focus(): void }>>('searchInput');
   readonly folderId = signal('');
   readonly type = signal<CipherType | null>(null);
   readonly page = signal(0);
@@ -66,17 +76,17 @@ export class VaultDesktop {
   };
   private timeout?: ReturnType<typeof setTimeout>;
 
+  readonly searchPlan = computed(() => compileSearch(this.query(), this.items(), this.folders()));
   readonly results = computed(() => {
     const scope = this.scope();
-    const terms = this.query().trim().toLowerCase().split(/\s+/);
+    const search = this.searchPlan();
     const folder = this.folderId() ? [this.folderId()] : undefined;
     const direction = this.descending() ? -1 : 1;
     return this.items().filter(item => {
       if (scope === 'Trash' ? !item.deleted : item.deleted || item.archived !== (scope === 'Archive')) return false;
       if (!matchesFavorite(item, scope === 'Favorites') || !matchesFolder(item, folder) ||
           !matchesType(item, this.type())) return false;
-      const searchable = [item.name, item.fields.username, item.fields.uri].join(' ').toLowerCase();
-      return terms.every(term => searchable.includes(term));
+      return search.matches(item);
     }).sort((a, b) => direction * a.name.localeCompare(b.name));
   });
   readonly pages = computed(() => Math.max(1, Math.ceil(this.results().length / this.prefs().pageSize)));
@@ -144,6 +154,24 @@ export class VaultDesktop {
     this.prefs.set(data.prefs);
   }
 
+  private verify(action: () => void) {
+    if (!this.profile || this.busy()) return;
+    this.alert.set('');
+    this.verifiedAction = action;
+    this.screen.set('verify');
+  }
+
+  confirmPassword(password: string) {
+    const action = this.verifiedAction;
+    if (!this.profile || !action || this.screen() !== 'verify' || this.busy()) return;
+    try { this.profile.verifyPassword(password); }
+    catch { this.alert.set('Incorrect profile password.'); return; }
+    this.verifiedAction = undefined;
+    this.alert.set('');
+    this.back();
+    action();
+  }
+
   private change(patch: Partial<VaultData>, after: () => void) {
     const profile = this.profile;
     const next = { items: this.items(), folders: this.folders(), prefs: this.prefs(), ...patch };
@@ -158,10 +186,25 @@ export class VaultDesktop {
     }
     const commit = () => { this.install(next); after(); };
     if (!profile) { commit(); return; }
-    this.transact(async () => {
-      await profile.save(next);
+    const write = () => this.transact(async () => {
+      try { await profile.save(next); }
+      catch (error) {
+        if (!this.destroyed && this.profile !== profile) this.interruptedWrite.set(true);
+        throw error;
+      }
       if (!this.destroyed && this.profile === profile) commit();
     }, 'Change not saved. Check the fields or reopen the profile if another session changed it.');
+    // An editor already went through the reprompt when it opened. Bulk changes,
+    // folder removal, inline actions and deletion reach the same check here.
+    if (patch.items) {
+      const retained = new Set(patch.items);
+      const editing = this.screen() === 'edit' ? this.selected() : null;
+      if (this.items().some(item => item.reprompt && item !== editing && !retained.has(item))) {
+        this.verify(write);
+        return;
+      }
+    }
+    write();
   }
 
   start() {
@@ -183,6 +226,7 @@ export class VaultDesktop {
 
   end() {
     clearTimeout(this.timeout);
+    this.clearTask();
     this.items.set([]);
     this.folders.set([]);
     this.selected.set(null);
@@ -192,8 +236,6 @@ export class VaultDesktop {
     this.folderId.set('');
     this.prefs.set(defaults);
     this.alias.set('');
-    this.exported.set('');
-    this.alert.set('');
     this.type.set(null);
     this.scope.set('All items');
     this.descending.set(false);
@@ -213,10 +255,55 @@ export class VaultDesktop {
     this.transact(() => profile.lock(), 'Could not finish SDK lock. The client was closed.', true);
   }
 
+  private clearTask() {
+    this.verifiedAction = undefined;
+    this.preview.set(null);
+    this.files.set([]);
+    this.file.set('');
+    this.exported.set('');
+    this.alert.set('');
+  }
+
+  openImport() {
+    if (this.busy() || !this.profile || !this.storage?.persistent) return;
+    this.clearTask();
+    try {
+      const files = this.storage.csvFiles();
+      this.files.set(files);
+      this.file.set(files[0] ?? '');
+      this.screen.set('import');
+    } catch { this.alert.set('Cannot list files in the private test directory.'); }
+  }
+
+  previewImport() {
+    const file = this.file();
+    if (!this.profile || !this.storage || this.screen() !== 'import' || !this.files().includes(file)) return;
+    this.alert.set('');
+    this.preview.set(null);
+    try {
+      this.preview.set(prepareCsv(this.storage.csv(file), this.folders()));
+    } catch {
+      this.alert.set('Cannot import this CSV. Check file permissions, size, columns and item types.');
+    }
+  }
+
+  importBackup() {
+    const preview = this.preview();
+    if (!this.profile || !preview || this.busy() || this.screen() !== 'import') return;
+    this.change({
+      items: [...this.items(), ...preview.items],
+      folders: [...this.folders(), ...preview.folders],
+    }, () => this.show('All items'));
+  }
+
+  openExport() {
+    if (this.storage?.persistent) this.verify(() => this.screen.set('export'));
+  }
+
   exportBackup(password: string) {
     const profile = this.profile;
     const storage = this.storage;
-    if (!profile || !storage?.persistent) return;
+    if (!profile || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
     this.transact(async () => {
       const encrypted = await profile.exportEncrypted(password);
       if (this.destroyed || this.profile !== profile) return;
@@ -240,6 +327,7 @@ export class VaultDesktop {
   }
 
   back() {
+    this.clearTask();
     this.folderOffset.set(0);
     this.selected.set(null);
     this.editingFolder.set('');
@@ -252,6 +340,8 @@ export class VaultDesktop {
     this.page.set(0);
   }
 
+  focusSearch() { this.searchInput()?.nativeElement.focus(); }
+
   filterType(value: string) {
     this.type.set(this.types.find(t => String(t) === value) ?? null);
     this.page.set(0);
@@ -263,12 +353,32 @@ export class VaultDesktop {
   }
 
   edit(item: VaultItem) {
-    this.selected.set(item);
-    this.screen.set('edit');
+    const open = () => {
+      this.selected.set(item);
+      this.screen.set('edit');
+    };
+    if (item.reprompt) this.verify(open);
+    else open();
   }
 
-  create(type: CipherType) {
+  escape() {
+    if (this.busy()) return;
+    switch (this.screen()) {
+      case 'start': break;
+      case 'account': this.end(); break;
+      case 'list': this.search(''); break;
+      case 'edit': break; // The editor handles its nested generator and tabs.
+      default: this.back();
+    }
+  }
+
+  generated(key: 'username' | 'password', value: string) {
+    this.create(CipherType.Login, { [key]: value });
+  }
+
+  create(type: CipherType, fields: Record<string, string> = {}) {
     const item = newItem(type);
+    item.fields = fields;
     if (this.folderId() && this.folderId() !== NO_FOLDER) item.folderId = this.folderId();
     item.favorite = this.scope() === 'Favorites';
     this.edit(item);

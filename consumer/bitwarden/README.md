@@ -53,6 +53,65 @@ There is no fsync guarantee or protection against an attacker running under
 the same UID. Each payload is limited to 8 MiB. Export writes a separate
 password-protected JSON file to the same directory. Keep test credentials
 separate. The SDK's export format differs from the local profile format.
+An export requires the profile password first, followed by an independent
+password for the exported file. This preview cannot reimport encrypted JSON.
+
+### Import a synthetic CSV
+
+In the private test directory create a UTF-8 file in Bitwarden's personal
+vault CSV format. Use a new directory for the example below. CSV contains
+readable values. The importer leaves the source file in place.
+
+```sh
+(
+  umask 077
+  printf '%s\n' 'folder,type,name,notes' 'Work/Test,note,Test entry,Synthetic example' \
+    > "$NONA_BITWARDEN_TEST_DIR/bitwarden-import-example.csv"
+)
+```
+
+Open an offline profile, select **Import CSV**, review the record and folder
+counts and confirm. The importer reads regular files named
+`bitwarden-import-<label>.csv` with a 1–48 character ASCII label of letters,
+digits, hyphens and underscores. The file must have mode 0600 and the same
+owner as the private directory. Only logins and notes are supported. The
+limits are 1 MiB, 1,000 records, 1,000 new folders and 100 addresses or
+custom fields per item. Existing folders are reused by exact name. Each
+record receives a new ID, so repeated imports create duplicates. CSV custom
+fields have no type and become text. A malformed or unsupported row rejects
+the complete batch. An accepted batch is saved as a single profile change.
+
+### Search and shortcuts
+
+By default search matches all terms against item names, summaries, host
+names and ID prefixes. Prefix a query with `>` to use Lunr. For example,
+`>+name:project +login.username:dev*` requires both terms.
+`>type:login folder:work -favorite:true` filters by metadata. Use
+`>notes:headphones` or `>fields_joined:park` to include notes or text
+custom fields explicitly. Hidden field values, password history, passwords,
+authenticator seeds, URI credentials and query strings stay out of the index.
+Address matching rules are stored, including regular expressions. No
+expressions are executed and there is no autofill.
+
+The query limit is 256 characters and 12 clauses. Use up to four
+wildcards at the edges of terms of at least two characters. The index is
+limited to 5,000 records, one million UTF-16 code units of selected fields
+and 1,024 code units per token. Results retain the vault's sort order.
+Fuzzy search, boosts and ranked results remain unsupported.
+
+Enable **Require profile password** in **Folder & notes** for a local
+confirmation before editing or changing an item, including bulk changes.
+Protected records are searchable by name only. The profile stays unlocked
+in memory during the prompt. This is a UI check, separate from vault locking.
+
+From the list, Ctrl+F focuses search, Ctrl+G opens the generator, Ctrl+N
+starts a login and Ctrl+, opens settings. Ctrl+Shift with L, C, I, S or K
+opens a login, card, identity, note or SSH key respectively. Ctrl+L locks
+the active profile. Escape clears the list query or leaves a secondary
+screen. In the editor it closes the generator or returns to details,
+keeping the draft.
+
+### Storage and build details
 
 The offline profile uses the pinned SDK's default KDF, wrapped user key,
 V1 account state and client-managed local data key repository. The SDK
@@ -83,8 +142,14 @@ EFF word list, generator limits and
 Desktop settings search. The adapter supplies an individual-vault view
 with numeric cipher types and the settings search entry interface.
 The native adapter supplies the profile UI, item editor and event handlers.
-It rejects restricted, shared or partial cipher views, multiple URI entries,
-attachments and passkeys before editing them.
+It preserves multiple URI entries and match modes, and rejects shared,
+partial or permission-restricted views, attachments and passkeys.
+The adapter uses Lunr 2.3.9 for indexed search and Papa Parse 5.7.0 for
+string input, pinned through the clients lockfile. The local adapters mirror
+the supported parts of the client search and CSV services. They do not load
+the full dependency graph of those services. The temporary installation
+selects Papa Parse's standalone distribution to avoid Node streams. File
+download, workers and browser file APIs are unused.
 
 The application uses `@bitwarden/sdk-internal@0.2.0-main.1389` from the
 clients lockfile. This is an unstable internal API. The application loads
@@ -97,8 +162,8 @@ profile key derivation. See `sdk/memory.mjs` and the regression in
 `sdk/probe.js`. The cryptographic implementation and parameters are unchanged.
 
 The build uses the open-source SDK package and the selected GPLv3 client
-sources. It includes their notices and the licenses of Angular, RxJS and
-tslib. The EFF long word list comes from the
+sources. It includes their notices and the licenses of Angular, RxJS,
+tslib, Papa Parse and Lunr. The EFF long word list comes from the
 [Electronic Frontier Foundation](https://www.eff.org/dice) via the clients
 repository, reformatted as a TypeScript array under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -121,30 +186,53 @@ Run the last two commands on Linux x86-64.
 mkdir -p out
 curl -fsSL -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
 node consumer/bitwarden/sdk/build.mjs
-bash ci/build-elf.sh sdk-probe
+bash ci/bitwarden-desktop.build.sh sdk-probe
 docker run --rm --network none -v "$PWD/out/sdk-probe/probe:/probe:ro" ubuntu:24.04 /probe
 ```
 
 The probe is independent of the GUI. Only a completed ELF run verifies SDK
 compatibility with Nona. The probe job distributes only receipts.
+Both jobs record the compiler input size and hash, wall time, maximum
+resident memory and exit status separately from the runtime checks.
 
 The static inventory lists 47 Desktop components and 79 route entries,
 including wrapper, outlet and settings declarations. These counts are a
 baseline for porting, separate from the executable checks.
 
+Read `coverage.counts` in `out/desktop-inventory.json` after running the
+inventory command. Each row in `coverage.routes` refers to the original
+`routes` array by zero-based `routeIndex`. Entries in `coverage.components`
+include the 19 external route targets as a separate group. Resolve a row's
+`scenario` in `coverage.scenarios` for the supported scope, missing behavior,
+source file and separate logical and GTK X11 test definitions. A changed
+route, missing component or ambiguous test link fails the inventory check.
+
+| Pinned source | Partial functional equivalents | Missing |
+| --- | ---: | ---: |
+| Route entries | 8 | 71 |
+| Lazy routes within those entries | 1 | 2 |
+| Desktop components | 14 | 33 |
+| External route components | 1 | 18 |
+
+The map describes functional overlap. No row claims full parity, reuse
+of the original component or a passing test. For the first native sample
+session and its limitations see the [verification report](../../REPORT.md).
+
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
-| Individual vault | Sample session, scoped list, sorting, Cyrillic search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full-text search, attachments |
-| Items | Encryption and recovery of all eight types, login edit and cancellation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys, reprompt |
+| Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
+| Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection | Server account login and registration, SSO, MFA, device keys, recovery |
-| Data exchange | SDK password-protected export envelope | Reimport, format and field parity, sync, organizations, collections, Send, IPC and OS integrations |
+| Data exchange | SDK password-protected export envelope, staged import of synthetic CSV logins and notes | Encrypted JSON import, other formats, sync, organizations, collections, Send, IPC and OS integrations |
+| Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job
 to create, lock, close and reopen the same file in a second ELF process.
-The Windows memory test provides no evidence for those Linux checks.
+The Windows memory test injects a synthetic CSV file source. It provides
+no evidence for Linux filesystem operations or actual GTK input.
 
 The underlying compat platform exposes a limited in-process event target and
 logical tree for native controls. The app uses the native renderer factory

@@ -15,6 +15,12 @@ export function createTestGui() {
       assert.ok(!this.disposed, 'Cannot update a disposed widget')
       Object.assign(this.props, props)
     }
+    focus() {
+      assert.ok(!this.disposed && this.owner, 'Cannot focus a detached control')
+      if (this.props.enabled === false) return
+      this.owner.focused = this
+      this.events.get('focus')?.({})
+    }
     attach(owner) {
       assert.ok(!this.disposed, 'Cannot attach a disposed widget')
       assert.ok(!this.owner || this.owner === owner, 'Widget belongs to a different window')
@@ -33,7 +39,14 @@ export function createTestGui() {
     }
     on(event, handler) {
       assert.ok(!this.events.has(event))
-      this.events.set(event, handler)
+      // The native input event follows the edit. A renderer must not have
+      // to write the same text back to make it visible in the test control.
+      this.events.set(event, event === 'input' ? payload => {
+        if (!this.disposed && this.props.enabled !== false && this.props.editable !== false) {
+          this.props.text = payload.text
+        }
+        handler(payload)
+      } : handler)
       subscriptions++
       return () => { assert.ok(this.events.delete(event)); subscriptions-- }
     }
@@ -43,25 +56,28 @@ export function createTestGui() {
       const children = this.children
       this.setChildren([])
       this.disposed = true
+      if (this.owner?.focused === this) this.owner.focused = null
       this.owner = null
       this.props = {}
       for (const child of children) child.dispose()
     }
   }
   class Window {
-    constructor(options) { this.options = options; window = this }
+    constructor(options) { this.options = options; window = this; this.shortcuts = new Map() }
     setRoot(root) { root.attach(this); this.root = root; return this }
     open() {}
     addShortcut(key, modifiers, callback) {
-      this.shortcut = callback
-      return () => { this.shortcut = null }
+      const id = key + '/' + modifiers
+      assert.ok(!this.shortcuts.has(id))
+      this.shortcuts.set(id, callback)
+      return () => { assert.ok(this.shortcuts.delete(id)) }
     }
     dispose() {
       this.disposed = true
       this.root?.dispose()
       this.root = null
       this.options = {}
-      this.shortcut = null
+      assert.equal(this.shortcuts.size, 0)
     }
   }
   const walk = node => [node, ...node.children.flatMap(walk)]
@@ -69,7 +85,8 @@ export function createTestGui() {
   return {
     gui: {Element, Window},
     all,
-    shortcut: () => window.shortcut(),
+    shortcut: (key = 114, modifiers = 4) => window.shortcuts.get(key + '/' + modifiers)(),
+    focused: () => window.focused,
     close() {
       window.options.onEvent({type:'close'})
       assert.equal(window.disposed, true)
