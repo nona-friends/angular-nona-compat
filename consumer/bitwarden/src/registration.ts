@@ -1,4 +1,4 @@
-import { Component, input, output, signal } from '@angular/core';
+import { Component, input, model, output } from '@angular/core';
 import { postRegistrationStart, readServerConfig, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import { firstValueFrom, of } from 'rxjs';
 import { ConfigApiService } from './upstream/common/platform/services/config/config-api.service.js';
@@ -50,9 +50,8 @@ export async function startRegistration(alias: string, signal: AbortSignal): Pro
 })
 export class RegistrationStart {
   readonly busy = input.required<boolean>();
-  readonly alias = signal('');
+  readonly alias = model('');
   readonly requested = output<string>();
-  readonly login = output<string>();
   readonly cancelled = output<void>();
   valid() { return validAlias(this.alias()); }
   submit() { if (!this.busy() && this.valid()) this.requested.emit(this.alias()); }

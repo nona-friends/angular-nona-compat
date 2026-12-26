@@ -34,6 +34,7 @@ const modules = {
   'libs/vault/src/directives/remount-on.directive.ts': 'upstream/vault/directives/remount-on.directive.ts',
   'libs/angular/src/platform/pipes/ellipsis.pipe.ts': 'upstream/angular/ellipsis.pipe.ts',
   'libs/angular/src/pipes/pluralize.pipe.ts': 'upstream/angular/pluralize.pipe.ts',
+  'libs/angular/src/auth/constants/auth-route.constant.ts': 'upstream/angular/auth-route.constant.ts',
   'libs/ui/common/src/di/safe-injection-token.ts': 'upstream/ui-common/safe-injection-token.ts',
   'libs/ui/common/src/i18n.pipe.ts': 'upstream/ui-common/i18n.pipe.ts',
   'libs/common/src/auth/models/request/password-hint.request.ts': 'upstream/common/password-hint.request.ts',
@@ -72,6 +73,7 @@ for (const file of ['components/import-source-select/picker-vendor-data.ts', 'mo
   modules['libs/importer/src/' + file] = 'upstream/importer/' + file
 }
 for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'item/item-group.component.ts',
+  'anon-layout/anon-layout.component.html',
   'form-field/field-container.directive.ts', 'form-field/error.component.ts',
   'card/card-content.component.ts']) {
   modules['libs/components/src/' + file] = 'upstream/components/' + file
@@ -97,6 +99,20 @@ async function compile() {
   // Take exact versions, tarball URLs and integrity hashes from both pinned projects.
   const lock = JSON.parse(await readFile(resolve(matrix, 'package-lock.json'), 'utf8'))
   const upstream = JSON.parse(git('show', revision + ':package-lock.json')).packages
+  // The pinned Desktop uses a different Angular patch. Keep Common paired
+  // with this installed consumer's Core for the original NgTemplateOutlet.
+  const angular = manifest.dependencies['@angular/core']
+  if (angular !== '21.2.27' || lock.packages['node_modules/@angular/common']) throw Error('Review Common pin')
+  manifest.dependencies['@angular/common'] = angular
+  lock.packages[''].dependencies['@angular/common'] = angular
+  lock.packages['node_modules/@angular/common'] = {
+    version: angular,
+    resolved: 'https://registry.npmjs.org/@angular/common/-/common-21.2.27.tgz',
+    integrity: 'sha512-g6EsiwhlLlXdReCj4lsgqaDMtpJSbPm1TljTdBSgzrwbejJr+3nbsq3Rw4XT5GO7kLPm8BDb0wTI7WAc0UYm0A==',
+    license: 'MIT', dependencies: { tslib: '^2.3.0' },
+    peerDependencies: { rxjs: '^6.5.3 || ^7.4.0', '@angular/core': angular },
+    engines: { node: '^20.19.0 || ^22.12.0 || >=24.0.0' },
+  }
   const sdk = 'node_modules/@bitwarden/sdk-internal'
   const dependencies = {
     '@bitwarden/sdk-internal': '0.2.0-main.1389',
@@ -170,7 +186,8 @@ async function compile() {
     await writeFile(resolve(output, file), git('show', revision + ':' + file))
   }
   for (const [name, path] of Object.entries({
-    angular: '@angular/core/LICENSE', rxjs: 'rxjs/LICENSE.txt', tslib: 'tslib/LICENSE.txt',
+    angular: '@angular/core/LICENSE', angular_common: '@angular/common/LICENSE',
+    rxjs: 'rxjs/LICENSE.txt', tslib: 'tslib/LICENSE.txt',
     noble_hashes: '@noble/hashes/LICENSE',
     lunr: 'lunr/LICENSE', papaparse: 'papaparse/LICENSE',
   })) {
@@ -178,7 +195,8 @@ async function compile() {
   }
   const build = (entry, name, flags = []) => {
     execFileSync(process.execPath, ['node_modules/angular-nona-compat/consumer-cli.mjs',
-      '21', 'src', entry, resolve(output, name), '--workspace', '--compact', ...flags], { cwd: project, stdio: 'inherit' })
+      '21', 'src', entry, resolve(output, name), '--workspace', '--compact', '--no-platform-browser', ...flags],
+    { cwd: project, stdio: 'inherit' })
   }
   build('witness.ts', 'witness.js')
   build('main.ts', 'desktop.js')

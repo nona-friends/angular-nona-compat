@@ -13,6 +13,11 @@ Use Node 22.22.3 with npm and Git. Run from the compat repository root. The
 pinned client uses Angular 21.2.20. This port compiles its selected sources
 with the compat row for Angular 21.2.27, TypeScript 5.9.3 and RxJS 7.8.2.
 
+The installed consumer pins Angular Common to the same 21.2.27 patch in
+`build.mjs`. Its integrity hash is checked by npm. The resulting
+`consumer-lock.json` records the installation. This pin belongs to the
+Desktop consumer and leaves the shared package's peer requirements unchanged.
+
 ```sh
 git init out/upstream
 git -C out/upstream fetch --depth=1 https://github.com/bitwarden/clients.git 6fdd01bf2bdcee11012e77942ebdff66062b3296
@@ -111,6 +116,26 @@ is allowed and verification by email is disabled. A missing or malformed
 configuration hides both actions. Sign-in stays available. Use **Refresh
 server settings** to retry. The adapter accepts only two boolean settings
 and rejects extra service URLs.
+
+### Sign-in layout
+
+The original [anonymous layout template](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/components/src/anon-layout/anon-layout.component.html)
+runs through Angular AOT with `NgTemplateOutlet` and the pinned i18n pipe.
+It projects the primary form, account menu, secondary actions and footer.
+The title, actions and read-only hostname follow the active screen. A
+local account menu is available on login, signup, password setup, hint,
+lock and timeout when a recent offline alias exists. Returning from the
+menu keeps the current valid alias and clears password drafts. While a second factor is pending, cancel
+the challenge before changing accounts.
+
+The build uses `--no-platform-browser` for both the test and application
+entry points. The original `AuthRoute` constants identify the pages. The
+[native host](src/auth-layout.ts) supplies text headings and the fixed
+test environment. It does not load the web component class, Router,
+environment picker, browser shell, SVG or utility styles. Route names
+are derived from the existing state and cannot authorize a session.
+
+### Registration and hints
 
 **Continue registration** follows the pinned Desktop
 [registration start flow](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/angular/src/auth/registration/registration-start/registration-start.component.ts)
@@ -537,10 +562,19 @@ repository, reformatted as a TypeScript array under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The artifact workflow packages compat, the selected client files and the
 pinned open-source SDK source alongside the ELF. Separately licensed
-directories are excluded. The adapter uses its own layout and window title.
+directories are excluded. The adapter supplies native controls and a separate window title.
 Bitwarden is a trademark of its respective owner.
 
 ## Coverage
+
+Run `bash ci/bitwarden-transport.sh` on Ubuntu with Docker, Python 3 and
+Node 22.22.3 to exercise the transport independently. The script compiles
+the original HTTP adapter with the published Nona 0.38.0 compiler and
+compares the Node control with a separate ELF in Ubuntu 24.04. Only the
+loopback interface is available during the ELF run. The external Python
+driver owns the synthetic service and validates the request sequence,
+output markers and process exit. This probe has no Angular or SDK code.
+It cannot establish that the full Desktop application compiles or runs.
 
 The separate SDK probe uses the official JavaScript fallback from
 [@bitwarden/sdk-internal](https://github.com/bitwarden/sdk-internal/tree/e5d44db24d3a9f49ada86a60b374036a38903b76).
@@ -584,14 +618,15 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 24 | 55 |
+| Route entries | 31 | 48 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 30 | 17 |
-| External route components | 9 | 10 |
+| External route components | 10 | 9 |
 
 The map describes functional overlap. The account switcher appears in
-sixteen original route declarations. Only the lock screen header counts
-as a partial analogue. Even the original select card counts as partial
+sixteen original route declarations. Only lock, login, registration start
+and finish, hint and timeout count toward its header coverage. The new-device
+wrapper remains missing. Even the original select card counts as partial
 because its host controls differ. The map alone establishes no passing
 tests or complete routes. For the first native sample
 session and its limitations see the [verification report](../../REPORT.md).

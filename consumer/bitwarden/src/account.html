@@ -3,13 +3,11 @@
     <h2>Confirm profile password</h2>
     <p>Enter the password for {{ alias() }} to continue.</p>
   } @else if (server()) {
-    <h2>{{ server() === 'register' ? 'Register a synthetic account' : 'Sign in to the test server' }}</h2>
     <p>{{ alias() || name() || 'alias' }}&#64;example.invalid · Isolated local service. Use a unique test password only.</p>
   } @else if (exporting()) {
     <h2>Export encrypted JSON</h2>
     <p>Use a separate export password. The private test directory will receive folders and supported items.</p>
   } @else {
-    <h2>{{ alias() ? 'Locked · ' + alias() : 'Create offline profile' }}</h2>
     <p>Test data only. Use a unique test password. No network connection or recovery service.</p>
   }
   @if (!alias() && !exporting()) {

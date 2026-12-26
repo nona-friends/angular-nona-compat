@@ -108,10 +108,18 @@ function scenarioMap() {
         link('consumer/bitwarden/backup-data.test.mjs', 'export function exerciseBackupData(')],
       [gtk('click("Preview import")'), gtk('click("Confirm import")'), gtk('click("Confirm restore")')]),
     'routing.guard': missing('Angular route guards, redirects and wrapper routes.'),
-    'routing.layout': missing('Anonymous layout, nested router outlets and secondary pages.'),
+    'routing.layout': partial(
+      'Use the pinned anonymous layout template for login, signup, hint, lock, Authenticator and timeout.',
+      'Native slot projection with a fixed test service. Router, browser navigation, artwork and responsive CSS are absent.',
+      [source('auth-layout.ts', "templateUrl: './upstream/components/anon-layout/anon-layout.component.html'"),
+        vault('  readonly authPage = computed<'), source('vault.html', 'slot="environment-selector"')],
+      [link('consumer/bitwarden/auth-layout.test.mjs', 'export function authLayout('),
+        server("layout.check('lock', 'Your vault is locked')")],
+      [remoteGtk('find("Log in to Bitwarden", pyatspi.ROLE_HEADING'), remoteGtk('find("Your vault is locked", pyatspi.ROLE_HEADING')]),
+    'routing.unportedLayout': missing('Anonymous wrapper for the new-device verification flow.'),
     'auth.timeout': partial(
       'Clear the isolated account at token expiry, explain the expired session and return to sign-in.',
-      'Router, refresh tokens, other authentication methods and account-switcher outlet.',
+      'Router, refresh tokens and other authentication methods.',
       [source('auth-help.ts', 'export class AuthenticationTimeout'), vault('this.sessionDeadline = setTimeout(')],
       [server("await click('Return to sign in')")]),
     'auth.deviceVerification': missing('Verification of a new device.'),
@@ -136,7 +144,7 @@ function scenarioMap() {
     'auth.startSecondary': partial(
       'Go directly to sign-in from signup, keeping a valid synthetic alias.',
       'Routed secondary outlet and production account options.',
-      [source('registration.html', 'Already registered? Sign in'), vault('  registrationLogin(')],
+      [source('vault.html', 'Already registered? Sign in'), vault('  registrationLogin(')],
       [server("await click('Already registered? Sign in')")], [remoteGtk('click("Already registered? Sign in")')]),
     'auth.loginSecondary': partial(
       'Read anonymous server settings and offer signup from login only when local registration is allowed.',
@@ -172,6 +180,12 @@ function scenarioMap() {
         source('switcher.ts', 'export class SwitcherComponent')],
       [link('consumer/bitwarden/switcher.test.mjs', 'export async function exerciseSwitcher(')],
       [gtk('click("Switch to x11fixture")'), gtk('click("Forget otherfixture")')]),
+    'auth.projectedHeaders': partial(
+      'Open the local switcher from signup, finish, login, hint and timeout. Returning discards password drafts.',
+      'Only in-process local aliases. No remote sessions, cross-device switch or simultaneous unlocked profiles.',
+      [source('vault.html', 'slot="header-actions"'), vault('  openSwitcher()')],
+      [server("assert.equal(find('entry', 'Profile alias').props.text, 'revised-alias')"), server("layout.header('hint'"), server("layout.header('signup'"),
+        server("layout.header('finish-signup'"), server("layout.header('authentication-timeout'")]),
     'auth.otherHeaders': missing('Other authentication routes and their account-switcher outlets.'),
     'auth.devices': missing('Manage authenticated devices.'),
     'auth.pin': partial(
@@ -320,14 +334,14 @@ function routeRules(byComponent) {
     rules.set(key, scenario ?? byComponent.get(component));
   }
   function account(path, name, secondary, environment = false, wrapper = false) {
-    if (wrapper) add(path, 'AnonLayoutWrapper');
+    if (wrapper) add(path, 'AnonLayoutWrapper', path === '/device-verification' ? 'routing.unportedLayout' : 'routing.layout');
     else add(path, null, 'routing.guard');
     add(path, name);
     if (secondary) add(path, secondary, undefined, 'secondary');
     if (environment) add(path, 'EnvironmentSelector', undefined, 'environment-selector');
-    // Attribute only the tested lock screen. A shared header is declared
-    // on many other authentication routes that have no native scenario.
-    add(path, 'AccountSwitcherV2', path === '/lock' ? 'auth.switch' : 'auth.otherHeaders', 'header-actions');
+    const projected = ['/signup', '/finish-signup', '/login', '/hint', '/authentication-timeout'].includes(path);
+    add(path, 'AccountSwitcherV2', path === '/lock' ? 'auth.switch' :
+      projected ? 'auth.projectedHeaders' : 'auth.otherHeaders', 'header-actions');
   }
   add('/', null, 'routing.guard');
   add('/', 'AnonLayoutWrapper');

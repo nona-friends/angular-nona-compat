@@ -88,11 +88,11 @@ for (const title of ['Первый', 'Второй']) {
     const original = await readFile(resolve(src, 'main.ts'), 'utf8')
     await writeFile(resolve(src, 'main.ts'), "import {initialCount} from '@example/count';\n" +
       original.replace('signal(0)', 'signal(initialCount)'))
-    run(process.execPath, [...cli, '--workspace'], directory)
+    run(process.execPath, [...cli, '--workspace', '--no-platform-browser'], directory)
     if (process.argv.includes('--elf')) {
       // Compile the same workspace entry and template the logical witness
       // exercises, including the 300-choice dropdown.
-      console.log(run(process.execPath, [...cli.slice(0,4), 'native', '--workspace', '--elf'], directory))
+      console.log(run(process.execPath, [...cli.slice(0,4), 'native', '--workspace', '--no-platform-browser', '--elf'], directory))
       await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
     }
     await writeFile(resolve(src, 'main.ts'), original)
@@ -164,6 +164,22 @@ for (const title of ['Первый', 'Второй']) {
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
 assert.match(run(process.execPath, cli, directory, 1), /app\.html/)
+
+if (major === '21') {
+  // Give ngc only the declaration. The bundler must reject the transitive
+  // runtime import itself, before attempting to load a browser package.
+  const guard = resolve(directory, 'browser-check')
+  await mkdir(guard)
+  await writeFile(resolve(guard, 'main.ts'), "import './library.js';")
+  await writeFile(resolve(guard, 'library.ts'), "import '@angular/platform-browser/animations';")
+  await writeFile(resolve(guard, 'browser.d.ts'), "declare module '@angular/platform-browser/animations';")
+  const before = await readFile(resolve(directory, 'bundle.js'))
+  const rejected = run(process.execPath, [cli[0], major, 'browser-check', 'main.ts', 'bundle.js',
+    '--no-platform-browser'], directory, 1)
+  assert.match(rejected, /Browser dependency rejected: @angular\/platform-browser\/animations/)
+  assert.ok(before.equals(await readFile(resolve(directory, 'bundle.js'))))
+  console.log('PASS transitive browser dependency rejected without replacing the previous bundle')
+}
 
 // Keep the GTK fixture and its ELF unchanged. Compile a separate external
 // template through the same installed CLI, with no browser or network globals.

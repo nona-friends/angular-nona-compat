@@ -54,6 +54,9 @@ async function launch() {
   }
   const locked = () => {
     assert.ok(find('button', 'Unlock'))
+    assert.equal(client.instance.authPage()?.route, 'lock')
+    assert.ok(find('text', 'Your vault is locked'))
+    assert.ok(all('text').some(node => node.props.text === 'Accessing offline.example.invalid'))
     assert.equal(client.instance.items().length, 0)
     assert.equal(client.instance.folders().length, 0)
     assert.equal(client.instance.selected(), null)

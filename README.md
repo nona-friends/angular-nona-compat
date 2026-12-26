@@ -29,6 +29,14 @@ for esbuild. The remaining compiler options come from the pinned compat row.
 For large generated JavaScript inputs, `--compact` removes whitespace from
 the bundle without enabling identifier or syntax minification.
 
+Pass `--no-platform-browser` to reject runtime imports of
+`@angular/platform-browser`, including subpaths and imports in dependencies.
+The check runs on the emitted JavaScript and the resolved bundle inputs.
+A rejected dependency leaves an existing output file unchanged.
+Type-only imports erased by TypeScript are outside this check. Test
+runtime behavior separately for libraries that access DOM globals.
+The Desktop consumer enables this option for every entry point.
+
 The renderer supports semantic containers, labels, headings, custom component
 hosts and submit events. A disabled `fieldset` disables the controls in it,
 except for its first direct legend. Captions referenced by `aria-labelledby`

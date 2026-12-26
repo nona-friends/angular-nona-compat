@@ -19,7 +19,6 @@ export async function requestHint(alias: string, signal: AbortSignal) {
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <form (submit)="submit()">
-      <h2>Request a password hint</h2>
       <p>The test service uses a temporary mailbox in memory. No email is sent.</p>
       <label for="hint-alias">Hint account alias</label>
       <input id="hint-alias" [disabled]="busy() || locked()" [value]="alias()"
@@ -45,8 +44,7 @@ export class PasswordHintGate {
   standalone: true,
   selector: 'vault-timeout',
   template: `
-    <h2>Authentication session expired</h2>
-    <p>Sign in again to open the test vault.</p>
+    <p>The session expired. Sign in again to open the test vault.</p>
     <button type="button" [disabled]="busy()" (click)="login.emit()">Return to sign in</button>`,
 })
 export class AuthenticationTimeout {

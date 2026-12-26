@@ -40,7 +40,7 @@ export function authenticatorTest() {
       }
     },
     async exercise({ activate, all, client, vault, close, locked, find, count, click, enter,
-      password, alias, finishPath, deadlines }) {
+      password, alias, finishPath, deadlines, layout }) {
       const idle = async () => { await vault.settled(); await client.applied() }
       const verifyClosed = () => {
         locked()
@@ -61,6 +61,7 @@ export function authenticatorTest() {
         await client.applied()
         assert.ok(vault.busy() && !vault.registration && !vault.profile && !deadlines.size)
         assert.equal(vault.screen(), 'authenticator')
+        layout.check('2fa', 'Verify your identity')
         assert.equal(vault.signupState(), 'disabled')
         assert.equal(vault.initialAlias(), alias)
         assert.equal(find('button', action).props.enabled, false)

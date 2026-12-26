@@ -123,6 +123,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     def lock():
         click("Lock vault")
         find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+        find("Your vault is locked", pyatspi.ROLE_HEADING, sensitive=False)
+        find("Accessing 127.0.0.1", pyatspi.ROLE_LABEL, sensitive=False)
         find("Back to profiles", timeout=timeout)
         find("Sign in", sensitive=False, timeout=timeout)
         wait_for("locked vault controls", lambda: all(
@@ -132,6 +134,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
 
     def authenticate(*, enter):
         find("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+        find("Verify your identity", pyatspi.ROLE_HEADING, sensitive=False)
         find("Back to sign in")
         if find("Continue sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
             raise AssertionError("An empty authenticator challenge must not allow sign-in")
@@ -212,12 +215,16 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         ready("Sync now")
 
     click("Register on test server")
+    find("Create account", pyatspi.ROLE_HEADING, sensitive=False)
     fill("Registration alias")
     click("Already registered? Sign in")
+    find("Log in to Bitwarden", pyatspi.ROLE_HEADING, sensitive=False)
+    find("Fixed test environment · 127.0.0.1", pyatspi.ROLE_LABEL, sensitive=False)
     check_text("Profile alias")
     click("Create test account")
     fill("Registration alias")
     click("Continue registration")
+    find("Set a strong password", pyatspi.ROLE_HEADING, sensitive=False)
     check_text("Profile alias")
     click("Change registration alias")
     fill("Registration alias")
@@ -269,6 +276,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     lock()
 
     click("Get password hint")
+    find("Request password hint", pyatspi.ROLE_HEADING, sensitive=False)
     check_text("Hint account alias")
     click("Request hint")
     find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)

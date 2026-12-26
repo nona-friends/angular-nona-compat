@@ -12,6 +12,7 @@ import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { exerciseBackgroundSync } from './background-sync.test.mjs'
 import { authenticatorTest } from './authenticator.test.mjs'
+import { authLayout } from './auth-layout.test.mjs'
 import { SdkRequest, sdkFetch, testOrigin } from './sdk/http.js'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
@@ -234,6 +235,7 @@ async function exercise(port) {
     await client.applied()
   }
   const click = name => dispatch('button', name, 'activate', {})
+  const layout = authLayout({ all, find, vault, client, click })
   const enter = (name, text, kind = 'entry') => dispatch(kind, name, 'input', {text})
   const change = (name, checked) => dispatch('toggle', name, 'change', {checked})
   const select = (name, label) => {
@@ -254,6 +256,18 @@ async function exercise(port) {
   const signIn = async secret => {
     await enter('Test password', secret, 'password')
     await click('Sign in')
+  }
+  const expireSession = async () => {
+    assert.equal(deadlines.size, 1)
+    deadlines.values().next().value()
+    await vault.settled()
+    await client.applied()
+    assert.equal(vault.screen(), 'expired')
+    await layout.header('authentication-timeout', 'Authentication timeout')
+    assert.ok(!vault.profile && !vault.items().length && !vault.teams().length && !all('password').length)
+    assert.equal(deadlines.size, 0)
+    await click('Return to sign in')
+    locked()
   }
   try {
     exerciseSync(context.parseSync)
@@ -285,7 +299,11 @@ async function exercise(port) {
     await click('Sign in to test server')
     await enter('Profile alias', 'unknown')
     await enter('Test password', password, 'password')
+    await layout.header('login', 'Log in to Bitwarden', 'Create test account', true)
+    assert.equal(find('entry', 'Profile alias').props.text, 'unknown')
+    await enter('Test password', password, 'password')
     await click('Get password hint')
+    await layout.header('hint', 'Request password hint', null, true)
     assert.ok(!all('password').length)
     assert.equal(find('entry', 'Hint account alias').props.text, 'unknown')
     await enter('Hint account alias', 'unknown@other.invalid')
@@ -334,10 +352,19 @@ async function exercise(port) {
     await click('Back to profiles')
     await openSignup()
     await enter('Registration alias', signupAlias)
+    await layout.header('signup', 'Create account', 'Already registered? Sign in')
+    assert.equal(find('entry', 'Registration alias').props.text, signupAlias)
     await click('Already registered? Sign in')
     locked()
     assert.ok(find('entry', 'Profile alias').props.text === signupAlias)
     assert.equal(count('POST ' + signupPath), 0)
+    await enter('Profile alias', 'revised-alias')
+    await enter('Test password', password, 'password')
+    await layout.header('login', 'Log in to Bitwarden', 'Create test account', true)
+    assert.equal(find('entry', 'Profile alias').props.text, 'revised-alias')
+    await enter('Profile alias', '')
+    await layout.header('login', 'Log in to Bitwarden', 'Create test account', true)
+    assert.ok(!find('entry', 'Profile alias').props.text)
     await enter('Test password', password, 'password')
     await click('Create test account')
     assert.ok(find('entry', 'Registration alias') && !all('password').length)
@@ -368,6 +395,7 @@ async function exercise(port) {
     }
     captureExpiry = true
     await finishForm()
+    await layout.header('finish-signup', 'Set a strong password')
     assert.equal(issued.length, 1)
     await enter('Test password', password, 'password')
     const expiredCallback = signupExpiry
@@ -417,7 +445,7 @@ async function exercise(port) {
     const starts = count('POST ' + signupPath)
     if (secondFactor) {
       await secondFactor.exercise({ activate, all, client, vault, close, locked, find, count, click, enter,
-        password, alias, finishPath, deadlines })
+        password, alias, finishPath, deadlines, layout })
       assert.ok(!signupExpiry && !vault.registration && count('POST ' + signupPath) === starts)
       return
     }
@@ -447,8 +475,11 @@ async function exercise(port) {
       return
     }
     if (process.argv[2] === '--registration' || recovery) {
-      await click('Lock vault')
+      if (recovery) await expireSession()
+      else await click('Lock vault')
       locked()
+      layout.check('lock', 'Your vault is locked')
+      console.log('PASS original anonymous layout with projected actions, headers and read-only lock hostname')
       if (recovery) console.log('PASS login recovery after registration without a second registration')
       return
     }
@@ -590,15 +621,7 @@ async function exercise(port) {
     locked()
     await signIn(password)
     assert.ok(item(login)?.favorite && item(login).organizationId)
-    assert.equal(deadlines.size, 1)
-    deadlines.values().next().value()
-    await vault.settled()
-    await client.applied()
-    assert.equal(vault.screen(), 'expired')
-    assert.ok(!vault.profile && !vault.items().length && !vault.teams().length && !all('password').length)
-    assert.equal(deadlines.size, 0)
-    await click('Return to sign in')
-    locked()
+    await expireSession()
     console.log('PASS rejected organization write before sync and token deadline both lock the vault')
     await signIn(password)
     await exerciseServerImport({vault, click, enter, select, change, find, item, count, password, signIn, locked,

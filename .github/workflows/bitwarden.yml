@@ -10,6 +10,7 @@ on:
       - 'ci/bitwarden-desktop.*'
       - 'ci/bitwarden-hint.test.py'
       - 'ci/bitwarden-authenticator.test.py'
+      - 'ci/bitwarden-transport.*'
       - 'ci/bitwarden-revision.test.py'
       - 'ci/bitwarden-send.test.py'
       - 'ci/bitwarden_send_access.py'
@@ -29,6 +30,23 @@ concurrency:
   group: desktop-vault-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: false
 jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Check the Desktop transport in a network-isolated Ubuntu ELF
+        run: bash ci/bitwarden-transport.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transport-receipts
+          path: out/transport/receipts/
   sdk:
     runs-on: ubuntu-24.04
     timeout-minutes: 55

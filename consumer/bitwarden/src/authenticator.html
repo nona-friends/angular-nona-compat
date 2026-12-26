@@ -1,5 +1,5 @@
 <form (submit)="submit()">
-  <h2>Two-step login for {{ alias() }}</h2>
+  <p>Enter the code for {{ alias() }} to finish signing in.</p>
   <p>Use only a synthetic code from the isolated test server. This device will not be remembered.</p>
   <label for="authenticator-code">Authenticator code</label>
   <input #code id="authenticator-code" type="password" (input)="valid.set(validCode(code.value))" />

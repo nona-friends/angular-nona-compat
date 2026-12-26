@@ -19,6 +19,8 @@ import { PinGate } from './pin-gate.js';
 import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { AccountGate, type Credentials } from './account.js';
 import { AuthenticatorComponent } from './authenticator.js';
+import { AuthLayoutComponent, type AuthPage } from './auth-layout.js';
+import { AuthRoute } from './upstream/angular/auth-route.constant.js';
 import { SwitcherComponent } from './switcher.js';
 import { profileMenu } from './session-profiles.js';
 import { newId } from './sdk.js';
@@ -56,7 +58,8 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
-    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent],
+    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
+    AuthLayoutComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -109,6 +112,30 @@ export class VaultDesktop {
   private answer?: (code: string | null) => void;
   readonly available = !!testOrigin();
   readonly server = signal<'register' | 'login' | null>(null);
+  private readonly accountForm = viewChild(AccountGate);
+  readonly routes = AuthRoute;
+  // Derive the visible page from the existing session state. A route name
+  // cannot initiate a login, enter the vault or unlock an account.
+  readonly authPage = computed<(AuthPage & { route: AuthRoute | 'lock' | 'local' }) | null>(() => {
+    const alias = this.alias();
+    const server = this.server();
+    const page = (route: AuthRoute | 'lock' | 'local', title: string, subtitle = '', hostname = '') =>
+      ({ route, title, subtitle, hostname });
+    switch (this.screen()) {
+      case 'signup': return page(AuthRoute.SignUp, 'Create account');
+      case 'hint': return page(AuthRoute.PasswordHint, 'Request password hint');
+      case 'expired': return page(AuthRoute.AuthenticationTimeout, 'Authentication timeout');
+      case 'authenticator': return page(AuthRoute.TwoFactor, 'Verify your identity', this.initialAlias() + '@example.invalid');
+      case 'account':
+        if (server === 'register') return page(AuthRoute.FinishSignUp, 'Set a strong password',
+          'Finish creating your test account by setting a password.');
+        if (alias) return page('lock', 'Your vault is locked', alias + '@example.invalid',
+          server ? '127.0.0.1' : 'offline.example.invalid');
+        if (server) return page(AuthRoute.Login, 'Log in to Bitwarden', 'Isolated test server');
+        return page('local', 'Create offline profile');
+      default: return null;
+    }
+  });
   readonly sends = signal<SendView[]>([]);
   readonly displayedLink = signal('');
   readonly receivedSend = signal<Awaited<ReturnType<typeof receiveSend>> | null>(null);
@@ -281,7 +308,13 @@ export class VaultDesktop {
 
   openSwitcher() {
     if (this.busy() || !this.storage || this.profile instanceof ServerAccount ||
-        !['start', 'account', 'list'].includes(this.screen())) return;
+        (!this.authPage() && !['start', 'list'].includes(this.screen()))) return;
+    // Opening the menu destroys the credential controls. Keep the current
+    // alias only, including the case where a prefilled alias was cleared.
+    if (this.screen() === 'account' && !this.alias() && this.server() !== 'register' && !this.switchMenu()) {
+      const name = this.accountForm()?.name() ?? '';
+      this.initialAlias.set(validAlias(name) ? name : '');
+    }
     this.alert.set('');
     this.switchMenu.set(profileMenu(this.recent(), this.server() ? '' : this.alias(),
       this.profile instanceof LocalProfile));

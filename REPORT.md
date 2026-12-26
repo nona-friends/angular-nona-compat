@@ -65,7 +65,47 @@ with status 0 on each input. The traces reached linking. These
 cross-compilation checks did not execute the files or include the SDK.
 See the [reproducer and input hashes](consumer/bitwarden/sdk/COMPILER.md).
 
+## Standalone Desktop HTTP transport
+
+On Windows the unmodified Nona 0.38.0 source compiler at
+`3a785121c27273241c9b92d2efe42c8dbde96958`, hosted by Node 26.9.0,
+compiled [the small transport input](consumer/bitwarden/sdk/transport-probe.js)
+with the same [HTTP adapter](consumer/bitwarden/sdk/http.js) as Desktop.
+The Node 22.22.3 control and the native Windows executable each returned
+0. The external Python fixture accepted the expected eight markers,
+three loopback requests (configuration, challenge, one reply) and clean
+teardown. The probe includes UTF-8 views, a rejected malformed sequence,
+Blob streams and cancellation before a request. No SDK login or Angular
+component runs in this check.
+
+| Cross-build output | SHA-256 | Execution |
+| --- | --- | --- |
+| Windows x86-64 PE | `5e1ddf7e48f1c3f222b7b395edfae9dbe679038dd8c11323d1d9f139fa38824d` | Windows exit 0 |
+| Linux x86-64 ELF | `fbd39d52a9606c85e39265681aac6921beb14463d234592bca13ed4547ef641b` | Header checked on Windows, Linux run pending |
+
+The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
+published compiler, compares the Node and ELF logs and checks the absence
+of Node in a network-isolated runtime container.
+
 ## Desktop account checks on Windows
+
+The original anonymous layout HTML and `AuthRoute` constants from the
+clients pin compiled with Angular Common 21.2.27. The installed lockfile
+contains neither Router nor platform-browser. The AOT tests exercised the
+primary form, the fixed environment label, header account actions, the
+secondary links and the locked hostname. Switching away cleared password
+fields. A forced signup deadline closed the menu and invalidated its
+pending ticket. A separate session deadline removed the unlocked vault
+and returned through the timeout screen. Native heading checks await X11.
+
+The installed Angular 21 CLI rejected a transitive runtime import of
+`@angular/platform-browser/animations` under `--no-platform-browser`.
+The previous bundle was unchanged byte for byte. Both Desktop entry
+points linked the shared template in this mode and reported
+`platform-browser: absent`. The check covers module imports and resolved
+bundle inputs. The separate AOT tests exercise the app without browser
+globals. A library can access a browser global without importing Angular's
+browser package, so both checks are necessary.
 
 With Node 22.22.3, Angular 21.2.27 AOT and the installed compat package,
 the logical GUI adapter exercised the official SDK JavaScript fallback
@@ -350,7 +390,7 @@ compiler-cli at 22.3.4, while the official GitHub latest-release page showed
 Every successful row printed its Angular version, `rendered 0, 2, 4` and
 `PASS 2/4 destroyed=1 listeners=0`. The fixture uses Angular's scheduled
 change detection and `ApplicationRef.whenStable()` after each event.
-The bundle input audit disallows platform-browser, Angular Common, Angular
+The first checkpoint's bundle input audit disallows platform-browser, Angular Common, Angular
 Compiler (JIT) and Zone.js. The probe checks that window and document globals
 are absent. Bootstrap uses Angular's private core entry point and root injector
 scope, with an ErrorHandler and the native renderer factory.

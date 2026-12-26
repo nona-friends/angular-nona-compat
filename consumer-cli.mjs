@@ -8,10 +8,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const [major, sourceDirectory, entry, output, ...flags] = process.argv.slice(2)
 const flag = flags.includes('--elf')
 const workspace = flags.includes('--workspace')
+const noBrowser = flags.includes('--no-platform-browser')
 if (!['18','19','20','21','22'].includes(major) || !sourceDirectory || !entry ||
     basename(entry) !== entry || !entry.endsWith('.ts') || !output ||
-    flags.some(option => !['--elf', '--workspace', '--compact'].includes(option))) {
-  throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--compact] [--elf]')
+    flags.some(option => !['--elf', '--workspace', '--compact', '--no-platform-browser'].includes(option))) {
+  throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--compact] [--no-platform-browser] [--elf]')
 }
 if (flag && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
 const consumer = process.cwd()
@@ -83,6 +84,13 @@ try {
   const linkAngular = {
     name: 'angular-partial-linker',
     setup(build) {
+      // Check imports after ngc has erased type-only references. Include
+      // imports from linked libraries and all browser package subpaths.
+      if (noBrowser) {
+        build.onResolve({filter: /^@angular\/platform-browser(\/|$)/}, ({path}) => ({
+          errors: [{text: 'Browser dependency rejected: ' + path}],
+        }))
+      }
       build.onLoad({filter: /\.[cm]?js$/}, async ({path}) => {
         if (!path.includes('node_modules')) return
         const contents = await readFile(path, 'utf8')
@@ -101,24 +109,30 @@ try {
   const result = await build({
     ...(workspace ? {tsconfig: resolve(staging, 'bundle.json')} : {}),
     entryPoints: [resolve(staging, 'aot', entry.replace(/\.ts$/, '.js'))],
-    outfile: js, bundle:true, platform:'neutral', mainFields:['module','main'], target:'es2020', format:'iife',
+    outfile: js, write:false, bundle:true, platform:'neutral', mainFields:['module','main'], target:'es2020', format:'iife',
     alias: {'angular-nona-compat': resolve(staging, 'aot/compat/native.js')},
     plugins: [linkAngular],
     minifyWhitespace: flags.includes('--compact'),
     define: {ngJitMode:'false', ngDevMode:'false', ngServerMode:'false'}, metafile:true
   })
-  const inputs = Object.keys(result.metafile.inputs)
-  if (inputs.some(path => /@angular\/(platform-browser-dynamic|platform-server|compiler)\/|zone\.js/.test(path.replaceAll('\\','/')))) {
-    throw Error('Unexpected runtime dependency: ' + inputs.filter(path => /@angular\/(platform-browser-dynamic|platform-server|compiler)\/|zone\.js/.test(path.replaceAll('\\','/'))).join(', '))
-  }
+  // Inspect resolved files too, including relative paths into a dependency.
+  const inputs = Object.keys(result.metafile.inputs).map(path => path.replaceAll('\\', '/'))
+  const forbidden = inputs.filter(path => /@angular\/(platform-browser-dynamic|platform-server|compiler)\/|zone\.js/.test(path))
+  if (forbidden.length) throw Error('Unexpected runtime dependency: ' + forbidden.join(', '))
+  const browser = inputs.find(path => /(?:^|\/)@angular\/platform-browser\//.test(path))
+  if (noBrowser && browser) throw Error('Browser dependency rejected: ' + browser)
+  // A failed dependency check must leave an existing output untouched.
+  if (result.outputFiles.length !== 1) throw Error('Expected a single native bundle')
+  await mkdir(dirname(js), {recursive:true})
+  await writeFile(js, result.outputFiles[0].contents)
   if (flag) {
     run('bash', [fileURLToPath(new URL('ci/build-elf.sh', root)), major])
     await mkdir(dirname(destination), {recursive:true})
     await copyFile(resolve(staging, 'out', major, 'probe'), destination)
     await chmod(destination, 0o755)
   }
-  // Angular platform-browser tokens may be imported by third-party libraries; the native renderer remains the bootstrap provider.
-  console.log('PASS consumer bundle, Angular', manifest.dependencies['@angular/core'], 'linked libraries:', linked.length)
+  console.log('PASS consumer bundle, Angular', manifest.dependencies['@angular/core'], 'linked libraries:', linked.length,
+    'platform-browser:', browser ? 'present' : 'absent')
 } finally {
   await rm(staging, {recursive:true, force:true})
 }

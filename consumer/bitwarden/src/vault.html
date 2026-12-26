@@ -43,33 +43,55 @@
     } @else if (screen() === 'receive') {
       <vault-receive-send [busy]="busy()" [received]="receivedSend()" [error]="alert()"
         (submitted)="receive($event)" (reset)="receivedSend.set(null)" (cancelled)="end()" />
-    } @else if (screen() === 'signup') {
-      <vault-registration-start [busy]="busy()" (requested)="beginRegistration($event)"
-        (login)="registrationLogin($event)" (cancelled)="end()" />
-    } @else if (screen() === 'hint') {
-      <vault-hint [(alias)]="hintAlias" [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event)"
-        (cancelled)="returnToLogin()" />
-    } @else if (screen() === 'expired') {
-      <vault-timeout [busy]="busy()" (login)="returnToLogin()" />
-    } @else if (screen() === 'authenticator') {
-      <vault-authenticator [alias]="initialAlias()" (submitted)="completeChallenge($event)"
-        (cancelled)="completeChallenge(null)" />
-    } @else if (screen() === 'account') {
-      <fieldset [disabled]="busy()">
-        @if (recent().length) { <button (click)="openSwitcher()">Switch account</button> }
-        @if (pinPrompt()) {
-          <vault-pin [alias]="alias()" [setup]="false" [remaining]="pinRemaining()" [busy]="busy()" [expectedLength]="pinLength()"
-            (submitted)="unlockWithPin($event)" (cancelled)="usePin(false)" />
-        } @else {
-          <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="initialAlias()"
-            (restarted)="choose('', 'register')"
-            (hintRequested)="openHint($event)" (submitted)="authenticate($event)" (cancelled)="end()" />
-          @if (server() === 'login' && !alias() && signupState() === 'enabled') {
-            <aside><button (click)="choose('', 'register')">Create test account</button></aside>
+    } @else if (authPage(); as page) {
+      <vault-auth-layout [page]="page">
+        <ng-container slot="header-actions">
+          @if (recent().length && page.route !== routes.TwoFactor) {
+            <button [disabled]="busy()" (click)="openSwitcher()">Switch account</button>
           }
-          @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
+        </ng-container>
+        @switch (page.route) {
+          @case (routes.SignUp) {
+            <vault-registration-start [(alias)]="initialAlias" [busy]="busy()" (requested)="beginRegistration($event)" (cancelled)="end()" />
+          }
+          @case (routes.PasswordHint) {
+            <vault-hint [(alias)]="hintAlias" [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event)"
+              (cancelled)="returnToLogin()" />
+          }
+          @case (routes.AuthenticationTimeout) {
+            <vault-timeout [busy]="busy()" (login)="returnToLogin()" />
+          }
+          @case (routes.TwoFactor) {
+            <vault-authenticator [alias]="initialAlias()" (submitted)="completeChallenge($event)"
+              (cancelled)="completeChallenge(null)" />
+          }
+          @default {
+            <fieldset [disabled]="busy()">
+              @if (pinPrompt()) {
+                <vault-pin [alias]="alias()" [setup]="false" [remaining]="pinRemaining()" [busy]="busy()" [expectedLength]="pinLength()"
+                  (submitted)="unlockWithPin($event)" (cancelled)="usePin(false)" />
+              } @else {
+                <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="initialAlias()"
+                  (restarted)="choose('', 'register')"
+                  (hintRequested)="openHint($event)" (submitted)="authenticate($event)" (cancelled)="end()" />
+                @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
+              }
+            </fieldset>
+          }
         }
-      </fieldset>
+        <ng-container slot="secondary">
+          @if (page.route === routes.SignUp) {
+            <button type="button" [disabled]="busy()" (click)="registrationLogin(initialAlias())">Already registered? Sign in</button>
+          } @else if (page.route === routes.Login && signupState() === 'enabled') {
+            <button [disabled]="busy()" (click)="choose('', 'register')">Create test account</button>
+          }
+        </ng-container>
+        <ng-container slot="environment-selector">
+          @if (page.route === routes.Login || page.route === routes.PasswordHint) {
+            <p>Fixed test environment · 127.0.0.1</p>
+          }
+        </ng-container>
+      </vault-auth-layout>
     } @else {
       <n-row [gap]="8">
         <h1>{{ server() ? alias() + ' · Test server' : alias() ? alias() + ' · Offline vault' : 'Sample vault' }}</h1>
