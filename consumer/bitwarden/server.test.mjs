@@ -11,6 +11,7 @@ import { exerciseSharing } from './sharing.test.mjs'
 import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { exerciseBackgroundSync } from './background-sync.test.mjs'
+import { authenticatorTest } from './authenticator.test.mjs'
 import { SdkRequest, sdkFetch, testOrigin } from './sdk/http.js'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
@@ -21,6 +22,7 @@ const login = 'ONLY_SYNTHETIC_user'
 const restored = 'Восстановлено'
 const alias = 'desk-test'
 const marker = 'ONLY_SYNTHETIC_'
+const withAuthenticator = process.argv[2] === '--authenticator'
 
 // Refuse invalid destinations before fetch. The test runner never selects a
 // remote service from caller-provided environment variables.
@@ -46,6 +48,7 @@ async function exercise(port) {
   const recovery = process.argv[2] === '--registration-recovery'
   const background = process.argv[2] === '--background'
   const fiveMinutes = new Map()
+  const secondFactor = withAuthenticator ? authenticatorTest() : null
   let revisionHandler
   const issued = []
   let signupAlias = 'first-test', signupReply, configReply, denyLogin = recovery
@@ -66,6 +69,7 @@ async function exercise(port) {
     performance, crypto: { getRandomValues: array => globalThis.crypto.getRandomValues(array) },
     queueMicrotask,
     setTimeout(fn, ms, ...args) {
+      if (secondFactor && ms === 120_000) return secondFactor.start(() => fn(...args))
       if (captureExpiry && ms > 240_000 && ms <= 300_000) {
         signupExpiry = () => fn(...args)
         return signupExpiry
@@ -81,6 +85,7 @@ async function exercise(port) {
       return handle
     },
     clearTimeout(handle) {
+      if (secondFactor?.stop(handle)) return
       if (handle && handle === signupExpiry) {
         signupExpiry = undefined
         return
@@ -102,6 +107,10 @@ async function exercise(port) {
         if (path !== finishPath) checkWire(!body.includes(token))
       }
       checkWire(!body.includes(marker) && !body.includes(password))
+      if (secondFactor && path === '/identity/connect/token') {
+        const reply = secondFactor.inspect(body, headers, checkWire)
+        if (reply) return reply
+      }
       const label = init.method + ' ' + path.replace(/[0-9a-f-]{36}/g, ':id')
       calls.push(label)
       if (path === '/api/accounts/revision-date') {
@@ -406,6 +415,12 @@ async function exercise(port) {
     await enter('Test password', password, 'password')
     await enter('Confirm test password', password, 'password')
     const starts = count('POST ' + signupPath)
+    if (secondFactor) {
+      await secondFactor.exercise({ activate, all, client, vault, close, locked, find, count, click, enter,
+        password, alias, finishPath, deadlines })
+      assert.ok(!signupExpiry && !vault.registration && count('POST ' + signupPath) === starts)
+      return
+    }
     await click('Register and sign in')
     assert.ok(!vault.registration && !signupExpiry)
     assert.equal(vault.signupState(), 'disabled')
@@ -603,14 +618,15 @@ async function exercise(port) {
     console.error('Last fixture requests', calls.slice(-5).join(', '))
     throw error
   } finally {
-    close()
+    if (!closed) close()
+    if (secondFactor) await vault.settled()
     assert.equal(closed, 1)
     assert.equal(fiveMinutes.size, 0)
     assert.ok(wireOk, 'Registration protocol check failed')
   }
 }
 
-const server = spawn(process.platform === 'win32' ? 'python.exe' : 'python3', ['-u', script],
+const server = spawn(process.platform === 'win32' ? 'python.exe' : 'python3', ['-u', script, ...(withAuthenticator ? ['--authenticator'] : [])],
   { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
 const exit = once(server, 'exit')
 try {

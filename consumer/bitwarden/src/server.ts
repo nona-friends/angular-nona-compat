@@ -5,7 +5,8 @@ import {
   type SendView, type UserId,
   type OrganizationId, type UnsignedSharedKey, type Collection, type CollectionId,
 } from '@bitwarden/sdk-internal';
-import { cancelRequests, deleteFolder, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import { cancelRequests, deleteFolder, passwordLogin, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import { authenticatorFields, type PromptCode } from './two-factor.js';
 import { toCipherView, fromCipherView } from './cipher-map.js';
 import type { Folder, VaultItem } from './model.js';
 import { SdkRepository, type VaultData } from './profile.js';
@@ -103,7 +104,7 @@ export class ServerAccount {
   }
 
   static async connect(alias: string, password: string, prefs: Preferences, signal: AbortSignal,
-                       ticket?: RegistrationTicket, includeHint = false) {
+                       ticket?: RegistrationTicket, includeHint = false, prompt?: PromptCode) {
     const origin = testOrigin();
     if (!origin || signal.aborted || !validAlias(alias) || !password ||
         (ticket && (ticket.alias !== alias || ticket.origin !== origin || ticket.expiresAt <= Date.now() ||
@@ -114,7 +115,7 @@ export class ServerAccount {
     const stop = () => profile.cancel();
     signal.addEventListener('abort', stop, { once: true });
     try {
-      await profile.authenticate(password, ticket, includeHint);
+      await profile.authenticate(password, ticket, includeHint, signal, prompt);
       const data = await profile.sync(prefs);
       return { profile, data };
     } catch (error) {
@@ -134,7 +135,8 @@ export class ServerAccount {
     return this.token;
   }
 
-  private async authenticate(password: string, ticket: RegistrationTicket | undefined, includeHint: boolean) {
+  private async authenticate(password: string, ticket: RegistrationTicket | undefined, includeHint: boolean,
+                             signal: AbortSignal, prompt?: PromptCode) {
     const platform = this.client.platform();
     try {
       const state = platform.state();
@@ -172,9 +174,11 @@ export class ServerAccount {
       if (preloginResponse.salt !== email || JSON.stringify(preloginResponse.kdf) !== JSON.stringify(kdf)) {
         throw Error('Unexpected prelogin parameters');
       }
-      const { Authenticated: session } = await login.login_via_password({
-        loginRequest: { clientId: 'desktop', device: this.device }, email, password, preloginResponse,
-      });
+      const { Authenticated: session } = await passwordLogin(this.origin, this.device.deviceIdentifier, signal,
+        payload => { this.active(); return authenticatorFields(payload, prompt); },
+        () => login.login_via_password({
+          loginRequest: { clientId: 'desktop', device: this.device }, email, password, preloginResponse,
+        }));
       this.active();
       const unlock = session.userDecryptionOptions.masterPasswordUnlock;
       const state = session.wrappedAccountCryptoState;

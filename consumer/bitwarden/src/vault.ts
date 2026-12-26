@@ -18,6 +18,7 @@ import { pinLength } from './pin-policy.js';
 import { PinGate } from './pin-gate.js';
 import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { AccountGate, type Credentials } from './account.js';
+import { AuthenticatorComponent } from './authenticator.js';
 import { SwitcherComponent } from './switcher.js';
 import { profileMenu } from './session-profiles.js';
 import { newId } from './sdk.js';
@@ -43,7 +44,8 @@ import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
+  'authenticator';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -54,7 +56,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
-    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart],
+    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -104,6 +106,7 @@ export class VaultDesktop {
   private generation = 0;
   private profile?: LocalProfile | ServerAccount;
   private connecting?: AbortController;
+  private answer?: (code: string | null) => void;
   readonly available = !!testOrigin();
   readonly server = signal<'register' | 'login' | null>(null);
   readonly sends = signal<SendView[]>([]);
@@ -330,6 +333,32 @@ export class VaultDesktop {
     }, 'Could not request a hint. Check the isolated test service.');
   }
 
+  completeChallenge(code: string | null) {
+    if (this.screen() === 'authenticator') this.answer?.(code);
+  }
+
+  private promptCode(alias: string, signal: AbortSignal): Promise<string | null> {
+    if (signal.aborted || this.destroyed || this.answer) return Promise.resolve(null);
+    this.initialAlias.set(alias);
+    this.server.set('login');
+    this.signupState.set('disabled');
+    this.screen.set('authenticator');
+    return new Promise(resolve => {
+      const finish = (code: string | null) => {
+        if (this.answer !== finish) return;
+        this.answer = undefined;
+        clearTimeout(deadline);
+        signal.removeEventListener('abort', cancel);
+        if (!this.destroyed) this.screen.set('account');
+        resolve(code);
+      };
+      const cancel = () => finish(null);
+      this.answer = finish;
+      const deadline = setTimeout(cancel, 120_000);
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+  }
+
   authenticate(request: Credentials) {
     if (this.switchMenu() || this.screen() !== 'account' || this.busy()) return;
     const mode = this.server();
@@ -343,10 +372,15 @@ export class VaultDesktop {
       }
       if (ticket) this.clearRegistration();
       const connection = this.connecting = new AbortController();
+      let challenge: 'cancelled' | 'answered' | undefined;
       this.transact(async () => {
         try {
           const { profile, data } = await ServerAccount.connect(request.alias, request.password,
-            defaults, connection.signal, ticket, request.includeHint);
+            defaults, connection.signal, ticket, request.includeHint, async () => {
+              const code = await this.promptCode(request.alias, connection.signal);
+              challenge = code === null ? 'cancelled' : 'answered';
+              return connection.signal.aborted ? null : code;
+            });
           if (this.destroyed) { profile.dispose(); return; }
           this.configRequest?.abort();
           this.signupState.set('disabled');
@@ -364,6 +398,11 @@ export class VaultDesktop {
           this.show('All items');
           this.scheduleSync(profile);
         } catch (error) {
+          if (!this.destroyed && challenge && !this.profile) {
+            this.alert.set(challenge === 'cancelled' ? 'Two-step login cancelled or expired. Sign in again.' :
+              'Could not finish two-step login. Sign in again.');
+            return;
+          }
           if (!this.destroyed && ticket && !this.profile) {
             if (error instanceof RegisteredWithoutSession) {
               this.signupState.set('disabled');
@@ -705,7 +744,7 @@ export class VaultDesktop {
   activity() {
     clearTimeout(this.timeout);
     const minutes = this.prefs().lockMinutes;
-    if (!this.destroyed && !['start', 'signup', 'account', 'hint', 'expired'].includes(this.screen()) && minutes > 0) {
+    if (!this.destroyed && !['start', 'signup', 'account', 'hint', 'expired', 'authenticator'].includes(this.screen()) && minutes > 0) {
       this.timeout = setTimeout(() => this.profile ? this.lock() : this.end(), minutes * 60_000);
     }
   }
@@ -918,6 +957,7 @@ export class VaultDesktop {
   }
 
   escape() {
+    if (this.screen() === 'authenticator') { this.completeChallenge(null); return; }
     if (this.busy()) return;
     if (this.switchMenu()) { this.switchMenu.set(null); return; }
     switch (this.screen()) {

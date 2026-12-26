@@ -57,6 +57,8 @@ for (const file of ['import-ciphers.request.ts', 'import-organization-ciphers.re
   modules['libs/common/src/models/request/' + file] = 'upstream/common/models/request/' + file
 }
 for (const file of ['enums/authentication-status.ts', 'account-switcher/default-account-switcher.service.ts',
+  'enums/two-factor-provider-type.ts', 'models/response/identity-two-factor.response.ts',
+  'models/response/master-password-policy.response.ts', 'models/request/identity-token/token-two-factor.request.ts',
   'account-switcher/account-switcher.service.ts', 'account-switcher/account-switcher-entries.type.ts',
   'account-switcher/account-switcher-entry.type.ts', 'account-switcher/active-account-resolution.type.ts']) {
   modules['libs/common/src/auth/' + file] = 'upstream/common/auth/' + file
@@ -147,6 +149,12 @@ async function compile() {
       if (text.split(before).length !== 2) throw Error('Unexpected response base class')
       source = '// Modified for strict null checking on 2026-12-26.\n' +
         text.replace(before, 'let otherCasePropertyName: string | null = null;')
+    }
+    if (path === 'libs/common/src/auth/models/request/identity-token/token-two-factor.request.ts') {
+      const text = source.toString('utf8')
+      if (text.split(' = null,').length !== 3) throw Error('Unexpected two-factor request')
+      source = '// Modified for strict null checking on 2026-12-26.\n' +
+        text.replaceAll(' = null,', ' | null = null,')
     }
     if (path === 'libs/tools/generator/core/src/engine/email-calculator.ts') {
       // The pinned expression has named groups. TypeScript declares groups

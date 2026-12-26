@@ -55,7 +55,7 @@ for phase in create reopen remote; do
 if [[ $phase == remote ]]; then
   # CI owns this isolated fixture. The application never spawns a server.
   port_file=$(mktemp)
-  python3 -u /ci/bitwarden-desktop.server.py > "$port_file" &
+  python3 -u /ci/bitwarden-desktop.server.py --authenticator > "$port_file" &
   fixture=$!
   timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"
   export NONA_BITWARDEN_TEST_PORT

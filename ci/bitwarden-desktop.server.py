@@ -4,6 +4,7 @@ This checks request shapes and opaque envelopes only. It is not an identity
 provider, a cryptographic verifier or an implementation of the Bitwarden server.
 """
 
+import argparse
 import base64
 import json
 import re
@@ -20,6 +21,11 @@ from bitwarden_send_access import expire_grants, issue, redeem
 LIMIT = 8 * 1024 * 1024
 SESSION_SECONDS = 3600
 VERIFICATION_SECONDS = 300
+CHALLENGE_SECONDS = 120
+AUTHENTICATOR_FIELDS = {"twoFactorToken", "twoFactorProvider", "twoFactorRemember"}
+LOGIN_FIELDS = {"grant_type", "client_id", "scope", "username", "password",
+                "deviceIdentifier", "deviceName", "deviceType"}
+INVALID_LOGIN = {"error": "invalid_grant", "error_description": "Invalid fixture credentials"}
 KDF = {"kdfType": 0, "iterations": 600000}
 TEST_EMAIL = re.compile(r"[a-z0-9_-]{1,32}@example\.invalid")
 TEST_HINT = "Synthetic reminder"
@@ -127,13 +133,21 @@ def registration(body):
     }
 
 
-def token(account, form):
+def valid_login(account, form):
     user = form.get("username", form.get("email", "")).strip().lower()
     password = form.get("password", "")
-    if not (account and form.get("grant_type") == "password" and form.get("client_id") == "desktop"
+    return (account and form.get("grant_type") == "password" and form.get("client_id") == "desktop"
             and user == account["profile"]["email"] and password.isascii()
-            and secrets.compare_digest(password, account["verifier"])):
-        return 400, {"error": "invalid_grant", "error_description": "Invalid fixture credentials"}
+            and secrets.compare_digest(password, account["verifier"]))
+
+
+def token(account, form):
+    if not valid_login(account, form):
+        return 400, INVALID_LOGIN
+    return issue_session(account)
+
+
+def issue_session(account):
     # One opaque session per login. A new login invalidates the previous session.
     account["token"] = secrets.token_urlsafe(32)
     account["expires_at"] = time.monotonic() + SESSION_SECONDS
@@ -521,6 +535,8 @@ def text_send(body, old):
 class Fixture(HTTPServer):
     account = None
     disable_user_registration = False
+    authenticator = False
+    _challenge = None
     _verification = None
     # One in-process receipt. No mail transport, address, message or HTTP reader.
     _hint_delivered = False
@@ -532,11 +548,40 @@ class Fixture(HTTPServer):
 
     def service_actions(self):
         expire_grants(self.account)
+        if self._challenge and time.monotonic() >= self._challenge[2]:
+            self._challenge = None
         # Drop expired material even while serve_forever is idle. The finish
         # path also checks the deadline at acceptance, independent of polling.
         pending = self._verification
         if pending and time.monotonic() >= pending[2]:
             self._verification = None
+
+    def authenticator_login(self, form, headers):
+        # Spend any pending attempt before checking credentials, device or code.
+        pending, self._challenge = self._challenge, None
+        account = self.account
+        device = form.get("deviceIdentifier", "")
+        if (not valid_login(account, form) or "username" not in form
+                or "Authorization" in headers or "Cookie" in headers or "Transfer-Encoding" in headers
+                or len(headers.get_all("Content-Length", [])) != 1
+                or len(headers.get_all("Content-Type", [])) != 1
+                or headers.get_content_type() != "application/x-www-form-urlencoded"
+                or not set(form) <= LOGIN_FIELDS | AUTHENTICATOR_FIELDS
+                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", device)):
+            return 400, INVALID_LOGIN
+        binding = account["profile"]["id"], device
+        if AUTHENTICATOR_FIELDS.isdisjoint(form):
+            self._challenge = (*binding, time.monotonic() + CHALLENGE_SECONDS)
+            return 400, {
+                "error": "invalid_grant", "error_description": "Two factor required.",
+                "TwoFactorProviders": ["0"], "TwoFactorProviders2": {"0": None},
+            }
+        # Fixed synthetic Authenticator response. No enrollment, TOTP seed or trusted device.
+        if (not pending or pending[:2] != binding or time.monotonic() >= pending[2]
+                or form.get("twoFactorProvider") != "0" or form.get("twoFactorRemember") != "0"
+                or form.get("twoFactorToken") != "246810"):
+            return 400, INVALID_LOGIN
+        return issue_session(account)
 
     def registration_denial(self):
         if self.account is not None:
@@ -644,9 +689,15 @@ class Handler(BaseHTTPRequestHandler):
                 return 400, {}
             return 200, {"kdfSettings": KDF, "salt": account["unlock"]["Salt"]}
         if method == "POST" and path == "/identity/connect/token":
-            form = self.body(form=True)
+            try:
+                form = self.body(form=True)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                self.server._challenge = None
+                raise
             if form.get("grant_type") == "send_access":
                 return issue(account, form, self.headers)
+            if self.server.authenticator:
+                return self.server.authenticator_login(form, self.headers)
             return token(account, form)
         if method == "POST" and path == "/api/sends/access":
             return redeem(account, self.headers)
@@ -743,7 +794,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--authenticator", action="store_true")
+    args = parser.parse_args()
     with Fixture(("127.0.0.1", 0), Handler) as server:
+        server.authenticator = args.authenticator
         print(server.server_port, flush=True)
         try:
             server.serve_forever()

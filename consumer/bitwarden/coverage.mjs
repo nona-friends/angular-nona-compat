@@ -124,7 +124,7 @@ function scenarioMap() {
     'auth.login': partial(
       'Password prelogin, SDK sign-in and unlock, explicit sync and sign-in after lock.',
       'Production providers, offline session, token refresh and additional decryption methods.',
-      [source('server.ts', 'await login.login_via_password('), source('server.ts', 'await crypto.initialize_user_crypto(')],
+      [source('server.ts', '() => login.login_via_password('), source('server.ts', 'await crypto.initialize_user_crypto(')],
       [server('new Set(vault.items().map(row => row.type)).size')], [remoteGtk('click("Sign in")')]),
     'auth.start': partial(
       'Submit the upstream registration request and continue only on a local one-time ticket.',
@@ -155,7 +155,14 @@ function scenarioMap() {
       [source('auth-help.ts', 'new PasswordHintRequest('), vault('  sendHint(alias:')],
       [server("assert.ok(vault.alert() === unknownNotice"), link('ci/bitwarden-hint.test.py', 'def test_omitted_hint(')],
       [remoteGtk('click("Request hint")')]),
-    'auth.mfa': missing('Account two-factor authentication.'),
+    'auth.mfa': partial(
+      'Answer one synthetic Authenticator challenge before the SDK unlocks the isolated account.',
+      'No enrollment, live authenticator checks, trusted device, provider choice, recovery or production server.',
+      [source('two-factor.ts', 'new IdentityTwoFactorResponse('), source('authenticator.ts', 'export class AuthenticatorComponent'),
+        link('consumer/bitwarden/sdk/http.js', 'export async function passwordLogin(')],
+      [link('consumer/bitwarden/authenticator.test.mjs', 'await challenge(\'Register and sign in\')'),
+        link('ci/bitwarden-authenticator.test.py', 'def test_no_session_before_code_and_no_replay_after_success(')],
+      [remoteGtk('click("Continue sign in")')]),
     'auth.password': missing('Set, change or remove an account master password.'),
     'auth.connector': missing('Key Connector domain confirmation.'),
     'auth.switch': partial(

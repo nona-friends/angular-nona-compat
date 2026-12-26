@@ -23,9 +23,13 @@ npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
 npm run test:profiles
 python3 ci/bitwarden-hint.test.py
+python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-revision.test.py
 python3 ci/bitwarden-send.test.py
 npm run test:server
+node consumer/bitwarden/sdk/http.test.mjs
+npm run test:server -- --authenticator
+npm run test:server -- --authenticator --close-after-submit
 npm run test:server -- --background
 npm run test:server -- --send-link
 ```
@@ -78,6 +82,25 @@ one account. No external address, link delivery or public account is supported.
 Treat all local processes as trusted. This fixture uses HTTP, has no TLS
 or server authentication and checks shapes and an opaque verifier only.
 It cannot establish interoperability with an actual Bitwarden deployment.
+
+For a synthetic two-step login, start the fixture with
+`python3 -u ci/bitwarden-desktop.server.py --authenticator`. After entering
+the test password, type `246 810` in **Authenticator code** and press Enter
+or **Continue sign in**. Use **Back to sign in** or Escape to cancel. Each
+challenge allows one reply for the same account and device within two
+minutes. A new sign-in, including after lock, needs a fresh challenge.
+The fixed code exercises the screen and protocol only. No authenticator
+seed, trusted device, recovery code or real second factor is involved.
+
+The pinned SDK's `PasswordLoginRequest` cannot carry a second factor.
+The [transport](sdk/http.js) waits inside the SDK's password request on
+the fixture's specific HTTP 400 response. It accepts only the Authenticator
+provider through the pinned [Bitwarden response and request models](src/two-factor.ts).
+It repeats the original SDK form once with three fields following
+[Desktop's token request](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/auth/models/request/identity-token/token.request.ts).
+The SDK processes the response and opens the account. The adapter never
+retries registration, other grants or a failed code. Cancel and close
+release the pending request. This mechanism is restricted to the fixture.
 
 Only the explicit loopback mode reads `GET /api/config` on startup.
 The pinned `ConfigApiService`, `ServerConfigResponse`, `ServerSettings`
@@ -561,10 +584,10 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 23 | 56 |
+| Route entries | 24 | 55 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 30 | 17 |
-| External route components | 8 | 11 |
+| External route components | 9 | 10 |
 
 The map describes functional overlap. The account switcher appears in
 sixteen original route declarations. Only the lock screen header counts
@@ -581,7 +604,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Settings | Section navigation, cross-section search, validation, switches, timeout presets, custom minutes and page size | Routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
-| Isolated V2 account | Two-step registration, fixed hint request, password login, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, MFA, device keys, push and Desktop scheduling |
+| Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic Authenticator challenge, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, limits, expiry, local link and anonymous SDK recipient | Authenticated recipients, files, external links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |

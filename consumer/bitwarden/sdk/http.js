@@ -91,7 +91,48 @@ async function receive(response) {
   return bytes
 }
 
+// This SDK revision has no two-factor field on PasswordLoginRequest. Keep
+// its one password operation open and let Desktop answer at the transport
+// boundary. This map never contains the original form or the entered code.
+const challenges = new Map()
+export async function passwordLogin(origin, device, signal, challenge, login) {
+  if (!origin || origin !== testOrigin() || !device || challenges.has(device) || signal.aborted) {
+    throw Error('Unknown or busy test device')
+  }
+  const entry = { origin, signal, challenge, used: false }
+  challenges.set(device, entry)
+  try { return await login() }
+  finally { challenges.delete(device) }
+}
+
 export async function sdkFetch(request) {
+  const { url, init } = request
+  const form = init.body
+  if (!challenges.size || init.method !== 'POST' ||
+      url !== testOrigin() + '/identity/connect/token' || typeof form !== 'string' || form.length > 8192 ||
+      !/(?:^|&)grant_type=password(?:&|$)/.test(form) || !/(?:^|&)client_id=desktop(?:&|$)/.test(form) ||
+      /(?:^|&)twoFactor/i.test(form)) return sendRequest(request)
+  const device = /(?:^|&)deviceIdentifier=([a-f0-9-]{36})(?:&|$)/.exec(form)?.[1]
+  const entry = challenges.get(device)
+  if (!entry || entry.used || entry.origin !== testOrigin()) return sendRequest(request)
+  const active = () => challenges.get(device) === entry && !entry.signal.aborted &&
+    !init.signal?.aborted && entry.origin === testOrigin()
+  if (!active()) throw Error('Cancelled sign-in')
+  entry.used = true
+  const response = await sendRequest(request)
+  if (response.status !== 400 || response.bytes.length > 4096 || !active()) return response
+  let payload
+  try { payload = JSON.parse(await response.text()) } catch { return response }
+  if (!active()) return response
+  // The first request deadline is already cleared. Waiting for input has
+  // its own lifetime, separate from both HTTP request deadlines.
+  const fields = await entry.challenge(payload)
+  if (!fields || !/^twoFactorToken=[0-9]{6}&twoFactorProvider=0&twoFactorRemember=0$/.test(fields) || !active()) return response
+  // Bypass the challenge handler on the second POST, even on another 400.
+  return sendRequest(new SdkRequest(url, { ...init, body: form + '&' + fields }))
+}
+
+async function sendRequest(request) {
   const origin = testOrigin()
   const { url, init } = request
   if (!origin || !url.startsWith(origin + '/') ||

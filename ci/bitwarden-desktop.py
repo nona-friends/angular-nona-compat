@@ -180,19 +180,37 @@ def check_filtered(name):
     print("Verified filtered result", name)
 
 
-def test_password(name, *, for_export=False, second=False, pin=None):
+def type_masked(name, value, *, enter_after=None):
+    def x11_id(*args):
+        return int(subprocess.check_output(["xdotool", *args], timeout=5))
+
+    def focused():
+        fields = list(visible(name, pyatspi.ROLE_PASSWORD_TEXT))
+        if len(fields) != 1 or not fields[0].getState().contains(pyatspi.STATE_FOCUSED):
+            return False
+        # XTEST sends keys to the server's actual keyboard focus. Require both
+        # the PID-scoped accessible and the same active, focused X11 window.
+        return (x11_id("getwindowpid", window) == pid
+                and x11_id("getactivewindow") == int(window)
+                and x11_id("getwindowfocus") == int(window))
+
     click(name, pyatspi.ROLE_PASSWORD_TEXT)
-    wait_for("password focus", lambda: any(
-        node.getState().contains(pyatspi.STATE_FOCUSED)
-        for node in visible(name, pyatspi.ROLE_PASSWORD_TEXT)
-    ))
+    wait_for("focused masked field in the test window", focused)
     # Synthetic input via stdin, never read a password control or put it on the clipboard.
+    subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
+                   input=value, check=True, timeout=8,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if enter_after is not None:
+        find(enter_after)
+        wait_for("masked field focus before Enter", focused)
+        xdo("key", "Return")
+
+
+def test_password(name, *, for_export=False, second=False, pin=None):
     value = b"exportFixtureOnly562" if for_export else b"desktopFixtureOnly773"
     if pin is not None:
         value = pin
-    subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
-                   input=b"otherFixtureOnly428" if second else value, check=True, timeout=8,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    type_masked(name, b"otherFixtureOnly428" if second else value)
 
 
 def lock_to_pin():
@@ -209,7 +227,7 @@ def lock_to_pin():
 
 if phase == "remote":
     from bitwarden_desktop_remote import exercise
-    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text)
+    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked)
     xdo("key", "alt+F4")
     sys.exit(0)
 

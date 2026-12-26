@@ -156,6 +156,26 @@ the registration deadline elapsed. The repaired client closed the menu,
 ignored the stale switch action and discarded the pending signup. A late
 deadline callback for an earlier alias left a new registration intact.
 
+The Windows AOT run of `npm run test:server -- --authenticator` and
+the seven [fixture HTTP tests](ci/bitwarden-authenticator.test.py) exited
+0. The SDK sent a desktop password grant with a device identifier.
+The test rejected a mixed-provider response and a wrong password without
+showing the code field. Cancel, timeout and a wrong code left the profile
+and sync request counts at zero. Enter with two groups of three digits
+produced one retry, one profile read and one sync. A second Enter had no
+effect. Escape after lock and closing the window with a code entered
+both discarded the pending reply. The fixture checks a fixed code. These
+checks establish neither live MFA nor a GTK run of the new form.
+The [X11 test](ci/bitwarden_desktop_remote.py) covers both Enter and a
+button after locking. It still needs a full Desktop ELF.
+
+The first close-after-submit test failed. Closing the window in the
+microtask immediately after Enter still let the transport start one
+more POST. After binding the original connection signal to the request
+and checking it immediately before retry, the same test exited 0 with
+zero retries. The normal challenge, registration recovery, anonymous
+Send and logical vault checks also passed on the rebuilt client.
+
 The installed Angular 21.2.27 account check exercised the pinned
 configuration service through the anonymous loopback endpoint. Both
 registration actions disappeared when the fixture disabled registration,

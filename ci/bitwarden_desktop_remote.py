@@ -4,7 +4,7 @@ import subprocess
 import pyatspi
 
 
-def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text):
+def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked):
     """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Leave the vault locked."""
     timeout = 180
     note_name = "GTK test note"
@@ -12,6 +12,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     team_note = "GTK team note"
     imported_note = "Imported test note"
     send_name = "GTK test Send"
+    # Keep the fixture off the call site so even a traceback omits the input.
+    authenticator_code = b"246810"
     # Only these synthetic, non-password controls may be read for equality.
     fixtures = {
         "Registration alias": "gtk-test",
@@ -128,10 +130,33 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
             for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
         ))
 
+    def authenticate(*, enter):
+        find("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+        find("Back to sign in")
+        if find("Continue sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+            raise AssertionError("An empty authenticator challenge must not allow sign-in")
+        # Include insensitive and off-screen controls. Merely disabling the
+        # underlying vault while showing a challenge would expose its contents.
+        protected = [("Search vault", pyatspi.ROLE_TEXT)] + [
+            (name, pyatspi.ROLE_PUSH_BUTTON)
+            for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
+        ]
+        if any(next(visible(name, role, sensitive=False, include_clipped=True), None) is not None
+               for name, role in protected):
+            raise AssertionError("Vault controls exposed before authenticator confirmation")
+        type_masked("Authenticator code", authenticator_code, enter_after="Continue sign in" if enter else None)
+        if not enter:
+            click("Continue sign in")
+        ready("Sync now")
+        wait_for("authenticator challenge removed", lambda: next(
+            visible("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False, include_clipped=True), None
+        ) is None)
+        print("Verified isolated authenticator challenge via", "Enter" if enter else "button")
+
     def sign_in():
         test_password("Test password")
         click("Sign in")
-        ready("Sync now")
+        authenticate(enter=False)
 
     def receive_after_lock():
         # Only the private Xvfb clipboard carries this synthetic link. Never
@@ -202,7 +227,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     test_password("Test password")
     test_password("Confirm test password")
     click("Register and sign in")
-    ready("Sync now")
+    authenticate(enter=True)
     print("Verified test server registration in GTK")
 
     click("New item")

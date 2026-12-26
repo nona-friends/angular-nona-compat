@@ -51,6 +51,9 @@
         (cancelled)="returnToLogin()" />
     } @else if (screen() === 'expired') {
       <vault-timeout [busy]="busy()" (login)="returnToLogin()" />
+    } @else if (screen() === 'authenticator') {
+      <vault-authenticator [alias]="initialAlias()" (submitted)="completeChallenge($event)"
+        (cancelled)="completeChallenge(null)" />
     } @else if (screen() === 'account') {
       <fieldset [disabled]="busy()">
         @if (recent().length) { <button (click)="openSwitcher()">Switch account</button> }
