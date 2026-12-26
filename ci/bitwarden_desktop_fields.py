@@ -3,6 +3,7 @@
 FIXTURE_FIELDS = frozenset((
     "Name", "Search vault", "Search sources", "Search settings",
     "Profile alias", "Shared folder name", "Inactivity timeout (minutes)",
+    "Поиск в хранилище", "Поиск в настройках",
 ))
 
 

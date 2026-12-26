@@ -1,18 +1,18 @@
 <n-column [gap]="8" [padding]="8">
   <app-settings-nav [current]="current()" [hasQuery]="!!query()" (navigated)="navigate($event)" />
   <n-row [gap]="8">
-    <input type="text" aria-label="Search settings" placeholder="Search settings"
+    <input type="text" [attr.aria-label]="text('Search settings')" [placeholder]="text('Search settings')"
       [value]="query()" (input)="search($any($event.target).value)">
-    <button type="button" (click)="search('')" [disabled]="!query()">Clear search</button>
+    <button type="button" (click)="search('')" [disabled]="!query()">{{ text('clearSearch') }}</button>
     @if (selected()) {
-      <button type="button" (click)="selected.set(null)">Back to results</button>
+      <button type="button" (click)="selected.set(null)">{{ text('Back to results') }}</button>
     }
   </n-row>
   @if (searching() && results().length) {
-    <h3>Search results</h3>
+    <h3>{{ text('Search results') }}</h3>
     <n-row [gap]="8">
       @for (result of results(); track result.entry.id) {
-        <button type="button" (click)="selected.set(result.entry)">{{ actions.get(result.entry.id) }}</button>
+        <button type="button" (click)="selected.set(result.entry)">{{ text(actions.get(result.entry.id)!) }}</button>
       }
     </n-row>
   }
@@ -20,6 +20,14 @@
     <vault-settings-section [heading]="group.heading">
       @for (result of group.rows; track result.entry.id) {
         @switch (result.entry.id) {
+          @case ('language') {
+            <app-settings-select-card>
+              <span ngProjectAs="bit-label">{{ result.label }}</span>
+              <span ngProjectAs="bit-hint">{{ text('languageHelp') }}</span>
+              <bit-select controlId="language" [options]="language.options()"
+                [value]="choice()" (valueChange)="choice.set($event)" />
+            </app-settings-select-card>
+          }
           @case ('pageSize') {
             <n-row [gap]="8">
               <label for="pageSize">{{ result.label }} (1–6)</label>
@@ -34,9 +42,9 @@
           @case ('lockMinutes') {
             <n-column [gap]="4">
               <app-settings-select-card>
-                <span ngProjectAs="bit-label">Inactivity timeout preset</span>
-                <span ngProjectAs="bit-hint">{{ result.entry.descriptionKey }}</span>
-                <bit-select controlId="timeout-preset" [options]="presets" [message]="timeoutError()"
+                <span ngProjectAs="bit-label">{{ text('Inactivity timeout preset') }}</span>
+                <span ngProjectAs="bit-hint">{{ text(result.entry.descriptionKey!) }}</span>
+                <bit-select controlId="timeout-preset" [options]="presets()" [message]="timeoutError()"
                   [value]="preset()" (valueChange)="preset.set($event)" />
               </app-settings-select-card>
               <n-row [gap]="8">
@@ -49,12 +57,12 @@
           @case ('pin') {
             <n-row [gap]="8">
               <span>{{ result.label }}</span>
-              <button type="button" [disabled]="dirty()" (click)="pinAction.emit('setup')">{{ hasPin() ? 'Change PIN' : 'Configure PIN' }}</button>
+              <button type="button" [disabled]="dirty()" (click)="pinAction.emit('setup')">{{ text(hasPin() ? 'Change PIN' : 'Configure PIN') }}</button>
               @if (hasPin()) {
-                <button type="button" [disabled]="dirty()" (click)="pinAction.emit('remove')">Disable PIN</button>
+                <button type="button" [disabled]="dirty()" (click)="pinAction.emit('remove')">{{ text('Disable PIN') }}</button>
               }
             </n-row>
-            @if (dirty()) { <span>Save other settings before changing your PIN.</span> }
+            @if (dirty()) { <span>{{ text('Save other settings before changing your PIN.') }}</span> }
           }
           @case ('confirmTrash') {
             <vault-settings-switch [label]="result.label" [checked]="confirmTrash()"
@@ -63,19 +71,19 @@
           @case ('quickCopy') {
             <vault-settings-switch [label]="result.label" [checked]="quickDraft()"
               (checkedChange)="quickDraft.set($event)" />
-            <span>Applies to login and card rows across profiles until the application closes.</span>
+            <span>{{ text('Applies to login and card rows across profiles until the application closes.') }}</span>
           }
         }
       }
     </vault-settings-section>
   } @empty {
-    <p>No matching settings.</p>
+    <p>{{ text('No matching settings.') }}</p>
   }
   @if (error() && (!cardHasError() || error() !== timeoutError())) {
     <span>{{ error() }}</span>
   }
   <n-row [gap]="8">
-    <button type="button" (click)="save()" [disabled]="!!error()">Save settings</button>
-    <button type="button" (click)="cancelled.emit()">Cancel</button>
+    <button type="button" (click)="save()" [disabled]="!!error()">{{ text('Save settings') }}</button>
+    <button type="button" (click)="cancelled.emit()">{{ text('cancel') }}</button>
   </n-row>
 </n-column>

@@ -80,18 +80,18 @@ function scenarioMap() {
     'folders.filter': partial(
       'Select a folder in the personal vault and create an item there.',
       'Folder deep links and route scope restoration.',
-      [vault('  selectFolder(id: string)'), source('vault.html', 'aria-label="Filter by folder"')],
+      [vault('  selectFolder(id: string)'), source('vault.html', "label('Filter by folder')")],
       [logical("await click('Test native note')")]),
     'settings.search': partial(
       'Search a local settings list with the upstream search function.',
       'Localized settings catalogue and account restrictions.',
       [source('settings.ts', '? searchSettings('), source('settings.ts', 'this.state.entries()')],
-      [logical("await input('Search settings',")]),
+      [logical("await input('Search settings', 'LoCK minutes')")]),
     'settings.timeout': partial(
       'Configure inactivity timeout and lock an offline profile or end a sample session.',
       'Unlock methods, policy-enforced timeouts and configurable timeout actions.',
       [source('upstream/settings/security/security-settings.sections.ts', "id: 'lockMinutes'"), vault('this.timeout = setTimeout(')],
-      [logical("await input('Search settings',"), profile('const idle = ui.idle()')]),
+      [logical("await input('Search settings', 'LoCK minutes')"), profile('const idle = ui.idle()')]),
     'tools.generator': partial(
       'Generate credentials from the vault or editor, including local plus-addresses and catch-all aliases, and apply the result.',
       'Generator history, account policies and third-party alias services.',
@@ -243,7 +243,14 @@ function scenarioMap() {
       [source('settings.ts', '  navigate(section:')],
       [logical("await click('Open timeout')"), logical("await click('Back to results')")],
       [gtk('click("General")'), gtk('click("Security")')]),
-    'settings.general': missing('Desktop appearance and startup options.'),
+    'settings.appearance': partial(
+      'Choose English or Russian for the window, including settings search, vault navigation and the lock title.',
+      'No theme control, operating system language discovery, persistent selection or complete catalog.',
+      [source('language.ts', 'class DesktopCatalog extends TranslationService'),
+        source('settings.html', "@case ('language')"), vault('this.language.choice.set(language)')],
+      [logical('PASS Desktop language draft'), link('consumer/bitwarden/language.test.mjs', 'PASS locale retained across lock and unlock')],
+      [gtk('Verified Desktop language selection and retained search across both locales')]),
+    'settings.startup': missing('Desktop startup options.'),
     'settings.display': partial(
       'Find, cancel or save the quick copy setting for login and card rows across profiles until application exit.',
       'Persistent global preferences, favicons and full vault display settings.',
@@ -266,7 +273,7 @@ function scenarioMap() {
     'settings.card': partial(
       'Use the pinned Desktop select card and template to project the timeout field, label, hint and validation error.',
       'Browser select and form controls, required-field variants, styling, localization and GTK description announcements.',
-      [source('settings.html', '<app-settings-select-card>'), source('settings-controls.ts', 'export class ControlCardComponent'),
+      [source('settings.html', 'controlId="timeout-preset"'), source('settings-controls.ts', 'export class ControlCardComponent'),
         link('consumer/bitwarden/build.mjs', 'shared/settings-select-card.component.ts')],
       [logical('PASS Desktop settings select card projection')],
       [gtk('Verified timeout validation in the projected Desktop card')]),
@@ -339,7 +346,8 @@ const groups = {
   'import.destination': ['ImportDestinationDesktop'],
   'settings.search': ['SettingsSearch'],
   'settings.timeout': ['SettingsDialog', 'SettingsPage', 'SessionTimeoutSettingsSection'],
-  'settings.general': ['AppearanceSettingsSection', 'StartupSettingsSection'],
+  'settings.appearance': ['AppearanceSettingsSection'],
+  'settings.startup': ['StartupSettingsSection'],
   'settings.display': ['VaultDisplaySettingsSection'],
   'settings.layout': ['SettingsNav', 'SettingsLayout'],
   'settings.controls': ['SettingsSelect', 'SettingsSwitch'],

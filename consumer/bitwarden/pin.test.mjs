@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { exerciseProfileLanguage } from './language.test.mjs'
 
 export async function exercisePin(ui, alias, secret, itemName) {
   const vault = ui.client.instance
@@ -33,6 +34,7 @@ export async function exercisePin(ui, alias, secret, itemName) {
     await ui.enter('Test PIN', value)
     await ui.click('Unlock with PIN')
   }
+  await exerciseProfileLanguage(ui, alias, secret)
   await ui.click('Settings')
   assert.ok(ui.find('button', 'Configure PIN') && !ui.find('entry', 'Items per page'))
   await ui.click('All settings')

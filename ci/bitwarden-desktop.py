@@ -516,6 +516,35 @@ if phase == "reopen":
     xdo("key", "alt+F4")
     sys.exit(0)
 
+def check_language():
+    def pick(field, target, key):
+        click(field, pyatspi.ROLE_COMBO_BOX)
+        # Both endpoints have a middle option that is never selected.
+        # Wait for the popup to open and close without reading any entry.
+        find(target, pyatspi.ROLE_LABEL, sensitive=False)
+        find("en - English", pyatspi.ROLE_LABEL, sensitive=False)
+        xdo("key", key, "Return")
+        wait_for("language popup closed", lambda:
+                 next(visible("en - English", pyatspi.ROLE_LABEL, sensitive=False), None) is None)
+
+    click("Settings")
+    paste("Search settings", "language")
+    pick("Language", "ru - русский", "End")
+    click("Save settings")
+    find("Пример хранилища · Все элементы", pyatspi.ROLE_HEADING, sensitive=False)
+    wait_text("Поиск в хранилище", "Test native note")
+    find("Test native note")
+    click("Настройки")
+    find("Безопасность", sensitive=False)
+    paste("Поиск в настройках", "ЯЗЫК")
+    find("Выбор языка")
+    pick("Язык", "По умолчанию", "Home")
+    click("Сохранить настройки")
+    wait_text("Search vault", "Test native note")
+    find("Test native note")
+    print("Verified Desktop language selection and retained search across both locales")
+
+
 def sample_session():
     find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
     click("Start sample session")
@@ -546,6 +575,7 @@ def sample_session():
     click("Save")
     paste("Search vault", "Test native note")
     check_filtered("Test native note")
+    check_language()
     click("End session")
     find("Start sample session")
     print("Verified return to session start")

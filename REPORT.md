@@ -225,6 +225,33 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Desktop language
+
+Angular 21.2.27 compiled the installed package with selected messages
+from the two Desktop catalogs and the pinned translation service. The
+[Windows AOT control](consumer/bitwarden/test.mjs) checked cancel, save,
+the translated settings query `ЯЗЫК`, validation, filtering by type and
+returning to the default English selection. The same Cyrillic vault
+query matched the same record ID after the change.
+
+The first [profile test](consumer/bitwarden/language.test.mjs) caught
+an unnecessary rewrite of the encrypted profile when selecting Russian.
+Window-only changes now skip the profile writer. The stored bytes stayed
+identical through selection, lock, password unlock and return to English.
+For a draft combining Russian with a different page size, a simulated
+profile write failure left both settings unchanged. A separate small
+Windows probe ran the pinned TypeScript translation service and the
+embedded catalog loader on Node and in a Nona 0.38.0 executable. Both
+matched all 47 labels per language and the Russian locale name. This
+local probe did not include the Angular shell, GTK or the vault SDK.
+The PIN and account switcher checks passed with the Angular AOT bundle.
+The partial appearance implementation raises Desktop component coverage
+to 34 of 47. Startup options remain missing. Route entries and external
+targets remain at 37 of 79 and 12 of 19 partial, respectively.
+The [X11 driver](ci/bitwarden-desktop.py) adds a round trip on the
+sample list with the saved test note selected by search. Its GTK run
+is pending. Language changes do not translate every screen.
+
 ## Two isolated environments
 
 The Windows Angular 21.2.27 AOT [test](consumer/bitwarden/environment.test.mjs)

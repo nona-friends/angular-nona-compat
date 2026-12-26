@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy, Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, input, output,
 } from '@angular/core';
+import { DesktopLanguage } from './language.js';
 import { I18nPipe } from '@bitwarden/ui-common';
 import { SETTINGS_PAGES, type SettingsPageId } from './upstream/settings/settings-pages.js';
 
@@ -14,11 +15,12 @@ export type Section = SettingsPageId | 'all';
     <n-row [gap]="8">
       <h2>{{ text() }}</h2>
       <ng-content />
-      <button type="button" [disabled]="nav.active('all')" (click)="nav.navigated.emit('all')">All settings</button>
+      <button type="button" [disabled]="nav.active('all')" (click)="nav.navigated.emit('all')">{{ language.label('All settings') }}</button>
     </n-row>
   `,
 })
 export class NativeSettingsNavGroup {
+  readonly language = inject(DesktopLanguage);
   readonly text = input.required<string>();
   readonly route = input.required<'settings'>();
   readonly icon = input.required<'bwi-cog'>();

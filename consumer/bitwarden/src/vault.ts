@@ -14,6 +14,7 @@ import { PluralizePipe } from '@bitwarden/angular/pluralize.pipe';
 import { newItem, recordChanges, sampleVault, type VaultItem, type Folder } from './model.js';
 import { ItemEditorComponent } from './editor.js';
 import { BulkComponent, type BulkChange, changeItems } from './bulk.js';
+import { DesktopLanguage, type LanguageChoice } from './language.js';
 import { SettingsComponent, type Preferences } from './settings.js';
 import { ProfileStorage, validAlias } from './storage.js';
 import { LocalProfile, RejectedPin, StalePin, type VaultData, type ProfileCredential, type SessionPin } from './profile.js';
@@ -63,6 +64,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
 @Component({
   standalone: true,
   selector: 'vault-desktop',
+  providers: [DesktopLanguage],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
@@ -73,6 +75,8 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
+  readonly language = inject(DesktopLanguage);
+  readonly label = (key: string) => this.language.label(key);
   readonly screen = signal<Screen>('start');
   readonly folders = signal<Folder[]>([]);
   readonly items = signal<VaultItem[]>([]);
@@ -150,7 +154,7 @@ export class VaultDesktop {
       case 'account':
         if (server === 'register') return page(AuthRoute.FinishSignUp, 'Set a strong password',
           'Finish creating your test account by setting a password.');
-        if (alias) return page('lock', 'Your vault is locked', alias + '@example.invalid',
+        if (alias) return page('lock', this.language.t('yourVaultIsLockedV2'), alias + '@example.invalid',
           server ? this.hostname() : 'offline.example.invalid');
         if (server) return page(AuthRoute.Login, 'Log in to Bitwarden', 'Isolated test server');
         return page('local', 'Create offline profile');
@@ -203,9 +207,14 @@ export class VaultDesktop {
   readonly scopes: Scope[] = ['All items', 'Favorites', 'Archive', 'Trash'];
   readonly scope = signal<Scope>('All items');
   readonly navigationOpen = signal(true);
+  readonly scopeLabels = computed(() => ({
+    'All items': this.language.t('allItems'), Favorites: this.language.t('favorites'),
+    Archive: this.language.t('archiveNoun'), Trash: this.language.t('trash'),
+  }));
   readonly desktopTitle = computed(() => {
-    const title = this.server() ? this.alias() + ' · Test server' : this.alias() ? this.alias() + ' · Offline vault' : 'Sample vault';
-    return this.screen() === 'list' ? title + ' · ' + this.scope() : title;
+    const title = this.alias() ? this.alias() + ' · ' + this.label(this.server() ? 'Test server' : 'Offline vault')
+      : this.label('Sample vault');
+    return this.screen() === 'list' ? title + ' · ' + this.scopeLabels()[this.scope()] : title;
   });
   readonly query = signal('');
   private readonly searchInput = viewChild<ElementRef<{ focus(): void }>>('searchInput');
@@ -219,11 +228,12 @@ export class VaultDesktop {
   readonly editingFolder = signal('');
   readonly noFolder = NO_FOLDER;
   readonly types = Object.values(CipherType);
-  readonly typeLabels: Record<CipherType, string> = {
-    [CipherType.Login]: 'Login', [CipherType.SecureNote]: 'Secure note', [CipherType.Card]: 'Card',
-    [CipherType.Identity]: 'Identity', [CipherType.SshKey]: 'SSH key', [CipherType.BankAccount]: 'Bank account',
-    [CipherType.DriversLicense]: 'Driver’s license', [CipherType.Passport]: 'Passport',
-  };
+  readonly typeLabels = computed<Record<CipherType, string>>(() => ({
+    [CipherType.Login]: this.language.t('typeLogin'), [CipherType.SecureNote]: this.language.t('typeSecureNote'),
+    [CipherType.Card]: this.language.t('typeCard'), [CipherType.Identity]: this.language.t('typeIdentity'),
+    [CipherType.SshKey]: this.language.t('typeSshKey'), [CipherType.BankAccount]: this.language.t('typeBankAccount'),
+    [CipherType.DriversLicense]: this.label('Driver’s license'), [CipherType.Passport]: this.language.t('typePassport'),
+  }));
   private timeout?: ReturnType<typeof setTimeout>;
   private sessionDeadline?: ReturnType<typeof setTimeout>;
   private syncTimer?: ReturnType<typeof setTimeout>;
@@ -1294,11 +1304,22 @@ export class VaultDesktop {
     }
   }
 
-  savePreferences({ quickCopy, ...prefs }: Preferences & { quickCopy: boolean }) {
-    this.change({ prefs }, () => {
+  savePreferences({ quickCopy, language, ...prefs }: Preferences & { quickCopy: boolean; language: LanguageChoice }) {
+    if (this.destroyed || this.busy() || this.screen() !== 'settings') return;
+    const current = this.prefs();
+    const apply = () => {
       this.quickCopy.set(quickCopy);
-      this.page.set(0); this.back(); this.activity();
-    });
+      this.language.choice.set(language);
+      if (prefs.pageSize !== current.pageSize) this.page.set(0);
+      this.back();
+      this.activity();
+    };
+    // A window-only change must not re-encrypt the vault or trigger sync.
+    // For a mixed draft, wait for the profile write to succeed first.
+    if (prefs.pageSize === current.pageSize && prefs.showUsername === current.showUsername &&
+        prefs.lockMinutes === current.lockMinutes && prefs.confirmTrash === current.confirmTrash) {
+      apply();
+    } else this.change({ prefs }, apply);
   }
 
   applyBulk(change: BulkChange) {

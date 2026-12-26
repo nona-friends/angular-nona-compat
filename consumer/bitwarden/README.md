@@ -582,9 +582,27 @@ results** to return without losing your draft. Choose a timeout preset or
 enter a custom number of minutes. Zero disables the inactivity timer only.
 Changing sections preserves edits, including invalid values. Save is
 disabled until the whole draft is valid. Cancel discards changes.
-The timeout preset uses the original Desktop select card. Its projected
-hint remains visible while a custom duration is being edited. An invalid
+The timeout and language controls use the original Desktop select card.
+The timeout hint remains visible while editing a custom duration. An invalid
 duration adds the error above the minutes field.
+
+### Window language
+
+In **Settings → General → Language**, choose **ru - русский** and save.
+To return to English, open **Настройки → Основное → Язык**, choose
+**По умолчанию** or **en - English** and press **Сохранить настройки**.
+The choice affects vault navigation, list controls, settings, settings
+search and the lock title. Search for `язык` from Security to reach the
+language setting directly. The current vault query and item data stay
+intact. Changing only the language leaves the encrypted profile untouched.
+When a draft also contains profile edits, the language changes only after
+those edits are saved. Cancel discards a draft. The default is English, independent of
+the operating system. The choice belongs to this window and survives
+locking until the window closes. Editors, account forms, diagnostics
+and several tools still contain English. Theme and startup options
+remain unsupported.
+
+### Vault search
 
 By default search matches all terms against item names, summaries, host
 names and ID prefixes. Prefix a query with `>` to use Lunr. For example,
@@ -704,13 +722,20 @@ and its external HTML unchanged. Angular runs the card's required
 content query and effect. Named projection distributes the label and
 hint. The field container directive, error component and translation
 pipe also come from the pinned sources. The package aliases expose a
-small native control card, single select and form field module. The
-scope is a string-valued preset with an English error message. This
-does not provide the full web component library, a
-translation catalogue, CSS or required-field presentation. The label
+small native control card, single select and form field module. This
+subset omits CSS and required-field presentation. The label
 becomes the dropdown's accessible name. Description IDs are present in
 the logical tree. Nona 0.38.0 has no separate description property for
 this control, so announcements of the hint and error remain unverified.
+
+The build keeps the [appearance declarations](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/general/appearance-settings-section.component.ts)
+and replaces the restart hint for this native window. It extracts selected
+messages from the pinned Desktop English and Russian catalogs. Each locale
+uses one instance of the original [translation service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/platform/services/translation.service.ts)
+with an embedded loader. Its generated types allow the existing null
+collator fallback and an unset initialization flag. The [native service](src/language.ts)
+supplies the remaining labels for the supported controls. It never loads
+language files from the network or from the user's profile.
 
 The importer uses the client's format identifiers, extensions, API service, both import
 request classes and index pairs. The local `upstream/` declarations provide
@@ -818,7 +843,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 37 | 42 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 33 | 14 |
+| Desktop components | 34 | 13 |
 | External route components | 12 | 7 |
 
 The map describes functional overlap. Only login and password hints have
@@ -837,7 +862,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |
-| Settings | Section navigation, cross-section search, validation, quick copy, switches, timeout presets, custom minutes and page size | Persistent global display settings, routed pages, full security and device preferences |
+| Settings | English and Russian window language, section navigation, cross-section search, validation, quick copy, switches, timeout presets, custom minutes and page size | Full translation, appearance and startup controls, persistent global display settings, routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic device verification, code replacement, Authenticator, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email delivery, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |

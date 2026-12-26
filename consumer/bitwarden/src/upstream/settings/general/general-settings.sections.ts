@@ -1,10 +1,18 @@
 import { NativeSettingsSection } from '../../../settings-section.js';
 import { settingsSection } from '../definitions/setting-definition.js';
+import { APPEARANCE_SETTINGS } from './appearance.js';
 
 // Native subset consumed by Desktop's unchanged settings-pages.ts.
 export const GENERAL_SETTINGS_SECTIONS = [settingsSection({
+  id: 'appearance',
+  headingKey: 'Appearance',
+  component: NativeSettingsSection,
+  settings: {
+    language: { ...APPEARANCE_SETTINGS.language, descriptionKey: 'languageHelp' },
+  },
+}), settingsSection({
   id: 'general',
-  headingKey: 'General',
+  headingKey: 'general',
   component: NativeSettingsSection,
   settings: {
     pageSize: {

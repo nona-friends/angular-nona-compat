@@ -19,6 +19,10 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 }
 
 const modules = {
+  'apps/desktop/src/locales/en/messages.json': 'upstream/locales/en.ts',
+  'apps/desktop/src/locales/ru/messages.json': 'upstream/locales/ru.ts',
+  'apps/desktop/src/app/accounts/settings/general/appearance-settings-section.component.ts': 'upstream/settings/general/appearance.ts',
+  'libs/common/src/platform/services/translation.service.ts': 'upstream/common/platform/services/translation.service.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.ts': 'upstream/export/export-desktop.component.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.html': 'upstream/export/export-desktop.component.html',
   'libs/tools/export-vault-ui/src/enums/encrypted-export-type.enum.ts': 'upstream/export/encrypted-export-type.enum.ts',
@@ -227,6 +231,49 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (path.startsWith('apps/desktop/src/locales/')) {
+      // Ship only the labels actually used by the native shell. The original
+      // service parses these message objects without a filesystem or web loader.
+      const keys = [
+        'default', 'language', 'general', 'security', 'settings', 'clearSearch', 'searchVault', 'cancel',
+        'vault', 'allItems', 'favorites', 'archiveNoun', 'trash', 'generator', 'folders', 'lockVault',
+        'yourVaultIsLockedV2', 'switchAccount', 'importData', 'syncNow', 'sharedFolders', 'unlockWithPin',
+        'required', 'inputRequired', 'next', 'send', 'oneMinute', 'fiveMinutes', 'fifteenMinutes',
+        'thirtyMinutes', 'oneHour', 'fourHours', 'custom', 'allVaults', 'myVault', 'sharedFolder',
+        'favorite', 'unfavorite', 'restore', 'noMatchingItems', 'typeLogin', 'typeSecureNote', 'typeCard',
+        'typeIdentity', 'typeSshKey', 'typePassport', 'typeBankAccount',
+      ]
+      const catalog = JSON.parse(source)
+      const labels = Object.fromEntries(keys.map(key => {
+        const item = catalog[key]
+        if (!item?.message || typeof item.message !== 'string' || item.placeholders) {
+          throw Error('Review Desktop translation ' + key + ' in ' + path)
+        }
+        return [key, {message: item.message}]
+      }))
+      source = '// Modified for Nona on 2026-12-26. Selected Desktop messages.\n' +
+        'export const labels = ' + JSON.stringify(labels, null, 2) + ' as const;\n'
+    }
+    if (!formOnly && path.endsWith('/translation.service.ts')) {
+      const text = source.toString('utf8')
+      if (text.split('collator: Intl.Collator;').length !== 2) throw Error('Review collator declaration')
+      // The original service already handles an absent Intl.Collator with null.
+      source = '// Modified for strict initializers and null checking on 2026-12-26.\n' +
+        text.replace('collator: Intl.Collator;', 'collator: Intl.Collator | null' +
+          (path.includes('/abstractions/') ? ';' : ' = null;'))
+          .replace('protected inited: boolean;', 'protected inited?: boolean;')
+    }
+    if (target === 'upstream/settings/general/appearance.ts') {
+      const text = source.toString('utf8')
+      const start = text.indexOf('export const APPEARANCE_SETTINGS =')
+      const end = text.indexOf('/** The Appearance section:')
+      const settings = text.slice(start, end)
+      if (start < 0 || end <= start || settings.split('id: "language"').length !== 2) {
+        throw Error('Review Desktop appearance settings')
+      }
+      source = '// Modified for Nona on 2026-12-26. Keep the declarations without the IPC services.\n' +
+        'import type { SettingDeclaration } from "../definitions/setting-definition";\n' + settings
+    }
     if (path === 'libs/vault/src/services/copy-cipher-field.service.ts') {
       // Keep the original action types and protection table. Desktop's event
       // reporting service and browser clipboard implementation stay outside.

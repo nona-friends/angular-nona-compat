@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy, Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, input, output,
 } from '@angular/core';
+import { DesktopLanguage } from './language.js';
 
 @Component({
   standalone: true,
@@ -70,11 +71,12 @@ export class NativeSideNav {
   host: { '[hidden]': '!visible()' },
   template: `
     @if (visible()) {
-      <button type="button" [disabled]="nav.busy()" (click)="switchAccount()">Switch account</button>
+      <button type="button" [disabled]="nav.busy()" (click)="switchAccount()">{{ language.t('switchAccount') }}</button>
     }
   `,
 })
 export class NativeAccountSwitch {
+  readonly language = inject(DesktopLanguage);
   readonly expanded = input.required<boolean>();
   readonly menuPosition = input.required<'above-start'>();
   protected readonly nav = inject(DesktopSideNavComponent);

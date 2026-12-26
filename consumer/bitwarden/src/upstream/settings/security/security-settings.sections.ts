@@ -4,7 +4,7 @@ import { settingsSection } from '../definitions/setting-definition.js';
 // Native subset consumed by Desktop's unchanged settings-pages.ts.
 export const SECURITY_SETTINGS_SECTIONS = [settingsSection({
   id: 'security',
-  headingKey: 'Security',
+  headingKey: 'security',
   component: NativeSettingsSection,
   settings: {
     lockMinutes: {
@@ -13,7 +13,7 @@ export const SECURITY_SETTINGS_SECTIONS = [settingsSection({
       keywords: ['lock', 'timeout', 'sign out', 'security', 'never', 'custom'],
     },
     pin: {
-      id: 'pin', labelKey: 'Unlock with PIN',
+      id: 'pin', labelKey: 'unlockWithPin',
       keywords: ['security', 'unlock', 'pin', 'password'],
     },
   },

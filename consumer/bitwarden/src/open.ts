@@ -2,12 +2,14 @@ import { openNative } from 'angular-nona-compat';
 import { effect } from '@angular/core';
 import { CipherType } from '@bitwarden/common/vault/enums';
 import { VaultDesktop } from './vault.js';
+import { prepareTranslations } from './language.js';
 import type { CopyField } from './copy.js';
 import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 
 export type DesktopGui = Parameters<typeof openNative>[0];
 
 export async function openDesktop(gui: DesktopGui) {
+  await prepareTranslations();
   const app = await openNative(gui, VaultDesktop, 'vault-desktop',
     { title: testOrigin() ? 'Vault workspace · Isolated service' : 'Vault workspace · Offline preview',
       width: 1180, height: 820, scroll: { minWidth: 1148 } });
