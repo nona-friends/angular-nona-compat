@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // Exercise the native file-picker boundary without reading any user directory.
-export async function exerciseServerImport({vault, click, enter, select, change, find, item, count,
+export async function exerciseServerImport({vault, click, enter, select, change, dispatch, find, item, count,
   password, signIn, locked, setFault}) {
   const path = 'ONLY_SYNTHETIC_dir/Проект'
   const name = 'ONLY_SYNTHETIC_import'
@@ -109,12 +109,15 @@ export async function exerciseServerImport({vault, click, enter, select, change,
   const counts = vault.exportCounts()
   assert.ok(counts.shared > 0 && counts.included === included.length)
   if (counts.excluded) {
-    assert.ok(!find('button', 'Save export'))
+    assert.ok(!find('button', 'Export'))
     await change('Allow partial export', true)
   }
-  await enter('Test password', backupPassword, 'password')
-  await enter('Confirm test password', backupPassword, 'password')
-  await click('Save export')
+  assert.equal(find('button', 'Export').props.enabled, false)
+  await enter('File password', backupPassword, 'password')
+  await enter('Confirm file password', backupPassword, 'password')
+  assert.ok(find('button', 'Export').props.enabled)
+  await dispatch('password', 'Confirm file password', 'activate', {})
+  assert.ok(!find('password', 'File password') && !find('button', 'Export'))
   assert.ok(backup && !backup.includes('ONLY_SYNTHETIC_'), 'Unable to export synchronized personal items')
   await click('Back to vault')
   await select('Vault', 'My vault')

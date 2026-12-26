@@ -129,6 +129,27 @@ submissions are ignored. There is no synthetic click, browser validation,
 navigation or network action. The application handles validation and
 persistence. The same dispatch path handles GTK activation and Enter.
 
+For a separate action bar, use a unique ID in the same native window.
+
+```html
+<form id="details" (submit)="save()">
+  <input aria-label="Name" [value]="name()" (input)="name.set($any($event.target).value)" />
+</form>
+<footer>
+  <button type="submit" form="details" [disabled]="!name()">Save</button>
+</footer>
+```
+
+A submit button's `form` attribute overrides its enclosing form. Bind
+`[attr.form]` to change the target or set it to `null` to restore ancestry.
+An empty, missing or ambiguous target cannot receive a submission.
+Click handlers can cancel activation with `preventDefault()`. Changing
+the owner during a click cancels that submission. Enter in an enclosed
+entry activates the first visible submitter in logical tree order. A
+disabled first choice blocks Enter. Hidden buttons cannot cause an
+implicit submission on their own. External editable inputs and browser
+form serialization are outside this support.
+
 For a single `select`, bind `[value]` or `[selectedIndex]` and read
 `$any($event.target).value` on `(change)`. Direct `option` children can
 come from `@for`. Disabled and hidden choices are omitted. The original

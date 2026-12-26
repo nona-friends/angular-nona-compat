@@ -19,6 +19,9 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 }
 
 const modules = {
+  'apps/desktop/src/app/tools/export/export-desktop.component.ts': 'upstream/export/export-desktop.component.ts',
+  'apps/desktop/src/app/tools/export/export-desktop.component.html': 'upstream/export/export-desktop.component.html',
+  'libs/tools/export-vault-ui/src/enums/encrypted-export-type.enum.ts': 'upstream/export/encrypted-export-type.enum.ts',
   'apps/desktop/src/app/layout/desktop-side-nav.component.html': 'upstream/layout/desktop-side-nav.component.html',
   'apps/desktop/src/app/layout/header/desktop-header.component.html': 'upstream/layout/header/desktop-header.component.html',
   'libs/unlock/src/unlock-method.enum.ts': 'upstream/unlock-method.enum.ts',
@@ -94,7 +97,7 @@ for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'i
 // The selected sources use exactly the same paths, templates and pins.
 if (formOnly) {
   for (const [path, dest] of Object.entries(modules)) {
-    if (!['upstream/ui-common/', 'upstream/components/anon-layout/', 'upstream/new-device-verification/',
+    if (!['upstream/ui-common/', 'upstream/components/anon-layout/', 'upstream/new-device-verification/', 'upstream/export/',
       'upstream/common/platform/abstractions/i18n.service.ts',
       'upstream/common/platform/abstractions/translation.service.ts'].some(prefix => dest.startsWith(prefix))) {
       delete modules[path]
@@ -192,11 +195,14 @@ async function compile() {
     const src = resolve(project, 'src')
     await mkdir(src)
     for (const file of ['tsconfig.json', 'ui-common.ts', 'auth-layout.ts', 'authenticator.ts',
-      'authenticator.html', 'device-verification.ts']) {
+      'authenticator.html', 'device-verification.ts', 'export-dialog.ts', 'export-form.ts', 'native-text.ts',
+      'dialog-controls.ts']) {
       const path = resolve(consumer, 'src', file)
       if (!(await lstat(path)).isFile()) throw Error('Expected a Desktop source file')
       await copyFile(path, resolve(src, file))
     }
+    // The same dialog controls serve this entry. Omit the settings-only imports.
+    await writeFile(resolve(src, 'native-components.ts'), "export * from './dialog-controls.js';\n")
     await copyFile(resolve(consumer, 'form-host.ts'), resolve(src, 'form-host.ts'))
   } else {
     const installed = resolve(project, sdk)

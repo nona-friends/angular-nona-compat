@@ -650,7 +650,7 @@ async function exercise(port) {
     await expireSession()
     console.log('PASS rejected organization write before sync and token deadline both lock the vault')
     await signIn(password)
-    await exerciseServerImport({vault, click, enter, select, change, find, item, count, password, signIn, locked,
+    await exerciseServerImport({vault, click, enter, select, change, dispatch, find, item, count, password, signIn, locked,
       setFault: modify => { fault = modify }})
     paused = Promise.withResolvers()
     activate('button', 'Sync now', 'activate', {})

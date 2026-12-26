@@ -294,7 +294,7 @@
             <p>{{ exported() }}</p>
             <button (click)="back()">Back to vault</button>
           } @else {
-            <p>{{ exportCounts().included }} supported items outside Trash. Archive status will be lost for {{ exportCounts().archived }} items.</p>
+            <p>{{ exportCounts().included }} supported items outside Trash. Archive status will be lost for {{ exportCounts().archived }} items. The file goes to the private test directory.</p>
             @if (exportCounts().excluded) {
               <p>Excluded {{ exportCounts().excluded }} items. Bank accounts, passports and driver’s licenses cannot be exported in this format.</p>
               @if (exportCounts().included) {
@@ -303,8 +303,8 @@
               }
             }
             @if (exportCounts().included && (!exportCounts().excluded || allowPartial())) {
-              <vault-account [alias]="''" [exporting]="true" [busy]="busy()"
-                (submitted)="exportBackup($event.password)" (cancelled)="back()" />
+              <vault-export [busy]="busy()" (submitted)="exportBackup($event)"
+                (closed)="$event ? exported.set($event) : back()" />
             } @else {
               <button (click)="back()">Cancel</button>
             }

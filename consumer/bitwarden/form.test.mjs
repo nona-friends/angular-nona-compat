@@ -9,7 +9,8 @@ const lifecycle = []
 const invalid = ['14725', '12345x', '１２３４５６']
 const replacement = '147258'
 const secondFactor = '246810'
-const codes = [...invalid, replacement, secondFactor]
+const sample = 'fixtureOnly783'
+const codes = [...invalid, replacement, secondFactor, sample, '😀'.repeat(11), 'x'.repeat(1024)]
 
 // Inspect creation and every update, including controls removed in the same frame.
 function checkExposure(kind, props) {
@@ -101,7 +102,31 @@ try {
   await dispatch(authenticator, 'input', {text: secondFactor})
   await dispatch(button('Continue sign in'), 'activate')
   assert.ok(authenticator.disposed && !authenticator.events.size && !authenticator.props.text)
-  assert.ok(hasText('Both forms submitted'))
+  assert.equal(find('text', 'Export').props.role, 'heading')
+  const draft = find('password', 'File password')
+  await dispatch(draft, 'input', {text: sample})
+  await dispatch(button('Cancel'), 'activate')
+  assert.ok(draft.disposed && !draft.events.size && !draft.props.text)
+  await dispatch(button('Reopen export'), 'activate')
+  const file = find('password', 'File password')
+  const confirmation = find('password', 'Confirm file password')
+  assert.ok(!file.props.text && !confirmation.props.text)
+  for (const text of ['😀'.repeat(11), 'x'.repeat(1024), 'x'.repeat(1025)]) {
+    await dispatch(file, 'input', {text})
+    await dispatch(confirmation, 'input', {text})
+    assert.equal(button('Export').props.enabled, false)
+    await dispatch(confirmation, 'activate')
+    assert.ok(!file.disposed)
+  }
+  for (const text of ['😀'.repeat(12), 'x'.repeat(1023), sample]) {
+    await dispatch(file, 'input', {text})
+    assert.equal(button('Export').props.enabled, false)
+    await dispatch(confirmation, 'input', {text})
+    assert.equal(button('Export').props.enabled, true)
+  }
+  await dispatch(confirmation, 'activate')
+  assert.ok([file, confirmation].every(control => control.disposed && !control.events.size && !control.props.text))
+  assert.ok(hasText('All three forms submitted'))
   assert.equal(all('password').length, 0)
   assert.deepEqual(lifecycle, ['ready'])
 } finally {
@@ -111,4 +136,4 @@ assert.ok(app.app.destroyed && !app.renderer.host.children.length)
 assert.deepEqual(lifecycle, ['ready', 'closed'])
 assert.equal(clipboard.length, 0)
 checkGlobals()
-console.log('PASS isolated AOT forms, protected input, resend, Enter, Authenticator and teardown')
+console.log('PASS isolated AOT forms, protected input, resend, Authenticator, export footer, Enter and teardown')

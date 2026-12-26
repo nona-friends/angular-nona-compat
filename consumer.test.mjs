@@ -250,12 +250,12 @@ if (major === '21') {
   const {prepareCommands} = await import('./ci/prepare-commands.mjs')
   await prepareCommands(submitBundle)
 }
-async function openProbe() {
+async function openProbe(bundle = submitBundle) {
   const port = createTestGui()
   const sandbox = {testGui: port.gui, console, performance, setTimeout, clearTimeout, queueMicrotask, TextEncoder}
-  runInNewContext(submitBundle, sandbox)
+  runInNewContext(bundle, sandbox)
   const app = await sandbox.ready
-  assert.ok(app, 'AOT submit probe bootstrapped')
+  assert.ok(app, 'AOT form probe bootstrapped')
   return {...port, app}
 }
 // Independent Angular platforms running the same installed bundle.
@@ -364,4 +364,87 @@ async function exerciseShortcuts() {
 }
 await exerciseShortcuts()
 console.log('PASS installed shortcut reuse, stale callbacks and window teardown')
+
+// Keep the original submit/shortcut bundle intact. Compile a standalone
+// consumer with independent forms and their actions in a sibling footer.
+async function exerciseFooterSubmit() {
+  const footer = resolve(directory, 'footer-probe')
+  await mkdir(footer)
+  await writeFile(resolve(footer, 'main.ts'), `
+import { Component, signal } from '@angular/core';
+import { openNative } from 'angular-nona-compat';
+declare const testGui: Parameters<typeof openNative>[0];
+@Component({standalone: true, selector: 'footer-probe', templateUrl: './footer.html'})
+class FooterProbe {
+  readonly disabled = signal(true);
+  readonly owner = signal<string | null>('export-form');
+  readonly events: Event[] = [];
+  cancel = false;
+  beforeSubmit(event: Event) { if (this.cancel) event.preventDefault(); }
+}
+Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-probe') });
+`)
+  await writeFile(resolve(footer, 'footer.html'), `
+  <form id="export-form" (submit)="events.push($event)" (click)="events.push($event)">
+    <input type="text" aria-label="Export name" />
+  </form>
+  <form id="other-form" (submit)="events.push($event)" (click)="events.push($event)">
+    <input type="text" aria-label="Other name" />
+  </form>
+  <footer (click)="events.push($event)">
+    <button id="save" type="submit" form="export-form" [disabled]="disabled()"
+      (click)="beforeSubmit($event)">Export</button>
+    <button id="alternate" type="submit" [attr.form]="owner()">Alternate</button>
+  </footer>`)
+  run(process.execPath, [cli[0], major, 'footer-probe', 'main.ts', 'footer.js', '--no-platform-browser'], directory)
+  const {app, all, close} = await openProbe(await readFile(resolve(directory, 'footer.js'), 'utf8'))
+  try {
+    const {events, disabled, owner} = app.instance
+    const [first, second] = all('entry')
+    const [save, alternate] = all('button')
+    const expectEvents = (...expected) => {
+      const trace = Array.from(events, e => e.type + ':' + e.target.id + (e.submitter ? ':' + e.submitter.id : ''))
+      assert.deepEqual(trace, expected)
+      if (events.length === 2) assert.equal(events[1].submitter, events[0].target)
+      return events.splice(0)
+    }
+    const activate = async (node, ...expected) => {
+      node.events.get('activate')({})
+      await app.applied()
+      return expectEvents(...expected)
+    }
+    // Enter must not skip the first submitter just because it is disabled.
+    assert.equal(save.props.enabled, false)
+    await activate(save)
+    await activate(first)
+    const [click, submit] = await activate(alternate, 'click:alternate', 'submit:export-form:alternate')
+    assert.equal(click.target.closest('form'), null)
+    submit.target.requestSubmit(click.target)
+    await app.applied()
+    expectEvents('submit:export-form:alternate')
+
+    disabled.set(false)
+    owner.set('other-form')
+    await app.applied()
+    assert.equal(save.props.enabled, true)
+    assert.equal(all('button')[1], alternate)
+    assert.throws(() => submit.target.requestSubmit(click.target), /different form/)
+    await activate(first, 'click:save', 'submit:export-form:save')
+    await activate(save, 'click:save', 'submit:export-form:save')
+    await activate(second, 'click:alternate', 'submit:other-form:alternate')
+    await activate(alternate, 'click:alternate', 'submit:other-form:alternate')
+    app.instance.cancel = true
+    await activate(first, 'click:save')
+    await activate(save, 'click:save')
+    for (const missing of ['missing-form', null]) {
+      owner.set(missing)
+      await app.applied()
+      await activate(alternate, 'click:alternate')
+    }
+  } finally {
+    close()
+  }
+}
+await exerciseFooterSubmit()
+console.log('PASS installed AOT footer form ownership, disabled Enter, submitter and click cancellation', major)
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

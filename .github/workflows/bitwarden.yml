@@ -74,7 +74,7 @@ jobs:
           node consumer/bitwarden/form.test.mjs | tee "$out/receipts/control.log"
           cp "$out/form.js" "$out/probe.js"
           sha256sum "$out/probe.js" > "$out/receipts/input.sha256"
-      - name: Exercise the same two forms on GTK X11
+      - name: Exercise the same three forms on GTK X11
         shell: bash
         run: |
           bash ci/build-elf.sh bitwarden-form
@@ -86,6 +86,8 @@ jobs:
         with:
           name: desktop-form-receipts
           path: |
+            out/bitwarden-form/SHA256SUMS
+            out/bitwarden-form/file.txt
             out/bitwarden-form/consumer-lock.json
             out/bitwarden-form/upstream.json
             out/bitwarden-form/receipts/

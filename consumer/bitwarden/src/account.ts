@@ -13,7 +13,6 @@ export interface Credentials { alias: string; password: string; includeHint?: bo
 export class AccountGate {
   readonly alias = input.required<string>();
   readonly busy = input.required<boolean>();
-  readonly exporting = input(false);
   readonly reprompt = input(false);
   readonly server = input<'register' | 'login' | null>(null);
   readonly initialAlias = input('');
@@ -36,7 +35,7 @@ export class AccountGate {
     if (this.alias()) return this.password().length > 0;
     if (this.server() === 'login') return validAlias(this.name()) && this.password().length > 0;
     if (this.server() === 'register' && this.name() !== this.initialAlias()) return false;
-    return (this.exporting() || validAlias(this.name())) &&
+    return validAlias(this.name()) &&
       this.password().length >= 12 && this.password() === this.confirmation();
   }
 

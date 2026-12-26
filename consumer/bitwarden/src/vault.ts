@@ -49,6 +49,8 @@ import type { ImportTarget } from './server-import.js';
 import { prepareBackup } from './backup-data.js';
 import { PasswordHintGate, AuthenticationTimeout, requestHint } from './auth-help.js';
 import { canExport, readProtectedExport } from './protected-export.js';
+import { VaultExport } from './export-dialog.js';
+import type { ExportRequest } from './export-form.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
@@ -66,7 +68,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
     NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
-    AuthLayoutComponent, CopyButtons, NgTemplateOutlet],
+    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -1021,14 +1023,30 @@ export class VaultDesktop {
     if (this.profile && this.storage?.persistent) this.verify(() => this.screen.set('export'));
   }
 
-  exportBackup(password: string) {
+  exportBackup({password, active, saved}: ExportRequest) {
     const profile = this.profile;
     const storage = this.storage;
-    if (!profile || !storage?.persistent || this.screen() !== 'export' || this.exported()) return;
+    if (!profile || !storage?.persistent || this.screen() !== 'export' || this.exported() || this.busy()) return;
+    const partial = this.allowPartial();
+    if (!active() || !this.exportCounts().included || (!partial && this.exportCounts().excluded)) return;
     this.transact(async () => {
-      const encrypted = await profile.exportEncrypted(password, this.allowPartial());
-      if (this.destroyed || this.profile !== profile) return;
-      this.exported.set(storage.exportFile(newId(), encrypted));
+      const current = () => !this.destroyed && this.profile === profile && this.screen() === 'export';
+      try {
+        const encrypted = await profile.exportEncrypted(password, partial);
+        if (!current()) return;
+        // A final toggle can arrive between submission and the disabled frame.
+        // Do not write if the dialog went away or consent was withdrawn.
+        if (!active() || this.allowPartial() !== partial) {
+          this.back();
+          this.alert.set('Export cancelled. No file was written.');
+          return;
+        }
+        saved(storage.exportFile(newId(), encrypted));
+      } catch (error) {
+        // Treat a failed attempt as consuming the profile confirmation.
+        if (current()) this.back();
+        throw error;
+      }
     }, 'Export failed. Check the data, supported format, limits and private test directory.');
   }
 

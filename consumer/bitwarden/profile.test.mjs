@@ -79,7 +79,7 @@ async function launch() {
     await client.instance.settled()
     await client.applied()
   }
-  return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut, clipboard,
+  return { close, click, enter, find, all, unlock, locked, client, idle, verify, select, dispatch, shortcut, clipboard,
     prepareBackup: context.prepareBackup, profileMenu: context.profileMenu }
 }
 
@@ -208,12 +208,85 @@ try {
   }
   await ui.click('Export vault')
   await ui.verify(secret)
-  assert.ok(!ui.find('button', 'Save export'))
+  assert.ok(!ui.find('button', 'Export') && !ui.find('password', 'File password'))
   await ui.dispatch('toggle', 'Allow partial export', 'change', {checked: true})
-  await ui.enter('Test password', backupPassword)
-  await ui.enter('Confirm test password', backupPassword)
-  await ui.click('Save export')
+  const firstSubmit = ui.find('button', 'Export')
+  assert.equal(firstSubmit.props.enabled, false)
+  await ui.enter('File password', backupPassword)
+  await ui.enter('Confirm file password', backupPassword)
+  assert.ok(firstSubmit.props.enabled)
+  const expiredClick = firstSubmit.events.get('activate')
+  await ui.click('Cancel')
+  assert.equal(ui.client.instance.screen(), 'list')
+  assert.ok(firstSubmit.disposed && !ui.client.instance.allowPartial())
+  await ui.click('Export vault')
+  await ui.verify(secret)
+  await ui.dispatch('toggle', 'Allow partial export', 'change', {checked: true})
+  assert.ok(!ui.find('password', 'File password').props.text && !ui.find('password', 'Confirm file password').props.text)
+  await ui.enter('File password', backupPassword)
+  await ui.enter('Confirm file password', backupPassword + 'x')
+  assert.equal(ui.find('button', 'Export').props.enabled, false)
+  assert.ok(ui.all('text').some(node => node.props.text === 'File passwords do not match.'))
+  await ui.dispatch('password', 'Confirm file password', 'activate', {})
+  assert.ok(!ui.client.instance.exported() && !exported)
+  await ui.enter('Confirm file password', backupPassword)
+  expiredClick({})
+  await ui.client.applied()
+  assert.ok(!ui.client.instance.busy() && !ui.client.instance.exported() && !exported)
+  const exportProfile = ui.client.instance.profile
+  const realExport = exportProfile.exportEncrypted
+  const stalled = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  exportProfile.exportEncrypted = () => { entered.resolve(); return stalled.promise }
+  const realWrite = storage.exportFile
+  let attempts = 0
+  storage.exportFile = () => { attempts++; throw Error('Revoked export reached storage') }
+  try {
+    // Revoke consent before the disabled fieldset reaches the next native frame.
+    ui.find('button', 'Export').events.get('activate')({})
+    ui.find('toggle', 'Allow partial export').events.get('change')({checked: false})
+    await Promise.race([entered.promise, ui.client.instance.settled()])
+    await ui.client.applied()
+    assert.ok(!ui.client.instance.allowPartial() && !ui.find('button', 'Export'))
+    stalled.resolve('discarded test result')
+    await ui.client.instance.settled()
+    await ui.client.applied()
+    assert.equal(attempts, 0, 'A revoked partial export must never reach storage')
+    assert.ok(!ui.client.instance.exported())
+  } finally {
+    stalled.resolve('discarded test result')
+    exportProfile.exportEncrypted = realExport
+    storage.exportFile = realWrite
+  }
+  console.log('PASS revocation before the disabled frame prevents a late export write')
+  assert.equal(ui.client.instance.screen(), 'list')
+  const retry = async () => {
+    await ui.click('Export vault')
+    assert.ok(ui.find('button', 'Verify password') && !ui.find('password', 'File password'))
+    await ui.verify(secret)
+    await ui.dispatch('toggle', 'Allow partial export', 'change', {checked: true})
+    await ui.enter('File password', backupPassword)
+    await ui.enter('Confirm file password', backupPassword)
+  }
+  await retry()
+  try {
+    exportProfile.exportEncrypted = async () => 'synthetic rejected write'
+    storage.exportFile = () => { attempts++; throw Error('Test storage failure') }
+    await ui.dispatch('password', 'Confirm file password', 'activate', {})
+    assert.equal(attempts, 1)
+    assert.equal(ui.client.instance.screen(), 'list')
+    assert.ok(!ui.client.instance.exported() && ui.client.instance.alert().startsWith('Export failed.'))
+    assert.ok(!ui.find('password', 'File password') && !ui.client.instance.allowPartial())
+  } finally {
+    exportProfile.exportEncrypted = realExport
+    storage.exportFile = realWrite
+  }
+  await retry()
+  console.log('PASS repeat profile confirmation after a failed export write')
+  await ui.click('Export')
+  assert.ok(!ui.find('password', 'File password') && !ui.find('button', 'Export'))
   assert.ok(ui.client.instance.exported(), 'Export did not pass the record check')
+  console.log('PASS Desktop export dialog, cancel, password mismatch and external form submission')
   if (directory) {
     const files = readdirSync(directory).filter(name => name.endsWith('.json'))
     assert.equal(files.length, 1)

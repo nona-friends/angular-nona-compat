@@ -93,6 +93,42 @@ The cutoff was at 18:03:33 UTC and 18:08:46 UTC on 2026-12-26 respectively.
 Neither job recorded the active compiler phase or a verified ELF. These
 figures describe only the historical inputs in the table.
 
+## First successful Linux SDK probe
+
+On 2026-12-26 the [five-marker SDK job](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942/job/160673613852)
+passed at PR head `ddf911c1197097ec9d4ad9c11b9f35694cede45f`, checkout
+`db81fa314feee332edd255c95459ff92717bdfb4`. Its 31827436-byte input
+matched the previous timeout input byte for byte by SHA-256. This run used
+the Nona 0.38.0 source compiler and phase instrumentation described below.
+The compile step exited 0 in 870.38 seconds with peak RSS 10414788 KiB.
+The ELF ran under `timeout 60` in Ubuntu 24.04 with `--network none`
+after checking that both Node and npm were absent. All five expected status
+lines appeared on the control and the ELF paths.
+
+| File | SHA-256 |
+| --- | --- |
+| SDK input | `f9fa873c6d78bc473b7f8bbf9553a0495c790f9198f78495a6db4dad552af8cd` |
+| Static x86-64 ELF | `f70c8d6949a9d8ce41c7886cfd070feeac48b045a0daed6e619bf9068788de5f` |
+| [Receipts ZIP](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942/artifacts/17929970234) | `628e3543c834841e12dbcb8407aa6faf9e1f94c21d69e0a878a09c635d4c89f3` |
+
+The downloaded archive matched the ZIP hash. All 255 recorded phase IDs
+had a matching end event. Inclusive durations for the compiler on Node
+26.9.0 are shown below. Lowering is part of the front end.
+
+| Phase | Trace ID | Seconds |
+| --- | ---: | ---: |
+| Front end | 3 | 509.524 |
+| Lexing the probe | 8 | 5.467 |
+| Parsing the probe | 9 | 4.289 |
+| Lowering the probe | 243 | 452.588 |
+| Code generation | 245 | 345.528 |
+| Linking | 255 | 13.785 |
+
+The upload contains receipts only. This result establishes initialization,
+settings, client construction, view refresh after memory growth, generation
+and cleanup for this specific probe. It does not measure the self-hosted
+compiler's bottleneck or establish that the Desktop window runs.
+
 ## Current experiment
 
 Use the [build instructions](../README.md#build) and the

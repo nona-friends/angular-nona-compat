@@ -100,7 +100,7 @@ wait "$filter"
 test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
 if [[ $phase == form ]]; then
-  echo 'PASS Bitwarden device and Authenticator forms on GTK X11 with normal shutdown' | tee -a /receipts/x11.log
+  echo 'PASS Bitwarden device, Authenticator and export forms on GTK X11 with normal shutdown' | tee -a /receipts/x11.log
   exit 0
 fi
 test -s "$profile"

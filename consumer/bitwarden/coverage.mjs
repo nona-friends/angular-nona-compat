@@ -103,10 +103,11 @@ function scenarioMap() {
     'tools.export': partial(
       'Export supported personal records to password-protected JSON with count and identity checks.',
       'Other formats, organization exports, archive status and the three item types omitted by the SDK.',
-      [vault('  exportBackup('), source('profile.ts', 'async exportEncrypted('),
+      [vault('  exportBackup('), source('export-dialog.ts', 'readonly dialog = ExportDesktopComponent'),
+        source('export-form.ts', 'export class ExportComponent'), source('profile.ts', 'async exportEncrypted('),
         source('protected-export.ts', 'export function verifyContents(')],
-      [profile("await ui.click('Save export')"), destination("await click('Save export')")],
-      [gtk('click("Save export")')]),
+      [profile("await ui.click('Export')"), destination("await dispatch('password', 'Confirm file password', 'activate'")],
+      [gtk('click("Export")')]),
     'import.csv': partial(
       'Preview and append synthetic CSV data or restore five types from an encrypted SDK export.',
       'Other formats and KDF settings, vendor integrations, production servers and route-specific validation.',

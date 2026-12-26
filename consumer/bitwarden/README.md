@@ -65,14 +65,17 @@ cp out/21/probe out/bitwarden/desktop
 
 The one-step `npm run build:bitwarden -- out/upstream --elf` path uses
 the published self-hosted compiler with a 900 second timeout. The
-[standalone SDK check](sdk/COMPILER.md) timed out on that path. Neither
-build path is verified for a complete Desktop ELF with the SDK yet.
+[standalone SDK check](sdk/COMPILER.md) timed out on that path.
+The source compiler built the SDK probe and Desktop at an earlier
+[revision](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942).
+See [the report](../../REPORT.md) for the separate execution results.
 
-### Checking just the sign-in forms
+### Checking the sign-in and export forms
 
 The separate `forms` job builds the [input test](form-host.ts) with the
 same installed package, original anonymous layout, device verification
-template and Authenticator component. Its lockfile excludes the SDK.
+template, Authenticator component and original Desktop export dialog.
+Its lockfile excludes the SDK.
 Run these commands from the repository root with the pinned client checkout
 above. Use Node 22.22.3 for the AOT step and a Linux x86-64 host for GTK.
 
@@ -88,9 +91,11 @@ docker run --rm -v "$PWD/out/bitwarden-form/probe:/native:ro" \
 ```
 
 This checks masked GTK input, validation, replacement, Enter, a button
-submission and normal shutdown on X11. The test host accepts two fixed
-synthetic values without starting a session. Only the full Desktop
-scenario exercises the SDK, HTTP requests, unlock and sync together.
+submission, dialog cancellation, reopening and normal shutdown on X11.
+The test host accepts fixed synthetic values without starting a session.
+Its export callback returns a test receipt without writing a file. Only
+the full Desktop scenario exercises the SDK, HTTP requests, unlock and
+sync together.
 
 ### Isolated server
 
@@ -380,6 +385,23 @@ On the isolated server this reads the last complete synchronized snapshot.
 It requires the test account password first. Selecting a shared folder
 does not include team records. The export includes all personal folders
 and ignores the current search. Sync after any interrupted write.
+
+The selectorless [Desktop dialog](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/tools/export/export-desktop.component.ts)
+and its [template](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/tools/export/export-desktop.component.html)
+run through Angular's `NgComponentOutlet`. A dedicated vault screen hosts
+the title, content and footer in the current window. The native
+[`tools-export` form](src/export-form.ts) accepts only password-protected
+personal JSON. Type the separate **File password** twice (12 to 1023
+Unicode code points), then press Enter or choose **Export**. A full
+1024-character GTK input could be truncated, so the form rejects it.
+The footer button
+targets the form by ID. Cancel removes the draft. A successful write
+closes the dialog through its original success handler and shows the
+filename. The profile check happens at dialog entry. A failed write or
+withdrawn consent during a write returns to the list and a new attempt
+requires a fresh profile check. There is no organization export or
+attachment download.
+
 The [pinned SDK serializer](https://github.com/bitwarden/sdk-internal/blob/e5d44db24d3a9f49ada86a60b374036a38903b76/crates/bitwarden-exporters/src/json.rs)
 supports logins, secure notes, cards, identities and SSH keys. It omits
 archive status. Trash is excluded. Bank accounts, passports and driver's

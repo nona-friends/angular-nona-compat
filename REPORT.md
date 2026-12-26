@@ -54,9 +54,21 @@ The revised probe passed its eight ordered status checks in the Node
 `node consumer/bitwarden/sdk/build.mjs out/sdk-source/sdk.tgz` measured
 31827546 bytes with SHA-256
 `93b86aaf6da308d4c077690c7e27aaa4b54213f12fe1e835603898fde2711a22`.
-The build and control exited 0. The SDK still needs Linux compiler and
-runtime receipts. The hosted job now compares the entire ELF output
+The build and control exited 0. This eight-marker version still needs
+Linux receipts. The hosted job now compares the entire ELF output
 to the control log and records the container exit separately.
+
+The earlier **five-marker SDK probe passed as a Linux ELF** in
+[job 160673613852](https://github.com/nona-friends/angular-nona-compat/actions/runs/51967205942/job/160673613852)
+on PR head `ddf911c1197097ec9d4ad9c11b9f35694cede45f`. The Nona 0.38.0
+source compiler running on Node 26.9.0 took 870.38 seconds and reached
+10414788 KiB peak RSS. The same input hash had timed out with the
+published CLI. The statically linked x86-64 ELF ran in Ubuntu 24.04 with
+networking disabled and neither Node nor npm installed. It initialized
+the SDK, created a client, refreshed memory views after growth, generated
+a password of the requested length and closed. See the
+[hashes and scope](consumer/bitwarden/sdk/COMPILER.md#first-successful-linux-sdk-probe).
+This run did not exercise a profile, network session or GUI.
 
 On Windows the Nona 0.38.0 source compiler and its instrumented copy
 produced identical x86-64 ELF files for a small script and for an
@@ -207,7 +219,7 @@ to verify physical focus, clipping, search position and scroll recovery.
 
 ## Isolated Desktop forms
 
-The [form-only build](consumer/bitwarden/README.md#checking-just-the-sign-in-forms)
+The [form-only build](consumer/bitwarden/README.md#checking-the-sign-in-and-export-forms)
 used the installed Angular 21.2.27 consumer on Windows without installing
 the SDK. Its [VM check](consumer/bitwarden/form.test.mjs) passed without
 DOM, network or WebAssembly globals. It observed widget creation and
@@ -222,6 +234,8 @@ reported `platform-browser: absent`.
 | Linux x86-64 ELF at 6c864f7 | 36642816 | `1f556067642dd113c0e8a399f71b78ad1e7feeda2779f8f0cff02e6c585610a9` |
 | AOT input with native layout widths | 761269 | `b20c1eaabf43f6c95475fc26413f98fad01e1f3a95f6d68275afcb69aa593aa2` |
 | Linux x86-64 ELF with native layout widths | 36651008 | `3b3d68536d87408cfb60ba8f6c9914c8b7bb694867ee26688f90233be6f547cc` |
+| AOT input including the export dialog | 785162 | `bbb307f75984b2c60b82d4d0c63ca8e13e8093b0225b78050431cde49d34f241` |
+| Linux x86-64 ELF including the export dialog | 37007360 | `df50f811393d3b3e89dd657484bbea29a48fcca3673118ac8998f6909818a982` |
 
 The same Nona 0.38.0 source compiler cross-built the ELF. Only the
 header has been checked on Windows. A separate Windows check wrapped
@@ -230,6 +244,41 @@ the AOT input with the [test window](test-gui.mjs) in place of
 both passed validation, replacement, Enter, button submission, listener
 cleanup and shutdown. This local wrapper is separate from the committed
 GTK entry point. Linux GTK execution remains pending.
+
+The three-form build adds the pinned Desktop export dialog and its
+external footer button. The Node VM checked the Unicode limits, disabled
+state, cancel, reopen and Enter. The separate Windows PE also executed
+the cancellation, draft cleanup, reopening and submission sequence.
+The host returned one synthetic receipt and wrote no file.
+
+The [separate package consumer](consumer.test.mjs) installed the archive
+and exercised external submit buttons on Angular 18.2.14, 19.2.25,
+20.3.36, 21.2.27 and 22.3.3 on Windows. All five passed disabled Enter,
+click cancellation, explicit submitter identity and changing the target
+between two forms. The Angular 21 logical renderer also passed removal,
+reordering, duplicates, cross-window rejection and replacement during a
+click. These are AOT and logical event tests.
+
+## Desktop export dialog
+
+The [pinned TypeScript and HTML](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/tools/export)
+compiled unchanged with the installed Angular 21.2.27 package. The
+native form handles password-protected personal JSON only. Each new
+dialog requires a profile password. File passwords use a separate
+confirmation pair. Attachment handling and organization exports remain
+outside this implementation.
+
+The targeted Windows profile check first exposed one storage call after
+revoking partial export consent while encryption was pending. Rechecking
+consent and the dialog lifetime before writing brought that count to
+zero. The test uses a deferred promise and an intercepted writer. A
+simulated write error returned to the list and required a new profile
+check. Cancellation, rejected mismatches and a real SDK export through the
+external button passed. In a separate isolated V2 session Enter exported
+personal records while a shared folder was selected. Reimport preserved
+personal folder assignments without copying team records. These focused
+tests used an in-memory file boundary and a test window. They provide
+no new Linux file or GTK evidence.
 
 ## Desktop account checks on Windows
 

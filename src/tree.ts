@@ -166,14 +166,11 @@ export class TreeNode extends NativeEventTarget {
   submitNative: ((submitter: TreeNode | null) => void) | null = null;
   requestSubmit(submitter: TreeNode | null = null) {
     if (this.name !== 'form') return unsupported('requestSubmit on ' + this.name);
-    if (submitter !== null) {
-      if (!(submitter instanceof TreeNode) || !isSubmitter(submitter)) {
-        throw new TypeError('requestSubmit expects a submit button');
-      }
-      if (submitter.closest('form') !== this) throw Error('Submit button belongs to a different form');
+    if (submitter !== null && (!(submitter instanceof TreeNode) || !isSubmitter(submitter))) {
+      throw new TypeError('requestSubmit expects a submit button');
     }
-    if (this.isConnected && !this.hiddenInTree && !this.disabled && !submitter?.disabled && !submitter?.hiddenInTree) {
-      this.submitNative?.(submitter);
+    if (!submitIfOwned(this, submitter)) {
+      throw Error('Submit button belongs to a different form');
     }
   }
   setCustomValidity(message: string) { this.properties.set('validationMessage', message); }
@@ -184,8 +181,46 @@ export function fieldType(node: TreeNode) {
 }
 
 export function isSubmitter(node: TreeNode) {
-  if (node.name === 'button') return fieldType(node) !== 'button' && fieldType(node) !== 'reset';
-  return ['input', 'n-input', 'n-button'].includes(node.name) && fieldType(node) === 'submit';
+  if (node.name === 'button') {
+    const type = fieldType(node);
+    return type !== 'button' && type !== 'reset';
+  }
+  return (node.name === 'input' || node.name === 'n-input' || node.name === 'n-button') && fieldType(node) === 'submit';
+}
+
+// Resolve only on activation, never once per button per rendered frame. An
+// explicit form attribute overrides ancestry even when it is empty or stale.
+export function submitOwner(button: TreeNode): TreeNode | null {
+  const doc = button.ownerDocument;
+  if (!doc || !button.isConnected || !isSubmitter(button)) return null;
+  const id = button.getAttribute('form');
+  if (id === null) {
+    const form = button.closest('form');
+    return form?.ownerDocument === doc ? form : null;
+  }
+  if (!id) return null;
+  let match: TreeNode | null = null;
+  // A hidden duplicate or an unrelated element with the same id is ambiguous too.
+  const unique = (node: TreeNode): boolean => {
+    if (node.kind !== 'element' || node.ownerDocument !== doc) return true;
+    if (node.id === id) {
+      if (match || node.name !== 'form') return false;
+      match = node;
+    }
+    for (const child of node.children) if (!unique(child)) return false;
+    return true;
+  };
+  return unique(doc.body) ? match : null;
+}
+
+// Return false only for an invalid owner. A click handler can replace the
+// form synchronously, whereas an explicit requestSubmit must report misuse.
+export function submitIfOwned(form: TreeNode, submitter: TreeNode | null): boolean {
+  if (submitter && submitOwner(submitter) !== form) return false;
+  if (form.isConnected && !form.hiddenInTree && !form.disabled && !submitter?.disabled && !submitter?.hiddenInTree) {
+    form.submitNative?.(submitter);
+  }
+  return true;
 }
 
 function unsupported(operation: string): never {

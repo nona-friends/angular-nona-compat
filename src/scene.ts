@@ -1,4 +1,4 @@
-import { fieldType, isSubmitter, type TreeNode, type TreeRenderer } from './tree.js';
+import { fieldType, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
 const trackSize = 10; // Nona 0.38 scrollBars() paints inside the viewport.
@@ -255,35 +255,51 @@ export class Scene {
     const y = offset(view.scrollY, box.y - origin.y, box.height, Math.max(0, height), view.maxScrollY);
     if (x !== view.scrollX || y !== view.scrollY) root.scrollTo(x, y);
   }
-  private activateButton(node: TreeNode) {
-    if (this.closed || !node.isConnected || node.hiddenInTree || node.disabled) return;
+  private activateButton(node: TreeNode, expected?: TreeNode) {
+    if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected || node.hiddenInTree || node.disabled) return;
+    const form = submitOwner(node);
+    if (expected && form !== expected) return;
+    const active = form && !form.hiddenInTree && !form.disabled ? form : null;
     const click = this.renderer.dispatch(node, 'click');
-    const form = node.closest('form');
-    if (!this.closed && !click.defaultPrevented && form && form.isConnected && !node.disabled && isSubmitter(node)) {
-      form.requestSubmit(node);
-    }
+    if (!this.closed && !click.defaultPrevented && active) submitIfOwned(active, node);
     this.request();
   }
   private activateEntry(node: TreeNode) {
-    if (this.closed || !node.isConnected || node.disabled || node.readOnly) return;
+    if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected ||
+        node.hiddenInTree || node.disabled || node.readOnly) return;
     const form = node.closest('form');
-    if (!form) return;
-    // Implicit submission activates the form's first submitter, including its click listeners.
-    let submitter: TreeNode | null = null;
-    let fields = 0;
-    const visit = (parent: TreeNode) => {
+    if (!form || form.ownerDocument !== this.renderer.document || form.disabled) return;
+    // Only forms with an id can have external submitters. Walk in tree order
+    // once, checking uniqueness only for the chosen button in activateButton.
+    const id = form.id;
+    let fields = 0, hasSubmitter = false;
+    const visit = (parent: TreeNode, inside: boolean, hidden: boolean): TreeNode | null => {
       for (const child of parent.children) {
-        if (child.name === 'form' || child.ownHidden) continue;
-        if (isSubmitter(child)) { submitter = child; return; }
-        const kind = this.live.get(child)?.kind;
-        if (kind === 'entry' || kind === 'password') fields++;
-        visit(child);
-        if (submitter) return;
+        if (child.kind !== 'element' || child.ownerDocument !== this.renderer.document) continue;
+        const local = child.name === 'form' ? child === form : inside;
+        const invisible = hidden || child.ownHidden;
+        if (isSubmitter(child)) {
+          const target = child.getAttribute('form');
+          if (target === null ? local : id && target === id) {
+            hasSubmitter = true;
+            // A hidden button yields to the next visible one. A disabled
+            // default button blocks Enter, including the single-field fallback.
+            if (!invisible) return child;
+          }
+        }
+        if (local && !invisible) {
+          const kind = this.live.get(child)?.kind;
+          if (kind === 'entry' || kind === 'password') fields++;
+        }
+        const found = visit(child, local, invisible);
+        if (found) return found;
       }
+      return null;
     };
-    visit(form);
-    if (submitter) this.activateButton(submitter);
-    else if (fields === 1) {
+    const root = id ? this.renderer.host : form;
+    const submitter = visit(root, root === form, false);
+    if (submitter) this.activateButton(submitter, form);
+    else if (!hasSubmitter && fields === 1) {
       form.requestSubmit();
       this.request();
     }
