@@ -1,0 +1,284 @@
+name: Desktop vault consumer
+on:
+  pull_request:
+    paths:
+      - 'consumer/bitwarden/**'
+      - 'src/**'
+      - 'consumer-cli.mjs'
+      - 'test-gui.mjs'
+      - 'tsconfig.base.json'
+      - 'ci/bitwarden-desktop.*'
+      - 'ci/bitwarden-driver.test.py'
+      - 'ci/bitwarden_desktop_fields.py'
+      - 'ci/bitwarden-hint.test.py'
+      - 'ci/bitwarden-authenticator.test.py'
+      - 'ci/bitwarden-device.test.py'
+      - 'ci/bitwarden-transport.*'
+      - 'ci/bitwarden-revision.test.py'
+      - 'ci/bitwarden-my-items.test.py'
+      - 'ci/bitwarden-send.test.py'
+      - 'ci/bitwarden_send_access.py'
+      - 'ci/bitwarden_desktop_remote.py'
+      - 'ci/build-elf.sh'
+      - 'matrix/21/**'
+      - 'package.json'
+      - '.github/workflows/bitwarden.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+# Keep the running diagnostic and only the latest subsequent revision of a PR.
+# Manual runs have independent groups.
+concurrency:
+  group: desktop-vault-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Check the Desktop transport in a network-isolated Ubuntu ELF
+        run: bash ci/bitwarden-transport.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transport-receipts
+          path: out/transport/receipts/
+  forms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/clients
+          ref: 6fdd01bf2bdcee11012e77942ebdff66062b3296
+          path: out/upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Check installed AOT forms without the SDK
+        shell: bash
+        run: |
+          out=out/bitwarden-form
+          mkdir -p "$out/receipts"
+          npm run build:bitwarden -- out/upstream --form-only
+          jq -e '.packages | has("node_modules/@bitwarden/sdk-internal") | not' "$out/consumer-lock.json"
+          node consumer/bitwarden/form.test.mjs | tee "$out/receipts/control.log"
+          cp "$out/form.js" "$out/probe.js"
+          sha256sum "$out/probe.js" > "$out/receipts/input.sha256"
+      - name: Exercise the same four forms on GTK X11
+        shell: bash
+        run: |
+          bash ci/build-elf.sh bitwarden-form
+          docker run --rm -v "$PWD/out/bitwarden-form/probe:/native:ro" \
+            -v "$PWD/ci:/ci:ro" -v "$PWD/out/bitwarden-form/receipts:/receipts" \
+            ubuntu:24.04 bash /ci/bitwarden-desktop.sh --check-form
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-form-receipts
+          path: |
+            out/bitwarden-form/SHA256SUMS
+            out/bitwarden-form/file.txt
+            out/bitwarden-form/consumer-lock.json
+            out/bitwarden-form/upstream.json
+            out/bitwarden-form/receipts/
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Test the official SDK JS fallback without WebAssembly or browser globals
+        run: |
+          npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
+          mkdir -p out
+          curl -fsSL --retry 3 -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
+          node consumer/bitwarden/sdk/build.mjs
+      - uses: actions/checkout@v4
+        with:
+          repository: nona-friends/nona
+          ref: 3a785121c27273241c9b92d2efe42c8dbde96958
+          path: out/nona-v038
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.9.0
+      - name: Trace the compiler phases for the same SDK probe
+        run: bash ci/bitwarden-desktop.build.sh sdk-probe out/nona-v038
+      - name: Run the SDK in Ubuntu without Node
+        run: |
+          cd out/sdk-probe
+          status=0
+          docker run --rm --network none -v "$PWD/probe:/probe:ro" ubuntu:24.04 \
+            bash -ec 'if command -v node || command -v npm; then exit 1; fi; timeout 60 /probe' | tee sdk.log || status=$?
+          printf 'run_exit=%s\n' "$status" | tee receipts/runtime-exit.txt
+          test "$status" = 0
+          cmp control.log sdk.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-probe-receipts
+          if-no-files-found: ignore
+          path: |
+            out/sdk-probe/SHA256SUMS
+            out/sdk-probe/file.txt
+            out/sdk-probe/control.log
+            out/sdk-probe/sdk.log
+            out/sdk-probe/receipts/
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/clients
+          ref: 6fdd01bf2bdcee11012e77942ebdff66062b3296
+          path: out/upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Verify Desktop sources and record declared routes
+        run: |
+          mkdir -p out/bitwarden/receipts
+          python3 -B ci/bitwarden-driver.test.py
+          node consumer/bitwarden/inventory.mjs out/upstream > out/bitwarden/receipts/inventory.json
+      - name: Compile and test the installed consumer before ELF compilation
+        shell: bash
+        run: |
+          npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
+          npm run build:bitwarden -- out/upstream
+          npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
+          npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          npm run test:profiles -- --change-password | tee out/bitwarden/receipts/change-password.log
+          python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
+          python3 ci/bitwarden-authenticator.test.py 2>&1 | tee out/bitwarden/receipts/authenticator-fixture.log
+          python3 ci/bitwarden-device.test.py 2>&1 | tee out/bitwarden/receipts/device-fixture.log
+          python3 ci/bitwarden-revision.test.py 2>&1 | tee out/bitwarden/receipts/revision.log
+          python3 -B ci/bitwarden-my-items.test.py 2>&1 | tee out/bitwarden/receipts/my-items-fixture.log
+          python3 ci/bitwarden-send.test.py 2>&1 | tee out/bitwarden/receipts/send-access.log
+          node consumer/bitwarden/environment.test.mjs | tee out/bitwarden/receipts/environments.log
+          npm run test:server -- --registration-recovery | tee out/bitwarden/receipts/registration-recovery.log
+          node consumer/bitwarden/sdk/http.test.mjs | tee out/bitwarden/receipts/http.log
+          npm run test:server -- --authenticator | tee out/bitwarden/receipts/authenticator.log
+          npm run test:server -- --authenticator --close-after-submit | tee out/bitwarden/receipts/authenticator-close.log
+          npm run test:server -- --new-device | tee out/bitwarden/receipts/device.log
+          npm run test:server -- --new-device --authenticator | tee out/bitwarden/receipts/device-authenticator.log
+          npm run test:server -- --new-device --authenticator --switch-challenge | tee out/bitwarden/receipts/switch-challenge.log
+          npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
+          npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
+          npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log
+          npm run test:server -- --my-items | tee out/bitwarden/receipts/my-items.log
+          npm run test:server -- --send-link | tee out/bitwarden/receipts/send-link.log
+          npm run test:server | tee out/bitwarden/receipts/server.log
+      - uses: actions/checkout@v4
+        with:
+          repository: nona-friends/nona
+          ref: 3a785121c27273241c9b92d2efe42c8dbde96958
+          path: out/nona-v038
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.9.0
+      - name: Compile the tested application with the uninstrumented Nona v0.38.0 compiler
+        run: |
+          mkdir -p out/21
+          cp out/bitwarden/desktop.js out/21/probe.js
+          bash ci/bitwarden-desktop.build.sh 21 out/nona-v038
+          cp out/21/probe out/bitwarden/desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-vault-evidence
+          path: |
+            out/bitwarden/receipts/
+            out/bitwarden/upstream.json
+            out/bitwarden/consumer-lock.json
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/sdk-internal
+          ref: e5d44db24d3a9f49ada86a60b374036a38903b76
+          path: out/sdk-source
+          persist-credentials: false
+      - name: Include corresponding source and notices
+        run: |
+          git archive --prefix=compat/ HEAD > out/bitwarden/source.tar
+          mapfile -t sources < <(jq -r '.modules | keys[]' out/bitwarden/upstream.json)
+          test "${#sources[@]}" -gt 0
+          git -C out/upstream archive --prefix=clients/ HEAD -- LICENSE.txt LICENSE_GPL.txt package-lock.json "${sources[@]}" > out/bitwarden/clients.tar
+          test "$(git -C out/sdk-source rev-parse HEAD)" = "$(cat out/bitwarden/sdk-revision.txt)"
+          git -C out/sdk-source archive --prefix=sdk/ HEAD -- . ':(exclude,glob)**/bitwarden_license/**' > out/bitwarden/sdk.tar
+          tar -tf out/bitwarden/sdk.tar > out/sdk-files
+          grep -qx 'sdk/crates/bitwarden-wasm-internal/Cargo.toml' out/sdk-files
+          if grep -q '/bitwarden_license/' out/sdk-files; then exit 1; fi
+          gzip out/bitwarden/*.tar
+          cd out/bitwarden
+          sha256sum desktop *.tar.gz LICENSE*.txt THIRD_PARTY_NOTICES.md sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build-ubuntu-x64
+          if-no-files-found: error
+          path: |
+            out/bitwarden/desktop
+            out/bitwarden/*.tar.gz
+            out/bitwarden/LICENSE*.txt
+            out/bitwarden/THIRD_PARTY_NOTICES.md
+            out/bitwarden/sdk-revision.txt
+            out/bitwarden/consumer-lock.json
+            out/bitwarden/upstream.json
+            out/bitwarden/SHA256SUMS
+  gtk:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sample, offline, remote]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-ubuntu-x64
+          path: out/native
+      - name: Verify the compiled ELF and its corresponding sources
+        run: |
+          mkdir -p out/receipts
+          cd out/native
+          sha256sum -c SHA256SUMS
+          chmod +x desktop
+      - name: Exercise GTK with native input on X11
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          docker run --rm -v "$PWD/out/native/desktop:/native:ro" \
+            -v "$PWD/ci:/ci:ro" -v "$PWD/out/receipts:/receipts" \
+            ubuntu:24.04 bash /ci/bitwarden-desktop.sh "--$SUITE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-gtk-${{ matrix.suite }}
+          path: out/receipts/
+          if-no-files-found: error

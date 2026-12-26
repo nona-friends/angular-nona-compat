@@ -1,0 +1,405 @@
+<ng-template #copyPicker>
+  @if (copyMenu(); as menu) {
+    <h2>Copy from {{ menu.name | ellipsis:48 }}</h2>
+    @if (screen() === 'edit') { <p>This copies the saved value. Unsaved edits stay in your draft.</p> }
+    <p>Use synthetic data only. Other apps can read the clipboard. Locking and closing do not clear it.</p>
+    <p>Choosing a field allows direct copy actions until this vault locks or the session ends.</p>
+    @for (option of menu.options; track option.field) {
+      <button type="button" (click)="copyField(option.field)">{{ option.label }}</button>
+    }
+  }
+  <button type="button" (click)="cancelCopy()">Cancel</button>
+</ng-template>
+<bit-page (click)="activity()" (input)="activity()" (change)="activity()" (keydown.escape)="escape()">
+  <n-column [padding]="16" [gap]="8">
+    @if (alert() && screen() !== 'receive') { <p>{{ alert() }}</p> }
+    @if (syncWarning()) { <p>{{ syncWarning() }}</p> }
+    @if (interruptedWrite()) {
+      <n-row [gap]="8">
+        <p>The last change failed while the vault was locking. It was not saved.</p>
+        <button (click)="interruptedWrite.set(false)">Dismiss warning</button>
+      </n-row>
+    }
+    @if (switchMenu(); as menu) {
+      <vault-switcher [entries]="menu" [busy]="busy()" (switched)="switchProfile($event)"
+        (forgotten)="forgetProfile($event)" (added)="switchProfile('')" (cancelled)="!busy() && switchMenu.set(null)" />
+    } @else if (screen() === 'start') {
+      <bit-card-content>
+        <h1>Vault workspace</h1>
+        <p>Bitwarden Desktop port · {{ available ? 'Isolated service enabled' : 'Offline preview with sample data' }}</p>
+        <p>Use synthetic values only. The sample session is discarded on close.</p>
+        <button (click)="start()">Start sample session</button>
+        @if (available) {
+          <h2>Isolated server · Synthetic accounts only</h2>
+          @if (environments.length === 2) { <p>Test server · {{ hostname() }}</p> }
+          @if (signupState() === 'unknown') { <p>Registration settings unavailable. You can still sign in.</p> }
+          @if (signupState() === 'disabled') { <p>This test service does not allow another local registration.</p> }
+          <n-row [gap]="8">
+            @if (signupState() === 'enabled') {
+              <button (click)="choose('', 'register')">Register on test server</button>
+            }
+            <button (click)="choose('', 'login')">Sign in to test server</button>
+            <button (click)="openRecipient()">Open Send link</button>
+            <button [disabled]="signupState() === 'checking'" (click)="refreshSignup()">Refresh server settings</button>
+          </n-row>
+        }
+        @if (storage) {
+          <h2>Offline test profiles</h2>
+          @if (recent().length) { <button (click)="openSwitcher()">{{ language.t('switchAccount') }}</button> }
+          <p>{{ storage.persistent ? 'Encrypted in the private test directory.' : 'In memory only. Closing discards all profiles.' }}</p>
+          <button (click)="choose('')">Create test profile</button>
+          @for (name of accounts(); track name) {
+            <button (click)="choose(name)">{{ name }}</button>
+          }
+        }
+      </bit-card-content>
+    } @else if (screen() === 'receive') {
+      <vault-receive-send [busy]="busy()" [received]="receivedSend()" [error]="alert()"
+        (submitted)="receive($event)" (reset)="receivedSend.set(null)" (cancelled)="end()" />
+    } @else if (authPage(); as page) {
+      <vault-auth-layout *vaultRemountOn="page.origin" [page]="page">
+        <ng-container slot="header-actions">
+          @if (recent().length) {
+            <button [disabled]="busy() && !challengeOpen()" (click)="openSwitcher()">{{ language.t('switchAccount') }}</button>
+          }
+        </ng-container>
+        @switch (page.route) {
+          @case (routes.SignUp) {
+            <vault-registration-start [(alias)]="initialAlias" [busy]="busy()" (requested)="beginRegistration($event)" (cancelled)="end()" />
+          }
+          @case (routes.PasswordHint) {
+            <vault-hint [alias]="hintAlias()" (aliasChange)="editHint($event, page.origin)"
+              [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event, page.origin)"
+              (cancelled)="returnToLogin()" />
+          }
+          @case (routes.AuthenticationTimeout) {
+            <vault-timeout [busy]="busy()" (login)="returnToLogin()" />
+          }
+          @case (routes.NewDeviceVerification) {
+            <vault-device [sending]="deviceSending()" [sent]="deviceSent()" (submitted)="completeChallenge($event)"
+              (cancelled)="completeChallenge(null)" (resendRequested)="resendDeviceCode()" />
+          }
+          @case (routes.TwoFactor) {
+            <vault-authenticator [alias]="initialAlias()" (submitted)="completeChallenge($event)"
+              (cancelled)="completeChallenge(null)" />
+          }
+          @default {
+            <fieldset [disabled]="busy()">
+              @if (pinPrompt()) {
+                <vault-pin [alias]="alias()" [setup]="false" [remaining]="pinRemaining()" [busy]="busy()" [expectedLength]="pinLength()"
+                  (submitted)="unlockWithPin($event)" (cancelled)="usePin(false)" />
+              } @else {
+                <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="initialAlias()"
+                  (restarted)="choose('', 'register')"
+                  (hintRequested)="openHint($event, page.origin)" (submitted)="authenticate($event, page.origin)" (cancelled)="end()" />
+                @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
+              }
+            </fieldset>
+          }
+        }
+        <ng-container slot="secondary">
+          @if (page.route === routes.SignUp) {
+            <button type="button" [disabled]="busy()" (click)="registrationLogin(initialAlias())">Already registered? Sign in</button>
+          } @else if (page.route === routes.Login && signupState() === 'enabled') {
+            <button [disabled]="busy()" (click)="choose('', 'register')">Create test account</button>
+          }
+        </ng-container>
+        <ng-container slot="environment-selector">
+          @if (environments.length === 2 && !alias() && (page.route === routes.Login || page.route === routes.PasswordHint)) {
+            <vault-environment [origins]="environments" [current]="page.origin" [busy]="busy()"
+              (selected)="changeEnvironment($event)" />
+          } @else if (page.route === routes.Login || page.route === routes.PasswordHint || (server() && environments.length === 2)) {
+            <p>Fixed test environment · {{ hostname() }}</p>
+          }
+        </ng-container>
+      </vault-auth-layout>
+    } @else {
+      <app-header [title]="desktopTitle()">
+        <ng-container slot="title-prefix">
+          @if (screen() === 'list') {
+            <button type="button" [disabled]="busy()" [attr.aria-expanded]="navigationOpen()"
+              (click)="navigationOpen.set(!navigationOpen())">{{ label(navigationOpen() ? 'Hide navigation' : 'Show navigation') }}</button>
+          }
+        </ng-container>
+        @if (screen() === 'list' && server()) {
+          <button [disabled]="busy()" (click)="sync()">{{ label('syncNow') }}</button>
+        }
+        @if (alias()) {
+          <button (click)="lock()">{{ label('lockVault') }}</button>
+        } @else {
+          <button (click)="end()">{{ label('End session') }}</button>
+        }
+      </app-header>
+      <fieldset [disabled]="busy()" [attr.gap]="8">
+      @switch (screen()) {
+        @case ('list') {
+          <n-row width="fill" [gap]="16">
+            @if (navigationOpen()) {
+              <n-column [width]="language.locale() === 'ru' ? 198 : 172" [padding]="6">
+                <app-side-nav [accountSwitch]="!!alias() && !server()" [busy]="busy()" (switched)="openSwitcher()">
+                  <bit-nav-logo>{{ label('vault') }}</bit-nav-logo>
+                  @for (name of scopes; track name) {
+                    <button [disabled]="scope() === name" (click)="show(name)">{{ scopeLabels()[name] }}</button>
+                  }
+                  @if (server()) { <button (click)="screen.set('send')">{{ label('send') }}</button> }
+                  <button (click)="screen.set('generator')">{{ label('generator') }}</button>
+                  @if (alias() && storage?.persistent) {
+                    <button [disabled]="!canImport()" (click)="openImport()">{{ label('importData') }}</button>
+                    @if (!canImport()) { <p>Manage a shared folder to import.</p> }
+                    <button (click)="openExport()">{{ label('Export vault') }}</button>
+                  }
+                  <button (click)="screen.set('folders')">{{ label('folders') }}</button>
+                  @if (server()) { <button (click)="screen.set('shared')">{{ label('sharedFolders') }}</button> }
+                  <button (click)="screen.set('settings')">{{ label('settings') }}</button>
+                </app-side-nav>
+              </n-column>
+            }
+            <n-column width="fill" [gap]="8">
+              @if (server() && teams().length && scope() !== 'Archive') {
+                <n-row [gap]="8">
+                  <label for="owner-filter">{{ label('vault') }}</label>
+                  <select id="owner-filter" [value]="owner()" (change)="filterOwner($any($event.target).value)">
+                    <option value="">{{ label('allVaults') }}</option>
+                    <option [value]="personal">{{ label('myVault') }}</option>
+                    @for (team of teams(); track team.id) { <option [value]="team.id">{{ team.name }}</option> }
+                  </select>
+                  @if (selectedTeam() && !myItemsId()) {
+                    <label for="shared-filter">{{ label('sharedFolder') }}</label>
+                    <select id="shared-filter" [value]="sharedId()" (change)="filterShared($any($event.target).value)">
+                      <option value="">{{ label(selectedTeam()?.myItemsId ? 'allVaultItems' : 'All shared folders') }}</option>
+                      @for (folder of teamFolders(); track folder.id) {
+                        <option [value]="folder.id">Folder · {{ folder.name }}</option>
+                      }
+                    </select>
+                  }
+                </n-row>
+                @if (selectedTeam()?.myItemsId; as mine) {
+                  <n-row [gap]="8">
+                    @if (myItemsId()) {
+                      <span>{{ language.t('myItemsV2') }} · {{ selectedTeam()?.name }}</span>
+                      <button (click)="filterShared('')">{{ language.t('allVaultItems') }}</button>
+                    } @else {
+                      <button (click)="openShared({organizationId: owner(), collectionId: mine})">{{ language.t('myItemsV2') }}</button>
+                    }
+                  </n-row>
+                }
+                @if (!canCreate()) { <p>{{ chooseOwner() }}</p> }
+              }
+              <n-row [gap]="8">
+                <n-column [width]="language.locale() === 'ru' ? 162 : 120"><label for="search">{{ label('searchVault') }}</label></n-column>
+                <n-column width="fill">
+                  <input #searchInput id="search" type="search" [placeholder]="label('Name or &gt;name:mail')" [value]="query()" (input)="search($any($event.target).value)" />
+                </n-column>
+                <button [disabled]="!query()" (click)="search('')">{{ label('clearSearch') }}</button>
+                <button (click)="descending.set(!descending())">{{ label(descending() ? 'Z to A' : 'A to Z') }}</button>
+              </n-row>
+              @if (searchPlan().error) { <p>{{ searchPlan().error }}</p> }
+              <n-row [gap]="8">
+                <select [attr.aria-label]="label('Filter by type')" (change)="filterType($any($event.target).value)">
+                  <option value="" [selected]="!type()">{{ label('All types') }}</option>
+                  @for (kind of types; track kind) {
+                    <option [value]="kind" [selected]="kind === type()">{{ typeLabels()[kind] }}</option>
+                  }
+                </select>
+                <select [attr.aria-label]="label('Filter by folder')" (change)="selectFolder($any($event.target).value)">
+                  <option value="" [selected]="!folderId()">{{ label('All folders') }}</option>
+                  <option [value]="noFolder" [selected]="folderId() === noFolder">{{ label('No folder') }}</option>
+                  @for (folder of folders(); track folder.id) {
+                    <option [value]="folder.id" [selected]="folder.id === folderId()">{{ folder.name }}</option>
+                  }
+                </select>
+                <button [disabled]="!canCreate()" (click)="screen.set('create')">{{ label('New item') }}</button>
+                @if (!server()) {
+                  <button [disabled]="!results().length" (click)="screen.set('bulk')">{{ label('Bulk actions') }}</button>
+                }
+              </n-row>
+              <h3>{{ scopeLabels()[scope()] }} · {{ language.locale() === 'ru' ? results().length : (results().length | pluralize:'item':'items') }}</h3>
+              <bit-item-group *vaultRemountOn="scope()">
+                @for (item of visible(); track item.id) {
+                  @if (!item.deleted) {
+                    <span>{{ item.reprompt ? label('Protected') + ' · ' : '' }}{{ typeLabels()[item.type] }}{{ teams().length ? ' · ' + (ownerName(item) | ellipsis:32) : '' }}{{ !item.reprompt && prefs().showUsername && item.fields['username'] ? ' · ' + (item.fields['username'] | ellipsis:24) : '' }}</span>
+                  }
+                  <n-row [gap]="6">
+                    @if (item.deleted) {
+                      <span>{{ teams().length ? ownerName(item) + ' · ' : '' }}{{ item.name | ellipsis:32 }}</span>
+                      <button (click)="move(item, {deleted: false})">{{ label('restore') }}</button>
+                      <button (click)="remove(item)">{{ label('Delete forever') }}</button>
+                    } @else {
+                      <button (click)="edit(item)">{{ item.name | ellipsis:20 }}</button>
+                      <button (click)="move(item, {favorite: !item.favorite})">{{ language.t(item.favorite ? 'unfavorite' : 'favorite') }}</button>
+                      @if (!item.organizationId) {
+                        <button (click)="move(item, {archived: !item.archived})">{{ label(item.archived ? 'Unarchive' : 'Archive item') }}</button>
+                      }
+                      @if (server() && (collections().length || managed()) && !item.archived) {
+                        <button (click)="membership(item)">{{ item.organizationId ? 'Assign collections' : 'Share item' }}</button>
+                      }
+                      <button (click)="remove(item)">{{ label('Move to trash') }}</button>
+                      @if (!separateCopyRow(item)) {
+                        <vault-copy-actions [item]="item" [quick]="false" (requested)="beginCopy(item, $event)" />
+                      }
+                    }
+                  </n-row>
+                  @if (!item.deleted && separateCopyRow(item)) {
+                    <vault-copy-actions [item]="item" [quick]="quickCopy()" (requested)="beginCopy(item, $event)" />
+                  }
+                } @empty {
+                  <p>{{ language.t('noMatchingItems') }}.</p>
+                }
+              </bit-item-group>
+              <n-row [gap]="8">
+                <button [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">{{ label('Previous') }}</button>
+                <span>{{ language.locale() === 'ru' ? 'Страница' : 'Page' }} {{ currentPage() + 1 }} {{ language.locale() === 'ru' ? 'из' : 'of' }} {{ pages() }}</span>
+                <button [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">{{ label('next') }}</button>
+              </n-row>
+            </n-column>
+          </n-row>
+        }
+        @case ('shared') {
+          <vault-shared-folders [teams]="teams()" [collections]="collections()" [items]="items()"
+            [selectedTeam]="owner()" [busy]="busy()" (command)="manageShared($event)"
+            (opened)="openShared($event)" (cancelled)="back()" />
+        }
+        @case ('membership') {
+          @if (selected(); as item) {
+            <vault-membership [item]="item" [teams]="teams()" [collections]="collections()" [busy]="busy()"
+              (saved)="assign($event)" (cancelled)="back()" />
+          }
+        }
+        @case ('send') {
+          <vault-send [hidden]="!!displayedLink()" [sends]="sends()" (saved)="changeSend($event)"
+            (linkRequested)="showSendLink($event)" (removed)="changeSend({remove: $event})" (cancelled)="back()" />
+          @if (displayedLink()) {
+            <p>Anyone with this test link can open the Send while access is allowed. Keep it inside the isolated session.</p>
+            <label for="send-link">Test Send link</label>
+            <textarea id="send-link" [readOnly]="true" [value]="displayedLink()"></textarea>
+            <button type="button" (click)="displayedLink.set('')">Hide link</button>
+          }
+        }
+        @case ('generator') {
+          <vault-generator (generated)="generated('password', $event)"
+            (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
+        }
+        @case ('copy') {
+          <ng-container [ngTemplateOutlet]="copyPicker" />
+        }
+        @case ('verify') {
+          <vault-account [alias]="alias()" [reprompt]="true" [busy]="busy()"
+            (submitted)="confirmPassword($event.password)" (cancelled)="back()" />
+        }
+        @case ('import') {
+          @if (server() && preview() && importFormat()) {
+            <vault-destination [busy]="busy()" [teams]="teams()" [collections]="collections()"
+              [items]="preview()!.items" [folders]="preview()!.folders" [alias]="alias()"
+              [defaultOwner]="owner()" [defaultFolder]="sharedId()" [format]="importFormat()!"
+              (confirmed)="importToServer($event)" (previous)="backToFile()" (cancelled)="back()" />
+          } @else {
+            <vault-import [alias]="alias()" [busy]="busy()" [format]="importFormat()" [files]="files()"
+              [remote]="!!server()" [lastFile]="importFile()" [preview]="preview()" [typeLabels]="typeLabels()"
+              (chosen)="selectSource($event)" (csv)="previewImport($event)" (backup)="previewBackup($event)"
+              (confirmed)="importBackup()" (previous)="openImport()" (cancelled)="back()" />
+          }
+        }
+        @case ('export') {
+          @if (server()) {
+            <h2>Export My vault</h2>
+            <p>All personal folders and supported personal items from the last sync. Excludes {{ exportCounts().shared }} shared items, regardless of your current view.</p>
+          }
+          @if (exported()) {
+            <h2>{{ exportCounts().excluded ? 'Partial encrypted export saved' : 'Encrypted export saved' }}</h2>
+            <p>Included {{ exportCounts().included }} · Unsupported {{ exportCounts().excluded }} · Trash excluded</p>
+            <p>{{ exported() }}</p>
+            <button (click)="back()">Back to vault</button>
+          } @else {
+            <p>{{ exportCounts().included }} supported items outside Trash. Archive status will be lost for {{ exportCounts().archived }} items. The file goes to the private test directory.</p>
+            @if (exportCounts().excluded) {
+              <p>Excluded {{ exportCounts().excluded }} items. Bank accounts, passports and driver’s licenses cannot be exported in this format.</p>
+              @if (exportCounts().included) {
+                <input type="checkbox" aria-label="Allow partial export" [checked]="allowPartial()"
+                  (change)="allowPartial.set($any($event.target).checked)" />
+              }
+            }
+            @if (exportCounts().included && (!exportCounts().excluded || allowPartial())) {
+              <vault-export [busy]="busy()" (submitted)="exportBackup($event)"
+                (closed)="$event ? exported.set($event) : back()" />
+            } @else {
+              <button (click)="back()">Cancel</button>
+            }
+          }
+        }
+        @case ('bulk') {
+          <vault-bulk [results]="results()" [folders]="folders()" [trash]="scope() === 'Trash'"
+            [archive]="scope() === 'Archive'" (changed)="applyBulk($event)" (cancelled)="back()" />
+        }
+        @case ('settings') {
+          <vault-settings [prefs]="prefs()" [local]="!!alias() && !server()" [hasPin]="pinRemaining() > 0" [quickCopy]="quickCopy()"
+            (pinAction)="pinSettings($event)" (changePassword)="openPasswordChange()"
+            (saved)="savePreferences($event)" (cancelled)="back()" />
+        }
+        @case ('change-password') {
+          <vault-change-password [busy]="busy()" (submitted)="changePassword($event)" (closed)="closePasswordChange($event)" />
+        }
+        @case ('pin-setup') {
+          <vault-pin [alias]="alias()" [setup]="true" [remaining]="pinRemaining()" [busy]="busy()"
+            (submitted)="setPin($event)" (cancelled)="back()" />
+        }
+        @case ('folders') {
+          <h2>Folders</h2>
+          <p>Removing a folder keeps its items in the vault.</p>
+          <form (submit)="saveFolder()">
+            <n-row [gap]="8">
+              <label for="folder-name">Folder name</label>
+              <input id="folder-name" [value]="folderName()" (input)="folderName.set($any($event.target).value)" />
+              <button type="submit" [disabled]="!canSaveFolder()">{{ editingFolder() ? 'Save folder' : 'Add folder' }}</button>
+            </n-row>
+          </form>
+          @for (folder of folderRows(); track folder.id) {
+            <n-row [gap]="8">
+              <span>{{ folder.name }}</span>
+              <button (click)="editingFolder.set(folder.id); folderName.set(folder.name)">Rename</button>
+              <button (click)="removeFolder(folder.id)">Remove folder</button>
+            </n-row>
+          }
+          <n-row [gap]="8">
+            <button [disabled]="!folderOffset()" (click)="folderOffset.set(folderOffset() - 6)">Previous folders</button>
+            <button [disabled]="folderOffset() + 6 >= folders().length" (click)="folderOffset.set(folderOffset() + 6)">Next folders</button>
+            <button (click)="back()">Back to vault</button>
+          </n-row>
+        }
+        @case ('create') {
+          <h2>Choose item type</h2>
+          @for (kind of types; track kind) {
+            <button (click)="create(kind)">{{ typeLabels()[kind] }}</button>
+          }
+          <button (click)="back()">Cancel</button>
+        }
+        @case ('edit') {
+          @if (selected(); as item) {
+            @if (teams().length) { <p>Owned by {{ ownerName(item) }}</p> }
+            @if (managed() && !item.organizationId) {
+              <p>Transfer this item to an organization before editing.</p>
+              <n-row [gap]="8">
+                @if (!item.archived) { <button (click)="membership(item)">Share item</button> }
+                <button (click)="back()">Back to vault</button>
+              </n-row>
+            }
+            <vault-editor [hidden]="!!copyRequest()" [item]="item" [folders]="folders()" [canReprompt]="!!alias()"
+              [readOnly]="managed() && !item.organizationId" (saved)="save($event)" (cancelled)="back()" />
+            @if (copyRequest()) { <ng-container [ngTemplateOutlet]="copyPicker" /> }
+          }
+        }
+        @case ('confirm') {
+          @if (selected(); as item) {
+            <h2>{{ item.name }}</h2>
+            @if (teams().length) { <p>Owned by {{ ownerName(item) }}</p> }
+            <p>{{ item.deleted ? 'Delete this item permanently?' : 'Move this item to trash?' }}</p>
+            <n-row [gap]="8">
+              <button (click)="confirm(item)">{{ item.deleted ? 'Confirm deletion' : 'Confirm trash' }}</button>
+              <button (click)="back()">Cancel</button>
+            </n-row>
+          }
+        }
+      }
+      </fieldset>
+    }
+  </n-column>
+</bit-page>

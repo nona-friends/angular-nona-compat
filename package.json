@@ -3,7 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": {"test:consumer": "node consumer.test.mjs"},
+  "scripts": {
+    "test:consumer": "node consumer.test.mjs",
+    "build:bitwarden": "node consumer/bitwarden/build.mjs",
+    "test:bitwarden": "node --expose-gc consumer/bitwarden/test.mjs && node consumer/bitwarden/search.test.mjs && node consumer/bitwarden/csv.test.mjs",
+    "test:profiles": "node consumer/bitwarden/profile.test.mjs",
+    "test:server": "node consumer/bitwarden/server.test.mjs"
+  },
   "bin": {"angular-nona-build": "./consumer-cli.mjs"},
   "files": [
     "consumer-cli.mjs", "src/tree.ts", "src/runtime.ts", "src/scene.ts", "src/native.ts",

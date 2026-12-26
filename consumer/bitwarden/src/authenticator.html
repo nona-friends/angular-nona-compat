@@ -1,0 +1,11 @@
+<form (submit)="submit()">
+  <p>Enter the code for {{ alias() }} to finish signing in.</p>
+  <p>Use only a synthetic code from the isolated test server. This device will not be remembered.</p>
+  <label for="authenticator-code">Authenticator code</label>
+  <input #code id="authenticator-code" type="password" (input)="valid.set(validCode(code.value))" />
+  <p>Enter six digits (0–9). You can put one space between the two groups of three.</p>
+  <n-row [gap]="8">
+    <button type="submit" [disabled]="!valid()">Continue sign in</button>
+    <button type="button" (click)="cancel()">Back to sign in</button>
+  </n-row>
+</form>

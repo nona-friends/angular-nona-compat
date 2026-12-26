@@ -1,0 +1,28 @@
+<n-column [gap]="8">
+  <h2>Restore an encrypted JSON backup</h2>
+  <p>Use a personal test backup with synthetic data only. The SDK supports logins, cards, identities, secure notes and SSH keys.</p>
+  @if (preview(); as staged) {
+    <h3>Backup preview</h3>
+    <p>Restore {{ staged.items.length | pluralize:'item':'items' }} and {{ staged.folders.length | pluralize:'folder':'folders' }}?</p>
+    <p>Restoring adds new records. Restoring the same backup again creates duplicates.</p>
+    <p>Archive status is lost. Archived items will appear in the active vault.</p>
+    <button type="button" [disabled]="busy() || (!staged.items.length && !staged.folders.length)"
+      (click)="confirmed.emit()">Confirm restore</button>
+  } @else if (files().length) {
+    <form (submit)="submit()">
+      <label for="backup-file">Backup file</label>
+      <select id="backup-file" [value]="file()" [disabled]="busy()" (change)="select($any($event.target).value)">
+        @for (name of files(); track name) {
+          <option [value]="name">{{ name }}</option>
+        }
+      </select>
+      <label for="backup-password">Export password</label>
+      <input id="backup-password" type="password" [disabled]="busy()" [value]="password()"
+        (input)="password.set($any($event.target).value)" />
+      <button type="submit" [disabled]="!canRequest()">Preview backup</button>
+    </form>
+  } @else {
+    <p>No backup files found. Add an encrypted export to the private test directory and reopen this screen.</p>
+  }
+  <button type="button" [disabled]="busy()" (click)="cancel()">Cancel</button>
+</n-column>

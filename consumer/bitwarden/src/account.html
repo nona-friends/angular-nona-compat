@@ -1,0 +1,37 @@
+<form (submit)="submit()">
+  @if (reprompt()) {
+    <h2>Confirm profile password</h2>
+    <p>Enter the password for {{ alias() }} to continue.</p>
+  } @else if (server()) {
+    <p>{{ alias() || name() || 'alias' }}&#64;example.invalid · Isolated local service. Use a unique test password only.</p>
+  } @else {
+    <p>Test data only. Use a unique test password. No network connection or recovery service.</p>
+  }
+  @if (!alias()) {
+    <label for="alias">Profile alias</label>
+    <input id="alias" placeholder="Lowercase letters, digits, - or _" [value]="name()"
+      [disabled]="server() === 'register'" (input)="name.set($any($event.target).value)" />
+  }
+  <label for="master">Test password</label>
+  <input id="master" type="password" [value]="password()" (input)="password.set($any($event.target).value)" />
+  @if (!alias() && server() !== 'login') {
+    <label for="confirm">Confirm test password</label>
+    <input id="confirm" type="password" [value]="confirmation()" (input)="confirmation.set($any($event.target).value)" />
+    <p>Use at least 12 characters.</p>
+  }
+  @if (server() === 'register') {
+    <input type="checkbox" aria-label="Add synthetic password hint" [checked]="includeHint()"
+      (change)="includeHint.set($any($event.target).checked)" />
+    <p [hidden]="!includeHint()">The fixed hint “{{ hint }}” goes to the test service in plain text.</p>
+    @if (hintMatchesPassword()) { <p>The password must differ from its hint.</p> }
+  }
+  <n-row [gap]="8">
+    <button type="submit" [disabled]="!valid()">{{ server() === 'register' ? 'Register and sign in' : server() === 'login' ? 'Sign in' : reprompt() ? 'Verify password' : alias() ? 'Unlock' : 'Create profile' }}</button>
+    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ reprompt() ? 'Cancel' : 'Back to profiles' }}</button>
+    @if (server() === 'login') {
+      <button type="button" [disabled]="busy()" (click)="requestHint()">Get password hint</button>
+    } @else if (server() === 'register') {
+      <button type="button" [disabled]="busy()" (click)="restarted.emit()">Change registration alias</button>
+    }
+  </n-row>
+</form>

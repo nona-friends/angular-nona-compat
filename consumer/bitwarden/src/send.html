@@ -1,0 +1,124 @@
+<n-column [gap]="8">
+  @if (mode === 'list') {
+    <n-row [gap]="8">
+      <h2>Text Sends</h2>
+      <button type="button" (click)="open()">New text Send</button>
+      <button type="button" (click)="cancelled.emit()">Back to vault</button>
+    </n-row>
+    <span>Test server · Use synthetic text only. Links work only on this isolated service.</span>
+    <n-row [gap]="8">
+      <label for="send-search">Search Sends</label>
+      <input type="search" id="send-search" placeholder="Filter by name" [value]="query()"
+        (input)="search($any($event.target).value)" />
+      <button type="button" [disabled]="!query()" (click)="search('')">Clear filter</button>
+    </n-row>
+    @for (send of visible(); track send.id) {
+      <n-row [gap]="8">
+        <button type="button" (click)="open(send)">{{ send.name }}</button>
+        <span>{{ status(send) }}</span>
+        <span>Views {{ send.accessCount }} / {{ send.maxAccessCount ?? 'Unlimited' }}</span>
+        <span>Deletes {{ send.deletionDate.slice(0, 10) }}</span>
+      </n-row>
+    } @empty {
+      <p>{{ query().trim() ? 'No matching text Sends.' : 'No text Sends yet.' }}</p>
+    }
+    <n-row [gap]="8">
+      <button type="button" [disabled]="currentPage() === 0" (click)="page.set(currentPage() - 1)">Previous</button>
+      <span>Page {{ currentPage() + 1 }} of {{ pages() }}</span>
+      <button type="button" [disabled]="currentPage() + 1 === pages()" (click)="page.set(currentPage() + 1)">Next</button>
+    </n-row>
+  } @else if (mode === 'confirm') {
+    <h2>Delete this Send?</h2>
+    <p>{{ draft.name }} will be permanently deleted. This cannot be undone.</p>
+    <n-row [gap]="8">
+      <button type="button" (click)="confirmRemoval()">Delete permanently</button>
+      <button type="button" (click)="cancelEdit()">Keep Send</button>
+    </n-row>
+  } @else {
+    <n-row [gap]="8">
+      <h2>{{ mode === 'view' ? draft.name : draft.id ? 'Edit text Send' : 'New text Send' }}</h2>
+      <button type="button" [disabled]="!options && !showNotes" (click)="switchTab(false)">Content</button>
+      <button type="button" [disabled]="options" (click)="switchTab(true)">Access options</button>
+      <button type="button" [disabled]="showNotes" (click)="switchTab(false); showNotes = true">Private note</button>
+    </n-row>
+    <span>{{ access() }} · {{ draft.id ? 'Editing keeps the current authentication method.' : 'Synthetic data only. Anyone with the link could read this text.' }}</span>
+    @if (options) {
+      <span>Access count {{ draft.count }} · {{ draft.disabled ? 'Disabled' : 'Enabled' }}</span>
+      @if (draft.id) {
+        <span>Deletes {{ draft.deletion }} · Expires {{ draft.expiration || 'at deletion' }}</span>
+      }
+      @if (mode === 'edit') {
+        <span>{{ draft.id ? 'Leave times blank to keep existing dates. New times start at save.' : 'Use whole hours from now. Leave expiration blank for access until deletion.' }}</span>
+        <n-row [gap]="8">
+          <label for="delete-hours">Delete after (hours)</label>
+          <input type="text" id="delete-hours" [value]="draft.deleteHours" (input)="draft.deleteHours = $any($event.target).value" />
+        </n-row>
+        <n-row [gap]="8">
+          <label for="expire-hours">Expire after (hours)</label>
+          <input type="text" id="expire-hours" [value]="draft.expireHours" [disabled]="draft.clearExpiration"
+            (input)="draft.expireHours = $any($event.target).value" />
+          @if (draft.expiration) {
+            <input type="checkbox" id="clear-expiration" [checked]="draft.clearExpiration"
+              (change)="draft.clearExpiration = $any($event.target).checked; draft.expireHours = ''" />
+            <label for="clear-expiration">Clear expiration</label>
+          }
+        </n-row>
+        <n-row [gap]="8">
+          <label for="send-limit">Maximum access count</label>
+          <input type="text" id="send-limit" placeholder="Unlimited" [value]="draft.limit"
+            (input)="draft.limit = $any($event.target).value" />
+        </n-row>
+        <n-row [gap]="8">
+          <input type="checkbox" aria-label="Disable Send" [checked]="draft.disabled"
+            (change)="draft.disabled = $any($event.target).checked" />
+          <input type="checkbox" aria-label="Hide my email" [checked]="draft.hideEmail"
+            (change)="draft.hideEmail = $any($event.target).checked" />
+        </n-row>
+      } @else {
+        <span>Maximum access count · {{ draft.limit || 'Unlimited' }}</span>
+        <span>Sender email · {{ draft.hideEmail ? 'Hidden' : 'Visible' }}</span>
+      }
+    } @else if (showNotes) {
+      <label for="send-note">Private sender note</label>
+      <textarea id="send-note" [readOnly]="mode === 'view'" [value]="draft.notes"
+        (input)="draft.notes = $any($event.target).value"></textarea>
+    } @else {
+      @if (mode === 'edit') {
+        <n-row [gap]="8">
+          <label for="send-name">Send name</label>
+          <input type="text" id="send-name" [value]="draft.name" (input)="draft.name = $any($event.target).value" />
+        </n-row>
+      }
+      <n-row [gap]="8">
+        @if (mode === 'edit') {
+          <input type="checkbox" aria-label="Hide text by default" [checked]="draft.hidden"
+            (change)="draft.hidden = $any($event.target).checked; showText = !draft.hidden" />
+        } @else {
+          <span>{{ draft.hidden ? 'Hidden by default' : 'Visible by default' }}</span>
+        }
+        <button type="button" (click)="showText = !showText">{{ showText ? 'Hide text' : 'Show text' }}</button>
+      </n-row>
+      @if (showText) {
+        <label for="send-text">Send text</label>
+        <textarea id="send-text" [readOnly]="mode === 'view'" [value]="draft.text"
+          (input)="draft.text = $any($event.target).value"></textarea>
+      } @else {
+        <p>Text hidden. Use Show text to reveal it.</p>
+      }
+    }
+    @if (mode === 'edit') {
+      @if (validation(); as message) { <p>{{ message }}</p> }
+      <n-row [gap]="8">
+        <button type="button" [disabled]="!!validation()" (click)="save()">Save Send</button>
+        <button type="button" (click)="cancelEdit()">Cancel</button>
+      </n-row>
+    } @else {
+      <n-row [gap]="8">
+        <button type="button" (click)="edit()">Edit Send</button>
+        <button type="button" [disabled]="!canShowLink()" (click)="requestLink()">Show test link</button>
+        <button type="button" (click)="mode = 'confirm'">Delete Send</button>
+        <button type="button" (click)="backToList()">Back to Sends</button>
+      </n-row>
+    }
+  }
+</n-column>

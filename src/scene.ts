@@ -1,10 +1,15 @@
-import type { TreeNode, TreeRenderer } from './tree.js';
+import { fieldType, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
+const trackSize = 10; // Nona 0.38 scrollBars() paints inside the viewport.
 export interface NativeElement {
   update(props: Props): void;
   setChildren(children: NativeElement[]): void;
-  on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string}) => void): () => void;
+  on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string; keyval?: number; modifiers?: number}) => void): () => void;
+  readonly bounds?: {x: number; y: number; width: number; height: number} | null;
+  readonly viewport?: {scrollX: number; scrollY: number; viewportWidth: number; viewportHeight: number;
+    maxScrollX: number; maxScrollY: number} | null;
+  scrollTo?(x: number, y: number): void;
   focus?(): void;
   dispose(): void;
 }
@@ -12,6 +17,7 @@ export interface NativeWindow {
   setRoot(root: NativeElement): NativeWindow;
   open(): void;
   focus?(): void;
+  writeClipboardText?(text: string): unknown;
   dispose(): void;
   addShortcut(keyval: number, modifiers: number, callback: () => void): () => void;
 }
@@ -20,117 +26,411 @@ export interface Gui {
   Window: new (options: Props) => NativeWindow;
 }
 interface RecordEntry {
+  kind: string;
+  parent: TreeNode | null;
   widget: NativeElement;
   props: Props;
   children: NativeElement[];
-  off?: () => void;
-  focusOff?: (() => void)[];
+  unsubscribe: (() => void)[];
+  edited?: boolean;
+  optionPage?: { start: number; selected?: TreeNode };
 }
 
-const controls: Record<string, string> = {
-  'native-demo': 'column', 'n-column': 'column', 'n-row': 'row',
-  'n-text': 'text', 'n-button': 'button', 'n-input': 'entry',
-  'ticket-desk': 'column', 'ticket-editor': 'column',
-  'p': 'text', 'button': 'button', 'input': 'entry',
-  'tui-textfield': 'column', 'label': 'text', 'span': 'column', 'select': 'dropdown',
-  'div':'column', 'form':'column', 'tui-island':'column', 'h2':'text', 'tui-notification':'column',
-};
+const containers = new Set([
+  'div', 'form', 'fieldset', 'main', 'header', 'footer', 'nav', 'section', 'article',
+  'aside', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'address', 'figure', 'figcaption',
+]);
+const inline = new Set(['span', 'strong', 'b', 'em', 'i', 'small', 'code', 'kbd', 'mark', 's', 'u', 'time', 'br']);
+const headingSizes = new Map([['h1', 26], ['h2', 22], ['h3', 20], ['h4', 18], ['h5', 16], ['h6', 14]]);
+
+// GDK key symbols, not hardware scan codes. GTK still owns Tab traversal, activation
+// and editing. Observers run after dispatch and cannot cancel GTK's default action.
+const navigationKeys = new Map<number, string>([
+  [0xff08, 'Backspace'], [0xff09, 'Tab'], [0xff89, 'Tab'], [0xfe20, 'Tab'],
+  [0xff0d, 'Enter'], [0xff8d, 'Enter'], [0xff1b, 'Escape'], [0xff50, 'Home'],
+  [0xff51, 'ArrowLeft'], [0xff52, 'ArrowUp'], [0xff53, 'ArrowRight'], [0xff54, 'ArrowDown'],
+  [0xff55, 'PageUp'], [0xff56, 'PageDown'], [0xff57, 'End'], [0xff63, 'Insert'], [0xffff, 'Delete'],
+]);
+
+function navigationKey(kind: string, keyval: number, modifiers: number) {
+  const ctrlKey = !!(modifiers & 4);
+  const altKey = !!(modifiers & 8);
+  const metaKey = !!(modifiers & 0x14000000); // Super or Meta
+  const shiftKey = !!(modifiers & 1) || keyval === 0xfe20;
+  let key = navigationKeys.get(keyval);
+  if (keyval >= 0xffbe && keyval <= 0xffc9) key = 'F' + (keyval - 0xffbd);
+  // Never forward printable password keyvals. Text comes via IME-aware input,
+  // not individual keystrokes (including AltGr combinations).
+  if (!key && kind !== 'password' && keyval >= 32 && keyval <= 126) {
+    const editing = kind === 'entry' || kind === 'textview';
+    if (!editing || ((ctrlKey || metaKey) && !altKey)) key = String.fromCharCode(keyval);
+  }
+  return key ? {key, ctrlKey, altKey, metaKey, shiftKey} : null;
+}
 
 function text(node: TreeNode): string {
-  return node.kind === 'text' ? node.value : node.kind === 'comment' ? '' :
-    node.children.map(text).join('');
+  if (node.ownHidden) return '';
+  if (node.kind === 'text') return node.value;
+  if (node.kind === 'comment') return '';
+  if (node.name === 'br') return '\n';
+  return node.children.map(text).join('');
 }
 function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
 }
-function properties(node: TreeNode, kind: string): Props {
-  if (kind === 'text') return {text: text(node), ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
-    ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
-    width: 'fill', ...(node.name === 'h2' ? {fontSize: 22} : {})};
-  if (kind === 'button') return {text: text(node).trim(), height: 40, width: 160,
-    enabled: !property(node, 'disabled')};
+function layoutWidth(node: TreeNode): number | 'auto' | 'fill' {
+  // Attribute values arrive as text. Property bindings use Nona's native types.
+  const bound = node.properties.has('width');
+  const value = bound ? node.properties.get('width') : node.attributes.get('width');
+  // Updates merge into the retained element, so dropping a binding needs an explicit reset.
+  if (value == null || value === 'auto') return 'auto';
+  if (value === 'fill') return 'fill';
+  const pixels = !bound && typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : value;
+  if (typeof pixels === 'number' && Number.isFinite(pixels) && pixels >= 0 && pixels <= 1048576) return pixels;
+  throw new RangeError(node.name + ' width requires a number from 0 to 1048576 logical pixels, "auto" or "fill"');
+}
+function isInline(node: TreeNode): boolean {
+  return node.kind !== 'element' || node.ownHidden || (inline.has(node.name) && node.children.every(isInline));
+}
+function controlKind(node: TreeNode): string {
+  if (node.kind === 'text') return 'text';
+  if (node.name === 'input' || node.name === 'n-input') {
+    switch (fieldType(node)) {
+      case 'password': return 'password';
+      case 'checkbox': return 'toggle';
+      case 'submit': case 'button': return 'button';
+      case '': case 'text': case 'search': case 'email': case 'url': case 'tel': case 'number': return 'entry';
+      default: throw Error('Unsupported native input type');
+    }
+  }
+  if (node.name === 'textarea') return 'textview';
+  if (node.name === 'button' || node.name === 'n-button') return 'button';
+  if (node.name === 'select') return 'dropdown';
+  if (node.name === 'n-row' || (node.name === 'div' && node.classList.contains('make-row'))) return 'row';
+  if (node.name === 'n-text' || node.name === 'br') return 'text';
+  if (node.name === 'label' || node.name === 'legend' || node.name === 'p' || headingSizes.has(node.name) || inline.has(node.name)) {
+    // A wrapping label or paragraph may own real controls. Never flatten them into their captions.
+    return node.children.every(isInline) ? 'text' : 'column';
+  }
+  if (containers.has(node.name) || node.name.includes('-')) return 'column';
+  throw Error('Unsupported native element ' + node.name);
+}
+
+function labelText(node: TreeNode): string {
+  if (node.ownHidden || ['input', 'n-input', 'textarea', 'select', 'button', 'n-button'].includes(node.name)) return '';
+  return node.kind === 'text' ? node.value : node.children.map(labelText).join('');
+}
+
+interface Labels {
+  explicit: Map<string, string>;
+  references: Map<string, TreeNode>;
+}
+
+function collectLabels(node: TreeNode, labels: Labels) {
+  if (node.ownHidden) return;
+  const id = node.id;
+  if (id && !labels.references.has(id)) labels.references.set(id, node);
+  if (node.name === 'label') {
+    const control = node.properties.get('htmlFor') ?? property(node, 'for');
+    const caption = labelText(node).trim();
+    if (control && caption) labels.explicit.set(String(control), caption);
+  }
+  for (const child of node.children) collectLabels(child, labels);
+}
+
+function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
+  const references = property(node, 'aria-labelledby');
+  if (references) {
+    // Resolve in author-specified order, using only caption text, never editable values.
+    const parts: string[] = [];
+    for (const id of new Set(String(references).trim().split(/\s+/))) {
+      const target = labels.references.get(id);
+      const caption = target && labelText(target).trim();
+      if (caption) parts.push(caption);
+    }
+    if (parts.length) return parts.join(' ');
+  }
+  const parentLabel = node.closest('label');
+  const label = labels.explicit.get(node.id) ?? (parentLabel ? labelText(parentLabel).trim() || undefined : undefined);
+  return String(property(node, 'aria-label') ?? node.properties.get('ariaLabel') ?? label ??
+    property(node, 'placeholder') ?? fallback);
+}
+
+// Nona 0.38 allows 256 native options. For longer lists, leave room for two
+// navigation entries. Their IDs never overlap the logical option indices.
+function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
+  if (node.properties.get('multiple') ?? node.hasAttribute('multiple')) throw Error('Native select does not support multiple');
+  const options = node.optionNodes;
+  const selected = node.selectedIndex;
+  // Keep logical indices stable even as options enter or leave the native list.
+  const enabled = options.flatMap((option, index) => option.ownDisabled || option.ownHidden ? [] : [index]);
+  const size = enabled.length > 256 ? 254 : 256;
+  const page = record?.optionPage;
+  const start = page && page.selected === options[selected] && page.start < enabled.length && size === 254
+    ? page.start : Math.floor(Math.max(0, enabled.indexOf(selected)) / size) * size;
+  if (record && page && start !== page.start) record.optionPage = undefined;
+  const items = enabled.slice(start, start + size).map(index => {
+    const option = options[index];
+    const label = String(property(option, 'label') ?? text(option).trim());
+    if (/[\0\u001e\u001f]/.test(label) || (label.length > 341 && new TextEncoder().encode(label).length > 1024)) {
+      throw Error('Native option labels allow 1024 UTF-8 bytes without NUL or record and unit separators');
+    }
+    return {id: String(index), label};
+  });
+  if (start) items.unshift({id: 'page-' + (start - size), label: '‹ Previous options'});
+  if (start + size < enabled.length) items.push({id: 'page-' + (start + size), label: 'More options ›'});
+  return {items, selectedId: items.some(item => item.id === String(selected)) ? String(selected) : null,
+    accessibleName: accessibleName(node, labels), enabled: !node.disabled, height: 40, width: 'fill'};
+}
+
+function properties(node: TreeNode, kind: string, labels: Labels, record?: RecordEntry): Props {
+  const fontSize = headingSizes.get(node.name);
+  if (kind === 'text') {
+    const caption = text(node);
+    return {text: caption, ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
+      ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
+      width: 'fill', ...(fontSize ? {fontSize, role: 'heading', accessibleName: accessibleName(node, labels, caption)} : {})};
+  }
+  if (kind === 'button') {
+    const caption = node.name === 'input' || node.name === 'n-input' ? node.value : text(node).trim();
+    const name = accessibleName(node, labels, caption);
+    return {text: caption || name, accessibleName: name, height: 40, width: 160, enabled: !node.disabled};
+  }
   if (kind === 'toggle') {
-    const label = String(property(node, 'aria-label') ?? '');
-    const hasVisibleLabel = node.parent?.children.some(child => child.name === 'label');
+    const label = accessibleName(node, labels);
+    const enclosing = node.closest('label');
+    // Some libraries put an unbound visible label next to an aria-labelled
+    // switch. Match its caption so an unrelated label cannot hide this one.
+    const hasVisibleLabel = labels.explicit.has(node.id) || (enclosing && labelText(enclosing).trim()) ||
+      (label && node.parent?.children.some(child => child.name === 'label' &&
+        !property(child, 'for') && !property(child, 'htmlFor') &&
+        labelText(child).trim().replace(/:$/, '') === label.replace(/:$/, '')));
     return {text: hasVisibleLabel ? '' : label, accessibleName: label, checked: node.checked,
-      enabled: !property(node, 'disabled'), height: 40, ...(hasVisibleLabel ? {width: 48} : {})};
+      enabled: !node.disabled, height: 40, width: hasVisibleLabel ? 48 : 'auto'};
   }
-  if (kind === 'dropdown') {
-    const options = node.children.filter(child => child.name === 'option');
-    const items = options.flatMap((option, index) => property(option, 'disabled') !== undefined && property(option, 'disabled') !== false ? [] : [{id: String(index), label: text(option).trim()}]);
-    const chosen = options.findIndex(option => property(option, 'selected') === true || property(option, 'selected') === '');
-    return {items, selectedId: items.some(item => item.id === String(chosen)) ? String(chosen) : null, accessibleName: String(property(node, 'aria-label') ?? ''), enabled: !property(node, 'disabled'), height: 40, width: 'fill'};
-  }
-  if (kind === 'entry') return {text: String(property(node, 'value') ?? ''),
-    accessibleName: String(property(node, 'placeholder') ?? ''), height: 40};
+  if (kind === 'dropdown') return dropdown(node, labels, record);
+  if (kind === 'textview') return {text: node.value,
+    accessibleName: accessibleName(node, labels), enabled: !node.disabled, editable: !node.readOnly,
+    width: 'fill', height: 120, wrap: property(node, 'wrap') !== 'off'};
+  // GTK's single-line entry and password controls expose enabled, but no editable flag.
+  if (kind === 'entry' || kind === 'password') return {text: node.value,
+    accessibleName: accessibleName(node, labels), enabled: !node.disabled && !node.readOnly, height: 40};
   return {gap: Number(property(node, 'gap') ?? (node.name === 'form' ? 10 : 0)), padding: Number(property(node, 'padding') ?? (node.name === 'tui-island' ? 20 : 0)),
-    align: 'stretch'};
+    align: 'stretch', ...(node.name === 'n-column' || node.name === 'n-row' ? {width: layoutWidth(node)} : {})};
 }
 
 export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
+  private scroller?: NativeElement;
   private closed = false;
-  private readonly shortcuts: (() => void)[] = [];
+  private readonly shortcuts = new Set<() => void>();
   readonly window: NativeWindow;
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
-    private readonly request: () => void, onClose: () => void, options: Props) {
+    private readonly request: () => void, onClose: () => void, options: Props,
+    private readonly minContentWidth?: number) {
     this.window = new gui.Window({...options, onEvent(event: {type: string}) {
       if (event.type === 'close') onClose();
     }});
   }
-  private sync(node: TreeNode, seen: Set<TreeNode>): NativeElement {
-    const kind = node === this.renderer.host ? 'column' : node.name === 'div' && node.classList.contains('make-row') ? 'row' :
-      node.kind === 'text' ? 'text' : node.name === 'input' && property(node, 'type') === 'checkbox' ? 'toggle' : controls[node.name];
-    if (!kind) throw Error('Unsupported native element ' + node.name);
-    let visible = node.children.filter(n => n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()));
+  scrollToStart() {
+    const root = this.scroller;
+    if (!root?.scrollTo) return;
+    const view = root.viewport;
+    if (view && (view.scrollX || view.scrollY)) root.scrollTo(0, 0);
+  }
+  private reveal(widget: NativeElement) {
+    const root = this.scroller;
+    if (!root?.scrollTo) return;
+    const view = root.viewport, origin = root.bounds, box = widget.bounds;
+    if (!view || !origin || !box) return;
+    // Nona reports window-relative border boxes after scrolling but before clipping.
+    // The root has no top/left padding. Align an oversized field at its start.
+    const offset = (current: number, start: number, size: number, visible: number, max: number) => {
+      const delta = start < 0 || size > visible ? start : Math.max(0, start + size - visible);
+      return Math.max(0, Math.min(max, current + delta));
+    };
+    const width = view.viewportWidth - (view.maxScrollY ? trackSize : 0);
+    const height = view.viewportHeight - (view.maxScrollX ? trackSize : 0);
+    const x = offset(view.scrollX, box.x - origin.x, box.width, Math.max(0, width), view.maxScrollX);
+    const y = offset(view.scrollY, box.y - origin.y, box.height, Math.max(0, height), view.maxScrollY);
+    if (x !== view.scrollX || y !== view.scrollY) root.scrollTo(x, y);
+  }
+  private activateButton(node: TreeNode, expected?: TreeNode) {
+    if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected || node.hiddenInTree || node.disabled) return;
+    const form = submitOwner(node);
+    if (expected && form !== expected) return;
+    const active = form && !form.hiddenInTree && !form.disabled ? form : null;
+    const click = this.renderer.dispatch(node, 'click');
+    if (!this.closed && !click.defaultPrevented && active) submitIfOwned(active, node);
+    this.request();
+  }
+  private activateEntry(node: TreeNode) {
+    if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected ||
+        node.hiddenInTree || node.disabled || node.readOnly) return;
+    const form = node.closest('form');
+    if (!form || form.ownerDocument !== this.renderer.document || form.disabled) return;
+    // Only forms with an id can have external submitters. Walk in tree order
+    // once, checking uniqueness only for the chosen button in activateButton.
+    const id = form.id;
+    let fields = 0, hasSubmitter = false;
+    const visit = (parent: TreeNode, inside: boolean, hidden: boolean): TreeNode | null => {
+      for (const child of parent.children) {
+        if (child.kind !== 'element' || child.ownerDocument !== this.renderer.document) continue;
+        const local = child.name === 'form' ? child === form : inside;
+        const invisible = hidden || child.ownHidden;
+        if (isSubmitter(child)) {
+          const target = child.getAttribute('form');
+          if (target === null ? local : id && target === id) {
+            hasSubmitter = true;
+            // A hidden button yields to the next visible one. A disabled
+            // default button blocks Enter, including the single-field fallback.
+            if (!invisible) return child;
+          }
+        }
+        if (local && !invisible) {
+          const kind = this.live.get(child)?.kind;
+          if (kind === 'entry' || kind === 'password') fields++;
+        }
+        const found = visit(child, local, invisible);
+        if (found) return found;
+      }
+      return null;
+    };
+    const root = id ? this.renderer.host : form;
+    const submitter = visit(root, root === form, false);
+    if (submitter) this.activateButton(submitter, form);
+    else if (!hasSubmitter && fields === 1) {
+      form.requestSubmit();
+      this.request();
+    }
+  }
+  private release(node: TreeNode, record: RecordEntry) {
+    for (const off of record.unsubscribe) off();
+    record.unsubscribe.length = 0;
+    // A detached Angular view may return. Only drop native caches here.
+    record.props = {};
+    record.children = [];
+    node.focusNative = null;
+    if (this.renderer.document.activeElement === node) this.renderer.document.activeElement = null;
+    this.live.delete(node);
+  }
+  private sync(node: TreeNode, seen: Set<TreeNode>, labels: Labels,
+    replacements: RecordEntry[]): NativeElement {
+    const kind = node === this.renderer.host ? 'column' : controlKind(node);
+    if (node.name === 'input' || node.name === 'n-input') {
+      // A remount must never copy a retained password to an ordinary entry.
+      if (node.nativeInputKind !== null && node.nativeInputKind !== kind) {
+        throw Error('Changing the native input kind requires separate template branches');
+      }
+      node.nativeInputKind = kind;
+    }
+    let entry = this.live.get(node);
+    let reattach = false;
+    if (entry && entry.kind !== kind) {
+      // dispose() destroys the entire native subtree. Detached children keep their window owner.
+      if (entry.children.length) {
+        entry.widget.setChildren([]);
+        reattach = true;
+      }
+      this.release(node, entry);
+      entry.widget.dispose();
+      entry = undefined;
+    }
+    // A hidden bootstrap host keeps only the empty window root. Every other
+    // hidden subtree drops out of the seen set and releases its GTK resources.
+    let visible = node.ownHidden ? [] : node.children.filter(n =>
+      !n.ownHidden && n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()));
     if (node.name === 'tui-textfield') {
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
-    const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen)) : [];
-    const props = properties(node, kind);
-    let entry = this.live.get(node);
+    // A retained widget already has a window owner. Mount its new parent first.
+    if (!entry && visible.some(child => this.live.has(child))) reattach = true;
+    const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels, replacements)) : [];
+    const props: Props = node.ownHidden ? {gap: 0, padding: 0, align: 'stretch'} : properties(node, kind, labels, entry);
+    if (node === this.renderer.host && this.minContentWidth !== undefined) {
+      props.minWidth = children.length ? this.minContentWidth : 0;
+      if (children.length) {
+        // Reserve the overlay tracks in the content. Padding the scroller
+        // would just move the tracks inward with its viewport.
+        const pad = Number(props.padding);
+        const prior = entry?.props.padding;
+        props.padding = Array.isArray(prior) && prior[0] === pad ? prior :
+          [pad, pad + trackSize, pad + trackSize, pad];
+      }
+    }
     if (!entry) {
-      const widget = new this.gui.Element(kind, props, children);
-      const record: RecordEntry = {widget, props, children};
-      if (kind === 'button') record.off = widget.on('activate', () => {
-        if (!this.closed && !property(node, 'disabled')) this.renderer.emit(node, 'click');
-        this.request();
-      });
-      if (kind === 'toggle') record.off = widget.on('change', event => {
-        if (this.closed || property(node, 'disabled')) return;
+      const widget = new this.gui.Element(kind, props, reattach ? [] : children);
+      const record: RecordEntry = {kind, widget, parent: node.parent, props, children, unsubscribe: []};
+      if (reattach && children.length) replacements.push(record);
+      const on = (event: string, callback: Parameters<NativeElement['on']>[1]) =>
+        record.unsubscribe.push(widget.on(event, payload => {
+          // A delayed native event must not mutate a detached or re-created control.
+          if (!this.closed && node.isConnected && !node.hiddenInTree && this.live.get(node) === record) callback(payload);
+        }));
+      if (kind === 'button') on('activate', () => this.activateButton(node));
+      if (kind === 'toggle') on('change', event => {
+        if (this.closed || node.disabled) return;
         node.checked = event.checked;
         record.props.checked = event.checked;
+        this.renderer.emit(node, 'input');
         this.renderer.emit(node, 'change', {target: node});
         this.request();
       });
-      if (kind === 'dropdown') record.off = widget.on('change', event => {
-        if (this.closed || property(node, 'disabled')) return;
+      if (kind === 'dropdown') on('change', event => {
+        if (this.closed || node.disabled) return;
+        const visibleItems = record.props.items as {id: string}[];
+        if (!visibleItems.some(item => item.id === event.selectedId)) return;
+        if (event.selectedId.startsWith('page-')) {
+          record.optionPage = {start: Number(event.selectedId.slice(5)), selected: node.optionNodes[node.selectedIndex]};
+          record.props.selectedId = event.selectedId;
+          this.request();
+          return;
+        }
         const selected = Number(event.selectedId);
-        const options = node.children.filter(child => child.name === 'option');
-        if (!Number.isInteger(selected) || selected < 0 || selected >= options.length || (property(options[selected], 'disabled') !== undefined && property(options[selected], 'disabled') !== false)) return;
-        options.forEach((option, index) => option.properties.set('selected', index === selected));
-
-        node.value = String(property(options[selected], 'value') ?? text(options[selected]));
+        const option = node.optionNodes[selected];
+        if (!option || option.disabled || option.ownHidden) return;
+        record.optionPage = undefined;
+        node.selectOption(selected);
         record.props.selectedId = event.selectedId;
         this.renderer.emit(node, 'input', {target: node});
         this.renderer.emit(node, 'change', {target: node});
         this.request();
       });
-      if (kind === 'entry') record.off = widget.on('input', event => {
-        if (this.closed) return;
+      if (kind === 'entry' || kind === 'password' || kind === 'textview') on('input', event => {
+        if (this.closed || node.disabled || node.readOnly) return;
+        record.edited = true;
         record.props.text = event.text;
         node.value = event.text;
         this.renderer.emit(node, 'input', {target: node});
         this.request();
       });
-      if (['button', 'entry', 'toggle', 'dropdown'].includes(kind)) {
-        node.focusNative = widget.focus ? () => widget.focus!() : null;
-        record.focusOff = [widget.on('focus', () => { this.renderer.focus(node); this.request(); }),
-          widget.on('blur', () => { if (this.renderer.document.activeElement === node) this.renderer.focus(null); this.request(); })];
+      if (kind === 'entry' || kind === 'password') on('activate', () => this.activateEntry(node));
+      if (['button', 'entry', 'password', 'textview', 'toggle', 'dropdown'].includes(kind)) {
+        node.focusNative = widget.focus ? () => {
+          if (this.closed || !node.isConnected || node.disabled || !record.props.enabled) return;
+          this.reveal(widget);
+          widget.focus!();
+        } : null;
+        for (const type of ['keydown', 'keyup']) on(type, event => {
+          if (node.disabled || !record.props.enabled || event.keyval === undefined || !this.renderer.observes(node, type)) return;
+          const detail = navigationKey(kind, event.keyval, event.modifiers ?? 0);
+          if (!detail) return;
+          this.renderer.emit(node, type, detail);
+          this.request();
+        });
+        on('focus', () => { this.reveal(widget); this.renderer.focus(node); this.request(); });
+        on('blur', () => {
+          if (record.edited) {
+            record.edited = false;
+            this.renderer.emit(node, 'change');
+          }
+          if (this.renderer.document.activeElement === node) this.renderer.focus(null);
+          this.request();
+        });
       }
       if (kind === 'text' && node.eventListeners.has('mouseenter')) {
-        record.focusOff = [widget.on('pointerenter', () => { this.renderer.emit(node, 'mouseenter', {target:node}); this.request(); }),
-          widget.on('pointerleave', () => { this.renderer.emit(node, 'mouseleave', {target:node}); this.request(); })];
+        on('pointerenter', () => { this.renderer.emit(node, 'mouseenter'); this.request(); });
+        on('pointerleave', () => { this.renderer.emit(node, 'mouseleave'); this.request(); });
       }
       this.live.set(node, record);
       entry = record;
@@ -141,42 +441,97 @@ export class Scene {
         if (props[key] !== entry.props[key]) patch[key] = props[key];
       }
       if (Object.keys(patch).length) entry.widget.update(patch);
+      if ('text' in patch) entry.edited = false;
       const previousChildren = entry.children;
       if (children.length !== previousChildren.length || children.some((child, i) => child !== previousChildren[i])) {
         entry.widget.setChildren(children);
+        if (this.scroller && node === this.renderer.host && previousChildren.length &&
+            !children.some(child => previousChildren.includes(child))) this.scrollToStart();
       }
       entry.props = props;
+      entry.parent = node.parent;
       entry.children = children;
     }
     seen.add(node);
     return entry.widget;
   }
+  private detachMoves() {
+    // The old parent may be hidden, removed or visited after the destination.
+    // Leave siblings and same-parent reorders in place to preserve their focus.
+    const moves = new Map<RecordEntry, Set<NativeElement>>();
+    for (const [node, record] of this.live) {
+      if (!node.parent || !record.parent || record.parent === node.parent) continue;
+      const from = this.live.get(record.parent);
+      if (!from) continue;
+      const leaving = moves.get(from) ?? new Set<NativeElement>();
+      leaving.add(record.widget);
+      moves.set(from, leaving);
+    }
+    for (const [from, leaving] of moves) {
+      const kept = from.children.filter(child => !leaving.has(child));
+      from.widget.setChildren(kept);
+      from.children = kept;
+    }
+  }
   commit() {
     if (this.closed) return;
+    this.renderer.flushDestroyed();
+    this.detachMoves();
     const seen = new Set<TreeNode>();
-    const root = this.sync(this.renderer.host, seen);
+    const labels: Labels = {explicit: new Map(), references: new Map()};
+    collectLabels(this.renderer.host, labels);
+    const replacements: RecordEntry[] = [];
+    const root = this.sync(this.renderer.host, seen, labels, replacements);
+    // A new container must belong to the same window before it can accept retained children.
+    // sync visits children first, so restore nested replacements in reverse order.
+    for (const record of replacements.reverse()) record.widget.setChildren(record.children);
     for (const [node, record] of this.live) {
       if (seen.has(node)) continue;
-      record.off?.(); record.focusOff?.forEach(off => off()); node.focusNative = null;
+      this.release(node, record);
       record.widget.dispose();
-      this.live.delete(node);
     }
     return root;
   }
   open() {
     const root = this.commit();
     if (!root) throw Error('Scene closed');
-    this.window.setRoot(root).open();
+    if (this.minContentWidth !== undefined) {
+      // Nona measures direct children for overflow. Give the host its natural height.
+      this.scroller = new this.gui.Element('column', {scroll: true, align: 'stretch'}, [root]);
+    }
+    this.window.setRoot(this.scroller ?? root);
+    if (this.scroller && (typeof this.scroller.scrollTo !== 'function' ||
+        !('viewport' in this.scroller) || !('bounds' in this.scroller))) {
+      throw Error('Native scrolling requires Element.scrollTo, viewport and bounds');
+    }
+    this.window.open();
   }
   addShortcut(keyval: number, modifiers: number, callback: () => void) {
-    this.shortcuts.push(this.window.addShortcut(keyval, modifiers, callback));
+    if (this.closed) throw Error('Cannot register a shortcut on a closed window');
+    if (typeof callback !== 'function') throw new TypeError('Shortcut callback must be a function');
+    let active = true;
+    const remove = this.window.addShortcut(keyval, modifiers, () => {
+      if (active && !this.closed) callback();
+    });
+    const off = () => {
+      if (!active) return;
+      active = false;
+      this.shortcuts.delete(off);
+      remove();
+    };
+    this.shortcuts.add(off);
+    return off;
   }
   dispose() {
     if (this.closed) return;
     this.closed = true;
-    for (const off of this.shortcuts) off();
-    for (const [node, record] of this.live) { record.off?.(); record.focusOff?.forEach(off => off()); node.focusNative = null; }
-    this.live.clear();
+    for (const off of Array.from(this.shortcuts)) off();
+    for (const [node, record] of this.live) {
+      if (!this.renderer.host.contains(node)) this.renderer.destroyNode(node);
+      this.release(node, record);
+    }
+    this.renderer.dispose();
+    this.scroller = undefined;
     this.window.dispose();
   }
 }

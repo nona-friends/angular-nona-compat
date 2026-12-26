@@ -1,0 +1,49 @@
+<n-column [gap]="8">
+  <h2>Bulk actions</h2>
+  <p>Selected {{ picked().size }} of {{ results().length }} matching items</p>
+  @if (confirm(); as action) {
+    <p>{{ action === 'erase' ? 'Permanently delete all selected items?' : 'Move all selected items to trash?' }}</p>
+    <n-row [gap]="8">
+      <button (click)="apply(action)">{{ action === 'erase' ? 'Confirm permanent deletion' : 'Confirm move to trash' }}</button>
+      <button (click)="confirm.set(null)">Keep selection</button>
+    </n-row>
+  } @else {
+    <n-row [gap]="8">
+      <button (click)="selectAll()">Select all matches</button>
+      <button (click)="clear()">Clear selection</button>
+    </n-row>
+    @for (item of visible(); track item.id) {
+      <input type="checkbox" [attr.aria-label]="'Select ' + (item.name | ellipsis:48)"
+        [checked]="picked().has(item.id)" (change)="toggle(item.id, $any($event.target).checked)" />
+    }
+    <n-row [gap]="8">
+      <button [disabled]="offset() === 0" (click)="offset.set(offset() - 5)">Previous matches</button>
+      <button [disabled]="offset() + 5 >= results().length" (click)="offset.set(offset() + 5)">Next matches</button>
+    </n-row>
+    @if (picked().size) {
+      @if (trash()) {
+        <n-row [gap]="8">
+          <button (click)="apply('restore')">Restore selected</button>
+          <button (click)="apply('erase')">Delete selected forever</button>
+        </n-row>
+      } @else {
+        <n-row [gap]="8">
+          <button (click)="apply('favorite')">Add to favorites</button>
+          <button (click)="apply('unfavorite')">Remove from favorites</button>
+          <button (click)="apply(archive() ? 'unarchive' : 'archive')">{{ archive() ? 'Unarchive selected' : 'Archive selected' }}</button>
+          <button (click)="apply('trash')">Trash selected</button>
+        </n-row>
+        <n-row [gap]="8">
+          <select aria-label="Destination folder" (change)="folderId.set($any($event.target).value)">
+            <option value="" [selected]="!folderId()">No folder</option>
+            @for (folder of folders(); track folder.id) {
+              <option [value]="folder.id" [selected]="folderId() === folder.id">{{ folder.name }}</option>
+            }
+          </select>
+          <button (click)="apply('move')">Move selected</button>
+        </n-row>
+      }
+    }
+  }
+  <button (click)="cancelled.emit()">Cancel</button>
+</n-column>

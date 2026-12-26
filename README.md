@@ -8,6 +8,184 @@ The first checkpoint builds a normal standalone Angular component with an
 external template, and exercises it through a logical tree. See [SPEC.md](SPEC.md)
 for the acceptance criteria and [REPORT.md](REPORT.md) for verified results.
 
+## Desktop vault consumer
+
+The [Bitwarden Desktop port](consumer/bitwarden/README.md) exercises Angular
+workspace imports, standalone library components, protected and multiline
+entries, and form submission. The pinned Bitwarden SDK handles offline
+profiles and optional V2 sessions with a disposable loopback fixture.
+The new-device screen compiles Bitwarden's original form template with
+Angular Reactive Forms. The native input sends committed text, so the
+component provides `COMPOSITION_BUFFER_MODE` as `false`. This keeps the
+default value accessor independent of browser user-agent detection.
+In that fixture a single synthetic owner can create teams, manage encrypted
+shared folders, transfer a vault item to an organization and import
+records into a selected vault. Personal exports exclude organization records.
+Two instances can exchange a synthetic text Send through the same loopback
+service. The recipient uses the official SDK without signing into the vault.
+Use synthetic values only.
+
+For multi-library consumers, add `--workspace` to the build command.
+The CLI reads `compilerOptions.paths` and `baseUrl` from the source directory's
+`tsconfig.json`. Use relative paths within that directory. The CLI selects
+Bundler resolution for ngc and maps workspace imports to emitted JavaScript
+for esbuild. The remaining compiler options come from the pinned compat row.
+For large generated JavaScript inputs, `--compact` removes whitespace from
+the bundle without enabling identifier or syntax minification.
+
+Pass `--no-platform-browser` to reject runtime imports of
+`@angular/platform-browser`, including subpaths and imports in dependencies.
+The check runs on the emitted JavaScript and the resolved bundle inputs.
+A rejected dependency leaves an existing output file unchanged.
+Type-only imports erased by TypeScript are outside this check. Test
+runtime behavior separately for libraries that access DOM globals.
+The Desktop consumer enables this option for every entry point.
+
+The renderer supports semantic containers, labels, headings, custom component
+hosts and submit events. A disabled `fieldset` disables the controls in it,
+except for its first direct legend. Captions referenced by `aria-labelledby`
+follow the ID order and exclude editable values. Text-only headings expose
+the native heading role. Use separate Angular branches to switch an entry
+between masked and visible states. Single-line readonly fields are disabled.
+Multiline fields use the native text view's editable flag.
+
+To write text from a user action, inject the clipboard provided by
+`openNative` into the component.
+
+```ts
+import { inject } from '@angular/core';
+import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
+
+// Inside the component
+private readonly clipboard = inject(NATIVE_CLIPBOARD);
+copyLabel(label: string) { this.clipboard.writeText(label); }
+```
+
+Each provider delegates to its open Nona window. The system clipboard
+is shared with other applications. Writes before opening or during and
+after teardown throw, as does a missing `Window.writeClipboardText`.
+The API accepts primitive strings up to 1,048,576 UTF-16 code units,
+including the empty string. NUL and unpaired surrogates are rejected.
+There is no read operation, automatic clearing or browser fallback.
+Warn users before copying sensitive text. Clipboard managers can keep it
+after a window closes.
+
+To put a navigation column beside resizable content, use a fixed width
+for the first column and `fill` for the remaining space.
+
+```html
+<n-row width="fill" [gap]="16">
+  <n-column [width]="172" [padding]="6">
+    <button (click)="openSettings()">Settings</button>
+  </n-column>
+  <n-column width="fill">
+    <label for="filter">Search</label>
+    <input id="filter" type="search" />
+  </n-column>
+</n-row>
+```
+
+On `n-row` and `n-column`, the `width` property accepts a finite number
+from 0 through 1,048,576 logical pixels, `auto` or `fill`. A literal
+`width="172"` also works. CSS units and percentages are rejected.
+Set the binding to `null` or `undefined` to restore `auto` on the same
+widget. Ordinary HTML containers keep their existing layout behavior.
+
+For a tall form or a wide desktop view, opt in to Nona's scrollable column.
+Choose a minimum content width in logical pixels. The window can then be
+smaller than the form on either axis.
+
+```ts
+const view = await openNative(gui, App, 'my-app', {
+  title: 'Workspace', width: 800, height: 600, scroll: {minWidth: 720},
+});
+// In the application's page change handler
+view.scrollToStart();
+```
+
+Native wheel input moves the viewport. Focus requests use the last layout
+to bring the control into view. The scene reserves room for Nona's overlay
+tracks and retains the viewport across ordinary binding changes. Replacing
+every direct child of the root resets it. Call `scrollToStart()` when a
+page changes inside a retained component. GTK controls Tab traversal.
+Traversal into fully clipped controls still needs verification on GTK.
+This API requires Nona's element bounds, viewport and scrollTo support.
+
+Use `[hidden]="condition"` to remove a native subtree while retaining
+its Angular instances, bindings and logical form values. The scene releases
+the hidden widgets, focus and event subscriptions. It builds fresh widgets
+from current values when shown again. Global Angular listeners remain
+registered until unsubscription or component teardown. A static `hidden`
+attribute hides an element regardless of its string value. To show it
+using `[attr.hidden]`, bind `null`. Hiding a field does not clear its data.
+Use a separate template branch to change the type of a password field,
+even when the previous widget has already been removed by `[hidden]`.
+
+An Angular template can call `form.requestSubmit()` on a connected
+`<form #form (submit)="...">`. It dispatches a single logical submit
+event with a null submitter. Supplying a submit button from that form
+sets `$event.submitter`. Hidden or disabled buttons, hidden or detached forms and recursive
+submissions are ignored. There is no synthetic click, browser validation,
+navigation or network action. The application handles validation and
+persistence. The same dispatch path handles GTK activation and Enter.
+
+For a separate action bar, use a unique ID in the same native window.
+
+```html
+<form id="details" (submit)="save()">
+  <input aria-label="Name" [value]="name()" (input)="name.set($any($event.target).value)" />
+</form>
+<footer>
+  <button type="submit" form="details" [disabled]="!name()">Save</button>
+</footer>
+```
+
+A submit button's `form` attribute overrides its enclosing form. Bind
+`[attr.form]` to change the target or set it to `null` to restore ancestry.
+An empty, missing or ambiguous target cannot receive a submission.
+Click handlers can cancel activation with `preventDefault()`. Changing
+the owner during a click cancels that submission. Enter in an enclosed
+entry activates the first visible submitter in logical tree order. A
+disabled first choice blocks Enter. Hidden buttons cannot cause an
+implicit submission on their own. External editable inputs and browser
+form serialization are outside this support.
+
+For a single `select`, bind `[value]` or `[selectedIndex]` and read
+`$any($event.target).value` on `(change)`. Direct `option` children can
+come from `@for`. Disabled and hidden choices are omitted. The original
+indices are preserved. An explicitly selected hidden option retains its
+logical value without a visible selection. With more than 256 available
+choices the GTK dropdown shows up to 254 choices plus navigation entries.
+Changing pages preserves the selection without emitting form events.
+Multiple selection is unsupported. Option labels are limited to 1,024
+UTF-8 bytes and cannot contain NUL, record or unit separators.
+Run `npm run test:consumer -- 21` to exercise a 300-choice standalone
+component against a freshly installed package archive.
+
+Use `(keydown.escape)` or `(keyup.control.k)` to observe navigation and
+shortcut keys from focused controls. The event travels through the logical
+tree. Matching includes the modifier keys. Printable keystrokes in password
+widgets stay private. For ordinary entries and text views use `(input)`
+for text, including input method edits. GTK owns Tab traversal and activation.
+These delayed Angular events cannot cancel native editing. To consume a key
+before default handling use the window shortcut API, for example
+`app.addShortcut(102, 4, focusSearch)` for Ctrl+F. The returned function
+unregisters the shortcut. Calling it again is safe, including after the
+window closes. Closing also removes all remaining bindings. For a command
+that applies only to an open editor, register it in an Angular effect.
+
+```ts
+effect(onCleanup => {
+  if (editorOpen()) {
+    onCleanup(app.addShortcut(102, 4, focusSearch));
+  }
+}, { injector: app.app.injector });
+```
+
+Use GDK key values and modifier masks. Nona 0.38 accepts up to 32
+registrations per window. Releasing the binding when a view closes
+restores native handling of that key in other views.
+
 ## Ticket workspace
 
 ### Build from a consumer project
