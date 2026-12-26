@@ -58,7 +58,8 @@ for (const file of ['enums/authentication-status.ts', 'account-switcher/default-
   'account-switcher/account-switcher-entry.type.ts', 'account-switcher/active-account-resolution.type.ts']) {
   modules['libs/common/src/auth/' + file] = 'upstream/common/auth/' + file
 }
-for (const file of ['data/default-passphrase-boundaries.ts', 'data/default-password-boundaries.ts']) {
+for (const file of ['data/default-passphrase-boundaries.ts', 'data/default-password-boundaries.ts',
+  'engine/email-calculator.ts', 'engine/data.ts', 'engine/types.ts']) {
   modules['libs/tools/generator/core/src/' + file] = 'upstream/generator/' + file
 }
 for (const file of ['components/import-source-select/picker-vendor-data.ts', 'models/import-options.ts',
@@ -142,6 +143,14 @@ async function compile() {
       if (text.split(before).length !== 2) throw Error('Unexpected response base class')
       source = '// Modified for strict null checking on 2026-12-26.\n' +
         text.replace(before, 'let otherCasePropertyName: string | null = null;')
+    }
+    if (path === 'libs/tools/generator/core/src/engine/email-calculator.ts') {
+      // The pinned expression has named groups. TypeScript declares groups
+      // optional for all expressions. This assertion disappears during compilation.
+      const text = source.toString('utf8')
+      if (text.split('parsed.groups.').length !== 4) throw Error('Unexpected email parser')
+      source = '// Modified for strict group typing on 2026-12-26.\n' +
+        text.replaceAll('parsed.groups.', 'parsed.groups!.')
     }
     await writeFile(destination, source, { flag: 'wx' })
   }

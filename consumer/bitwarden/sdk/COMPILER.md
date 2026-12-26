@@ -87,7 +87,7 @@ cmp a b
 | Control | Input SHA-256 | Common ELF SHA-256 |
 | --- | --- | --- |
 | Small script | `be5962079dfffad3752fb00d81d19de247a932ec11e8478407521139cf123e7a` | `00967bbd86c4bb21097d08f3a92766f3aad8f16f853a848748aa23245845cce7` |
-| Angular 21.2.27, 769898 bytes | `c30161f552593abca1235982b247b836761172cbe34d22375c98511eb225d87d` | `f19cd3ba8a5a68ef4f3be21a97bf7cbb9d46bf52a11b35acd22120cce1fdecf5` |
+| Angular 21.2.27 at af1128f, 769898 bytes | `c30161f552593abca1235982b247b836761172cbe34d22375c98511eb225d87d` | `f19cd3ba8a5a68ef4f3be21a97bf7cbb9d46bf52a11b35acd22120cce1fdecf5` |
 
 The Angular run wrote two distinct cache entries and reached linking.
 The two ELF files each measured 34045952 bytes after the remount fixes.

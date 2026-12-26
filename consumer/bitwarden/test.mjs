@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseUiLimits } from './ui-limits.test.mjs'
+import { exerciseGeneratorAliases } from './generator-alias.test.mjs'
 
 const { gui, all, close, shortcut, focused } = createTestGui()
 let randomAvailable = true
@@ -133,6 +134,7 @@ try {
   assert.ok(/^[a-z-]+[0-9]{4}$/.test(find('password', 'Generated username').props.text))
   await click('Use username')
   assert.ok(/[0-9]{4}$/.test(find('entry', 'Username').props.text))
+  await exerciseGeneratorAliases({click, input, find})
   await click('Generate password')
   await click('Passphrase')
   await input('Number of words', '2')

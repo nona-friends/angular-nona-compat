@@ -63,17 +63,25 @@ def xdo(*args):
 
 
 def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
-    node = find(name, role)
-    bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-    if bounds.width <= 0 or bounds.height <= 0:
-        raise AssertionError(f"Invalid control bounds for {name}")
-    xdo("mousemove", "--window", window, bounds.x + bounds.width // 2,
-        bounds.y + bounds.height // 2, "click", 1)
+    def center():
+        matches = list(visible(name, role))
+        if len(matches) != 1:
+            return None
+        bounds = matches[0].queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+        if bounds.width <= 0 or bounds.height <= 0:
+            return None
+        width, height = window_size()
+        x, y = bounds.x + bounds.width // 2, bounds.y + bounds.height // 2
+        return (x, y) if 0 <= x < width and 0 <= y < height else None
+
+    point = wait_for(f"unique clickable control {name}", center)
+    xdo("mousemove", "--window", window, *point, "click", 1)
     print("Clicked", name)
 
 
 def wait_text(name, value):
-    if name not in ("Name", "Search vault", "Search sources", "Profile alias", "Shared folder name"):
+    if name not in ("Name", "Search vault", "Search sources", "Search settings",
+                    "Profile alias", "Shared folder name"):
         raise AssertionError("Only synthetic name and search fields may be read")
 
     def matches():
@@ -96,6 +104,71 @@ def paste(name, value):
                    stdout=subprocess.DEVNULL, check=True, timeout=5)
     xdo("key", "ctrl+a", "ctrl+v")
     wait_text(name, value)
+
+
+def window_size():
+    geometry = subprocess.check_output(
+        ["xdotool", "getwindowgeometry", "--shell", window], text=True, timeout=5)
+    fields = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    return int(fields["WIDTH"]), int(fields["HEIGHT"])
+
+
+def wheel_down(anchor, steps):
+    # The vault's outer column has 16 px left padding. Start from a first
+    # column control to account for GTK decorations without guessing their size.
+    # Keep this pointer off textviews, which own their own wheel events.
+    bounds = anchor.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    if bounds.x < 8 or bounds.height <= 0:
+        raise AssertionError("Missing left gutter for scrolling")
+    xdo("mousemove", "--window", window, bounds.x - 8, bounds.y + bounds.height // 2,
+        "click", "--repeat", steps, 5)
+
+
+def check_small_window_scroll():
+    # All five Latin sample names contain this letter, so the page stays full.
+    paste("Search vault", "a")
+    find("Previous", sensitive=False)
+    width, height = window_size()
+
+    def showing(name):
+        return next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False), None) is not None
+
+    def search_visible(*, focused=False):
+        return any(not focused or field.getState().contains(pyatspi.STATE_FOCUSED)
+                   for field in visible("Search vault", pyatspi.ROLE_TEXT))
+
+    try:
+        xdo("windowsize", window, width, 260)
+        wait_for("short window with pagination clipped", lambda:
+                 search_visible() and showing("All items") and not showing("Previous")
+                 and window_size()[1] < height)
+        # Nona moves 48 logical pixels per wheel notch and clamps at the end.
+        wheel_down(find("All items", sensitive=False), 8)
+        wait_for("wheel reveals pagination and clips search", lambda:
+                 showing("Previous") and not search_visible())
+        xdo("key", "ctrl+f")
+        wait_for("Ctrl+F reveals the clipped search control", lambda:
+                 search_visible(focused=True) and not showing("Previous"))
+        wait_text("Search vault", "a")
+        # A page change must expose the new form's first row. Its actions
+        # require another scroll. Never query the contents of editor fields.
+        xdo("key", "ctrl+n")
+        details = find("Details", sensitive=False)
+        wait_for("editor actions clipped", lambda: not showing("Cancel"))
+        wheel_down(details, 8)
+        wait_for("wheel reveals editor actions", lambda:
+                 showing("Cancel") and not showing("Details"))
+        click("Cancel")
+        wait_text("Search vault", "a")
+        xdo("key", "ctrl+f")
+    finally:
+        xdo("windowsize", window, width, height)
+    wait_for("restored full list and search focus", lambda:
+             showing("All items") and showing("Previous") and search_visible(focused=True)
+             and window_size() == (width, height))
+    xdo("key", "Escape")
+    wait_text("Search vault", "")
+    print("Verified X11 wheel scrolling and Ctrl+F search recovery in a small window")
 
 
 def check_filtered(name):
@@ -218,6 +291,7 @@ if phase == "reopen":
 
 find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
 click("Start sample session")
+check_small_window_scroll()
 click("Mail")
 find("Password", pyatspi.ROLE_PASSWORD_TEXT)
 click("Generate password")

@@ -13,7 +13,7 @@ const requests = new Set()
 const allowed = [
   /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
   /^POST \/identity\/accounts\/register\/send-verification-email$/,
-  /^GET \/api\/(?:accounts\/profile|sync\?excludeDomains=true)$/,
+  /^GET \/api\/(?:accounts\/(?:profile|revision-date)|sync\?excludeDomains=true)$/,
   /^GET \/api\/config$/,
   /^POST \/api\/accounts\/password-hint$/,
   /^POST \/api\/(?:sends|ciphers|folders)$/,
@@ -109,6 +109,12 @@ export async function sdkFetch(request) {
     if (response.redirected || (response.url && response.url !== url)) {
       throw Error('Unexpected test response origin or path')
     }
+    // Account revocation must take effect even if the error body never
+    // arrives. Keep ordinary SDK error responses available to the SDK.
+    if (init.accountRead && (response.status === 401 || response.status === 403)) {
+      controller.abort()
+      throw Object.assign(Error('Account unavailable'), {status: response.status})
+    }
     return new SdkResponse(response, await receive(response), url)
   } finally {
     clearTimeout(timeout)
@@ -162,9 +168,13 @@ export async function postPasswordHint(origin, request, signal) {
 export async function readAccount(origin, path, token) {
   if (!origin || origin !== testOrigin() || !token) throw Error('Missing session')
   const result = await sdkFetch(new SdkRequest(origin + '/api/' + path, {
-    method: 'GET', headers: [['authorization', 'Bearer ' + token]],
+    method: 'GET', accountRead: true, headers: [['authorization', 'Bearer ' + token]],
   }))
-  if (result.status !== 200) throw Error('Unable to load test account')
+  if (result.status !== 200) {
+    const error = new Error('Unable to load test account')
+    error.status = result.status
+    throw error
+  }
   return JSON.parse(await result.text())
 }
 

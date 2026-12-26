@@ -37,7 +37,17 @@ def walk(node):
         if child is not None:
             yield from walk(child)
 
-def find(name, role):
+def center(node):
+    b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    if b.width <= 0 or b.height <= 0:
+        return None
+    geometry = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", wid],
+                                       text=True, timeout=5)
+    size = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    x, y = b.x + b.width // 2, b.y + b.height // 2
+    return (str(x), str(y)) if 0 <= x < int(size["WIDTH"]) and 0 <= y < int(size["HEIGHT"]) else None
+
+def find(name, role, *, clickable=False):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         try:
@@ -46,7 +56,8 @@ def find(name, role):
                     continue
                 for node in walk(app):
                     if node.getRole() == role and (name is None or node.name == name) and node.getState().contains(pyatspi.STATE_SHOWING):
-                        return node
+                        if not clickable or center(node):
+                            return node
         except GLib.Error:
             pass  # GTK may replace an accessible while a popup opens.
         time.sleep(.05)
@@ -54,10 +65,9 @@ def find(name, role):
 
 def click(node):
     assert node.getState().contains(pyatspi.STATE_SENSITIVE)
-    b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-    assert b.width > 0 and b.height > 0
-    subprocess.run(["xdotool", "mousemove", "--window", wid, str(b.x + b.width//2),
-                    str(b.y + b.height//2), "click", "1"], check=True, timeout=5)
+    point = center(node)
+    assert point is not None
+    subprocess.run(["xdotool", "mousemove", "--window", wid, *point, "click", "1"], check=True, timeout=5)
 
 find("Второй 0", pyatspi.ROLE_LABEL)
 find("Selected choice-299", pyatspi.ROLE_LABEL)
@@ -94,9 +104,20 @@ find("choice-297", pyatspi.ROLE_LABEL)
 subprocess.run(["xdotool", "key", "Up", "Return"], check=True, timeout=5)
 find("Selected choice-297", pyatspi.ROLE_LABEL)
 find("Второй 1", pyatspi.ROLE_LABEL)
+click(find("Show rows", pyatspi.ROLE_PUSH_BUTTON))
+anchor = center(find("Hide rows", pyatspi.ROLE_PUSH_BUTTON, clickable=True))
+assert anchor is not None
+# Drive the actual root scroll container. The long form stays expanded
+# through the return click so content shrink cannot cause a false pass.
+subprocess.run(["xdotool", "mousemove", "--window", wid, *anchor,
+                "click", "--repeat", "52", "--delay", "25", "5"], check=True, timeout=8)
+click(find("Return to top", pyatspi.ROLE_PUSH_BUTTON, clickable=True))
+find("Второй 2", pyatspi.ROLE_LABEL, clickable=True)
+find("Hide rows", pyatspi.ROLE_PUSH_BUTTON)
+find("Selected choice-297", pyatspi.ROLE_LABEL)
 subprocess.run(["scrot","-o","/receipts/accepted.png"],check=True)
 subprocess.run(["xdotool","key","alt+F4"],check=True)
-print("PASS installed consumer native ELF, AOT template, GTK click, selection and hidden dropdown restore")
+print("PASS installed consumer ELF, GTK selection, hidden restore, native wheel and return to start")
 PY
 wait "$pid"
 grep -Fx 'closed' /receipts/events.log

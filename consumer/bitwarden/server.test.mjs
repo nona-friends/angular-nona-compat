@@ -9,6 +9,7 @@ import { exerciseSends } from './send.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
 import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
+import { exerciseBackgroundSync } from './background-sync.test.mjs'
 import { SdkRequest, sdkFetch, testOrigin } from './sdk/http.js'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
@@ -42,6 +43,9 @@ async function exercise(port) {
   const signupPath = '/identity/accounts/register/send-verification-email'
   const finishPath = '/identity/accounts/register/finish'
   const recovery = process.argv[2] === '--registration-recovery'
+  const background = process.argv[2] === '--background'
+  const fiveMinutes = new Map()
+  let revisionHandler
   const issued = []
   let signupAlias = 'first-test', signupReply, configReply, denyLogin = recovery
   let captureExpiry = false, signupExpiry
@@ -65,6 +69,11 @@ async function exercise(port) {
         signupExpiry = () => fn(...args)
         return signupExpiry
       }
+      if (background && ms === 300_000) {
+        const timer = {}
+        fiveMinutes.set(timer, () => fn(...args))
+        return timer
+      }
       if (!(ms > 3_000_000 && ms <= 3_600_000)) return setTimeout(fn, ms, ...args)
       const handle = {}
       deadlines.set(handle, () => fn(...args))
@@ -75,7 +84,7 @@ async function exercise(port) {
         signupExpiry = undefined
         return
       }
-      if (!deadlines.delete(handle)) clearTimeout(handle)
+      if (!deadlines.delete(handle) && !fiveMinutes.delete(handle)) clearTimeout(handle)
     },
     console: { log(line) { assert.ok(line === 'closed'); closed++ }, error() { assert.fail('Unexpected error log') } },
     process: { platform: process.platform, env: { NONA_BITWARDEN_TEST_PORT: port } },
@@ -94,6 +103,14 @@ async function exercise(port) {
       checkWire(!body.includes(marker) && !body.includes(password))
       const label = init.method + ' ' + path.replace(/[0-9a-f-]{36}/g, ':id')
       calls.push(label)
+      if (path === '/api/accounts/revision-date') {
+        checkWire(init.method === 'GET' && !body && headers.has('authorization') && !headers.has('cookie'))
+        if (revisionHandler) {
+          const handle = revisionHandler
+          revisionHandler = undefined
+          return handle(url, init)
+        }
+      }
       if (path === '/api/config') {
         checkWire(init.method === 'GET' && !body && !headers.has('cookie') && !headers.has('authorization'))
         if (configReply) {
@@ -404,6 +421,11 @@ async function exercise(port) {
     assert.ok(!find('button', 'Bulk actions') && !find('button', 'Export vault'))
     assert.ok(count('POST /identity/accounts/register/finish') === 1 && count('GET /api/sync') === 1)
     console.log('PASS SDK V2 registration, password login, unlock and empty sync')
+    if (background) {
+      await exerciseBackgroundSync({vault, client, fiveMinutes, click, enter, activate, item, count,
+        find, locked, signIn, password, onRevision: handler => { revisionHandler = handler }})
+      return
+    }
     if (process.argv[2] === '--registration' || recovery) {
       await click('Lock vault')
       locked()
@@ -578,6 +600,7 @@ async function exercise(port) {
   } finally {
     close()
     assert.equal(closed, 1)
+    assert.equal(fiveMinutes.size, 0)
     assert.ok(wireOk, 'Registration protocol check failed')
   }
 }

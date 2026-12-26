@@ -37,12 +37,17 @@ class Native {}
 class App {
   count = signal(0);
   concealed = signal(false);
+  expanded = signal(false);
+  rows = Array.from({length: 24}, (_, index) => index + 1);
+  returnToTop: () => void = () => {};
   selected = signal('choice-299');
   choices = signal(Array.from({length: 300}, (_, index) => 'choice-' + index));
   add() { this.count.update(value => value + 1); }
   ngOnDestroy() { console.log('closed'); }
 }
-void openNative(process.getBuiltinModule('nona:gui'), App, 'consumer-app').then(app => {
+void openNative(process.getBuiltinModule('nona:gui'), App, 'consumer-app',
+  {title: 'Angular native', width: 480, height: 400, scroll: {minWidth: 320}}).then(app => {
+  (app.instance as App).returnToTop = () => { app.scrollToStart(); (app.instance as App).add(); };
   (globalThis as any).consumer = app;
   console.log('ready');
 });
@@ -73,6 +78,11 @@ for (const title of ['Первый', 'Второй']) {
     <n-text native>Selected {{ selected() }}</n-text>
     <button type="button" (click)="concealed.set(!concealed())">{{ concealed() ? 'Show choices' : 'Hide choices' }}</button>
     <p hidden>Static hidden text</p>
+    <button type="button" (click)="expanded.set(!expanded())">{{ expanded() ? 'Hide rows' : 'Show rows' }}</button>
+    @if (expanded()) {
+      @for (row of rows; track row) { <p>Record {{ row }}</p> }
+      <button type="button" (click)="returnToTop()">Return to top</button>
+    }
   </n-column>`)
   if (title === 'Второй') {
     const original = await readFile(resolve(src, 'main.ts'), 'utf8')
@@ -134,6 +144,22 @@ for (const title of ['Первый', 'Второй']) {
   assert.equal(all('dropdown')[0].props.selectedId, '298')
   assert.equal(sandbox.consumer.instance.selected(), 'choice-1')
   console.log('PASS installed hidden binding, detached native events and restore', title)
+  const root = all('column')[0]
+  assert.equal(root.props.scroll, true)
+  assert.equal(root.children[0].props.minWidth, 320)
+  assert.deepEqual(Array.from(root.children[0].props.padding), [0, 10, 10, 0])
+  all('button')[2].events.get('activate')({})
+  await sandbox.consumer.applied()
+  assert.equal(all('text').at(-1).props.text, 'Record 24')
+  root.viewport = {scrollX: 0, scrollY: 780, viewportWidth: 480, viewportHeight: 400, maxScrollX: 0, maxScrollY: 1010}
+  const back = all('button').find(node => node.props.text === 'Return to top')
+  back.events.get('activate')({})
+  await sandbox.consumer.applied()
+  assert.equal(root.viewport.scrollY, 0)
+  assert.equal(all('text')[0].props.text.trim(), title + ' 2')
+  assert.equal(all('button')[1], toggle)
+  assert.equal(all('button').at(-1), back)
+  console.log('PASS installed scrollable window, return to start and retained controls', title)
   close()
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')

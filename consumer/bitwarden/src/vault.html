@@ -1,6 +1,7 @@
 <bit-page (click)="activity()" (input)="activity()" (change)="activity()" (keydown.escape)="escape()">
   <n-column [padding]="16" [gap]="8">
     @if (alert()) { <p>{{ alert() }}</p> }
+    @if (syncWarning()) { <p>{{ syncWarning() }}</p> }
     @if (interruptedWrite()) {
       <n-row [gap]="8">
         <p>The last change failed while the vault was locking. It was not saved.</p>

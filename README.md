@@ -35,6 +35,26 @@ the native heading role. Use separate Angular branches to switch an entry
 between masked and visible states. Single-line readonly fields are disabled.
 Multiline fields use the native text view's editable flag.
 
+For a tall form or a wide desktop view, opt in to Nona's scrollable column.
+Choose a minimum content width in logical pixels. The window can then be
+smaller than the form on either axis.
+
+```ts
+const view = await openNative(gui, App, 'my-app', {
+  title: 'Workspace', width: 800, height: 600, scroll: {minWidth: 720},
+});
+// In the application's page change handler
+view.scrollToStart();
+```
+
+Native wheel input moves the viewport. Focus requests use the last layout
+to bring the control into view. The scene reserves room for Nona's overlay
+tracks and retains the viewport across ordinary binding changes. Replacing
+every direct child of the root resets it. Call `scrollToStart()` when a
+page changes inside a retained component. GTK controls Tab traversal.
+Traversal into fully clipped controls still needs verification on GTK.
+This API requires Nona's element bounds, viewport and scrollTo support.
+
 Use `[hidden]="condition"` to remove a native subtree while retaining
 its Angular instances, bindings and logical form values. The scene releases
 the hidden widgets, focus and event subscriptions. It builds fresh widgets

@@ -7,6 +7,9 @@ export function createTestGui() {
     constructor(kind, props, children) {
       this.kind = kind
       this.props = {...props}
+      // Geometry is supplied by tests that exercise a committed Nona viewport.
+      this.bounds = null
+      this.viewport = null
       this.children = []
       this.setChildren(children)
       this.events = new Map()
@@ -15,9 +18,29 @@ export function createTestGui() {
       assert.ok(!this.disposed, 'Cannot update a disposed widget')
       Object.assign(this.props, props)
     }
+    scrollTo(x, y) {
+      assert.ok(this.props.scroll && !this.disposed && this.owner)
+      assert.ok(Number.isFinite(x) && x >= 0 && Number.isFinite(y) && y >= 0)
+      const view = this.viewport
+      const scrollX = Math.min(x, view.maxScrollX), scrollY = Math.min(y, view.maxScrollY)
+      // Bounds are in window coordinates and already include the last scroll.
+      for (const child of this.children.flatMap(walk)) {
+        const box = child.bounds
+        if (box) child.bounds = {...box, x: box.x + view.scrollX - scrollX, y: box.y + view.scrollY - scrollY}
+      }
+      this.viewport = {...view, scrollX, scrollY}
+      return this
+    }
     focus() {
       assert.ok(!this.disposed && this.owner, 'Cannot focus a detached control')
       if (this.props.enabled === false) return
+      const {bounds, viewport} = this.owner.root
+      if (viewport && this.bounds) {
+        const {x, y, width, height} = this.bounds
+        assert.ok(x + width > bounds.x && y + height > bounds.y &&
+          x < bounds.x + viewport.viewportWidth && y < bounds.y + viewport.viewportHeight,
+          'Fully clipped GTK control must be revealed before focus')
+      }
       this.owner.focused = this
       this.events.get('focus')?.({})
     }

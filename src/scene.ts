@@ -1,10 +1,15 @@
 import { fieldType, isSubmitter, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
+const trackSize = 10; // Nona 0.38 scrollBars() paints inside the viewport.
 export interface NativeElement {
   update(props: Props): void;
   setChildren(children: NativeElement[]): void;
   on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string; keyval?: number; modifiers?: number}) => void): () => void;
+  readonly bounds?: {x: number; y: number; width: number; height: number} | null;
+  readonly viewport?: {scrollX: number; scrollY: number; viewportWidth: number; viewportHeight: number;
+    maxScrollX: number; maxScrollY: number} | null;
+  scrollTo?(x: number, y: number): void;
   focus?(): void;
   dispose(): void;
 }
@@ -204,14 +209,39 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
 
 export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
+  private scroller?: NativeElement;
   private closed = false;
   private readonly shortcuts: (() => void)[] = [];
   readonly window: NativeWindow;
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
-    private readonly request: () => void, onClose: () => void, options: Props) {
+    private readonly request: () => void, onClose: () => void, options: Props,
+    private readonly minContentWidth?: number) {
     this.window = new gui.Window({...options, onEvent(event: {type: string}) {
       if (event.type === 'close') onClose();
     }});
+  }
+  scrollToStart() {
+    const root = this.scroller;
+    if (!root?.scrollTo) return;
+    const view = root.viewport;
+    if (view && (view.scrollX || view.scrollY)) root.scrollTo(0, 0);
+  }
+  private reveal(widget: NativeElement) {
+    const root = this.scroller;
+    if (!root?.scrollTo) return;
+    const view = root.viewport, origin = root.bounds, box = widget.bounds;
+    if (!view || !origin || !box) return;
+    // Nona reports window-relative border boxes after scrolling but before clipping.
+    // The root has no top/left padding. Align an oversized field at its start.
+    const offset = (current: number, start: number, size: number, visible: number, max: number) => {
+      const delta = start < 0 || size > visible ? start : Math.max(0, start + size - visible);
+      return Math.max(0, Math.min(max, current + delta));
+    };
+    const width = view.viewportWidth - (view.maxScrollY ? trackSize : 0);
+    const height = view.viewportHeight - (view.maxScrollX ? trackSize : 0);
+    const x = offset(view.scrollX, box.x - origin.x, box.width, Math.max(0, width), view.maxScrollX);
+    const y = offset(view.scrollY, box.y - origin.y, box.height, Math.max(0, height), view.maxScrollY);
+    if (x !== view.scrollX || y !== view.scrollY) root.scrollTo(x, y);
   }
   private activateButton(node: TreeNode) {
     if (this.closed || !node.isConnected || node.hiddenInTree || node.disabled) return;
@@ -289,6 +319,17 @@ export class Scene {
     if (!entry && visible.some(child => this.live.has(child))) reattach = true;
     const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels, replacements)) : [];
     const props: Props = node.ownHidden ? {gap: 0, padding: 0, align: 'stretch'} : properties(node, kind, labels, entry);
+    if (node === this.renderer.host && this.minContentWidth !== undefined) {
+      props.minWidth = children.length ? this.minContentWidth : 0;
+      if (children.length) {
+        // Reserve the overlay tracks in the content. Padding the scroller
+        // would just move the tracks inward with its viewport.
+        const pad = Number(props.padding);
+        const prior = entry?.props.padding;
+        props.padding = Array.isArray(prior) && prior[0] === pad ? prior :
+          [pad, pad + trackSize, pad + trackSize, pad];
+      }
+    }
     if (!entry) {
       const widget = new this.gui.Element(kind, props, reattach ? [] : children);
       const record: RecordEntry = {kind, widget, parent: node.parent, props, children, unsubscribe: []};
@@ -337,7 +378,11 @@ export class Scene {
       });
       if (kind === 'entry' || kind === 'password') on('activate', () => this.activateEntry(node));
       if (['button', 'entry', 'password', 'textview', 'toggle', 'dropdown'].includes(kind)) {
-        node.focusNative = widget.focus ? () => widget.focus!() : null;
+        node.focusNative = widget.focus ? () => {
+          if (this.closed || !node.isConnected || node.disabled || !record.props.enabled) return;
+          this.reveal(widget);
+          widget.focus!();
+        } : null;
         for (const type of ['keydown', 'keyup']) on(type, event => {
           if (node.disabled || !record.props.enabled || event.keyval === undefined || !this.renderer.observes(node, type)) return;
           const detail = navigationKey(kind, event.keyval, event.modifiers ?? 0);
@@ -345,7 +390,7 @@ export class Scene {
           this.renderer.emit(node, type, detail);
           this.request();
         });
-        on('focus', () => { this.renderer.focus(node); this.request(); });
+        on('focus', () => { this.reveal(widget); this.renderer.focus(node); this.request(); });
         on('blur', () => {
           if (record.edited) {
             record.edited = false;
@@ -372,6 +417,8 @@ export class Scene {
       const previousChildren = entry.children;
       if (children.length !== previousChildren.length || children.some((child, i) => child !== previousChildren[i])) {
         entry.widget.setChildren(children);
+        if (this.scroller && node === this.renderer.host && previousChildren.length &&
+            !children.some(child => previousChildren.includes(child))) this.scrollToStart();
       }
       entry.props = props;
       entry.parent = node.parent;
@@ -420,7 +467,16 @@ export class Scene {
   open() {
     const root = this.commit();
     if (!root) throw Error('Scene closed');
-    this.window.setRoot(root).open();
+    if (this.minContentWidth !== undefined) {
+      // Nona measures direct children for overflow. Give the host its natural height.
+      this.scroller = new this.gui.Element('column', {scroll: true, align: 'stretch'}, [root]);
+    }
+    this.window.setRoot(this.scroller ?? root);
+    if (this.scroller && (typeof this.scroller.scrollTo !== 'function' ||
+        !('viewport' in this.scroller) || !('bounds' in this.scroller))) {
+      throw Error('Native scrolling requires Element.scrollTo, viewport and bounds');
+    }
+    this.window.open();
   }
   addShortcut(keyval: number, modifiers: number, callback: () => void) {
     this.shortcuts.push(this.window.addShortcut(keyval, modifiers, callback));
@@ -435,6 +491,7 @@ export class Scene {
       this.release(node, record);
     }
     this.renderer.dispose();
+    this.scroller = undefined;
     this.window.dispose();
   }
 }

@@ -39,7 +39,15 @@ export class NativeDemo {
 }
 
 export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo,
-  hostName = 'native-demo', options = {title: 'Angular native', width: 480, height: 400}, providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = []) {
+  hostName = 'native-demo',
+  options: {title: string; width: number; height: number; scroll?: {minWidth: number}} =
+    {title: 'Angular native', width: 480, height: 400},
+  providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = []) {
+  const {scroll, ...windowOptions} = options;
+  if (scroll !== undefined && (!scroll || !Number.isFinite(scroll.minWidth) ||
+      scroll.minWidth < 0 || scroll.minWidth > 1048576)) {
+    throw new RangeError('Native scroll.minWidth must be between 0 and 1048576 logical pixels');
+  }
   configurePlatform();
   if (!(globalThis as any).NodeFilter) (globalThis as any).NodeFilter = Object.freeze({SHOW_ELEMENT:1,FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3});
   let pending: Promise<void> | null = null;
@@ -49,7 +57,7 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   const host = new TreeNode('element', hostName);
   const renderer = new TreeRenderer(host, () => request());
   const {app, destroy} = await createNativeApplication(renderer, scheduling, typeof providers === 'function' ? providers(renderer) : providers);
-  const scene = new Scene(gui, renderer, () => request(), close, options);
+  const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth);
   function close() {
     if (closed) return;
     closed = true;
@@ -68,6 +76,7 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     scene.open();
     opened = true;
     return {app, instance, renderer, close,
+      scrollToStart: () => scene.scrollToStart(),
       addShortcut: (keyval: number, modifiers: number, callback: () => void) =>
         scene.addShortcut(keyval, modifiers, callback),
       applied: async () => {

@@ -62,11 +62,43 @@
     </n-row>
   } @else {
     <n-row [gap]="8">
-      <input type="checkbox" aria-label="Capitalize username" [checked]="capitalizeUsername"
-        (change)="capitalizeUsername = $any($event.target).checked; regenerate()" />
-      <input type="checkbox" aria-label="Include four digits" [checked]="includeDigits"
-        (change)="includeDigits = $any($event.target).checked; regenerate()" />
+      <button type="button" [disabled]="usernameMode === 'word'"
+        (click)="usernameMode = 'word'; regenerate()">Random word</button>
+      <button type="button" [disabled]="usernameMode === 'plus'"
+        (click)="usernameMode = 'plus'; regenerate()">Plus addressed email</button>
+      <button type="button" [disabled]="usernameMode === 'catchall'"
+        (click)="usernameMode = 'catchall'; regenerate()">Catch-all email</button>
     </n-row>
+    @if (usernameMode === 'word') {
+      <n-row [gap]="8">
+        <input type="checkbox" aria-label="Capitalize username" [checked]="capitalizeUsername"
+          (change)="capitalizeUsername = $any($event.target).checked; regenerate()" />
+        <input type="checkbox" aria-label="Include four digits" [checked]="includeDigits"
+          (change)="includeDigits = $any($event.target).checked; regenerate()" />
+      </n-row>
+    } @else {
+      <p>Test addresses only. Nothing is sent or forwarded.</p>
+      @if (usernameMode === 'plus') {
+        <n-row [gap]="8">
+          <label for="alias-base">Base email</label>
+          <input id="alias-base" type="text" [value]="baseEmail"
+            (input)="baseEmail = $any($event.target).value; regenerate()" />
+        </n-row>
+      } @else {
+        <n-row [gap]="8">
+          <p>Domain · example.invalid</p>
+          <button type="button" [disabled]="!useWebsite" (click)="useWebsite = false; regenerate()">Random</button>
+          <button type="button" [disabled]="useWebsite" (click)="useWebsite = true; regenerate()">Website name</button>
+        </n-row>
+        @if (useWebsite) {
+          <n-row [gap]="8">
+            <label for="alias-site">Website host</label>
+            <input id="alias-site" type="text" [value]="website"
+              (input)="website = $any($event.target).value; regenerate()" />
+          </n-row>
+        }
+      }
+    }
   }
   @if (error()) {
     <p>{{ error() }}</p>

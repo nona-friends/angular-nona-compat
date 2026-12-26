@@ -68,6 +68,26 @@ text Send operations and teardown. It also rejected the wrong password,
 a changed account state and damaged or incomplete snapshots, and prevented
 repeating a write after a lost response.
 
+The background test invoked the registered five-minute callbacks in the
+Angular 21.2.27 AOT client against the same kind of disposable server.
+The client skipped an unchanged snapshot, ignored malformed revisions,
+deferred a change while editing and applied a remote deletion and restore.
+The search entry, query, second page and inactivity deadline survived
+the relevant refreshes. A simulated one-millisecond revision change
+triggered a read independently of the client clock. Lock aborted a
+pending request. An old timer had no effect after a fresh sign-in.
+Account deletion, HTTP 401 and a 403 with an interrupted body all locked
+the client. `npm run test:server -- --background` exited 0. Five Python
+tests checked the revision endpoint, including a stalled fixture clock,
+failed writes, imports, Send, organization and collection changes.
+No wall-clock endurance, push or live Bitwarden service was tested.
+
+The AOT generator test applied a synthetic plus-address and catch-all
+name through the login editor, checked extension of an existing tag,
+rejected invalid inputs and verified cancellation and password isolation.
+It exercised the pinned email calculator and SDK random number generator
+without a mail service. The editor, search and CSV tests exited 0.
+
 The [sharing scenario](consumer/bitwarden/sharing.test.mjs) used two
 single-owner fixture teams. The SDK created separate organization keys,
 decrypted shared folder names, saved and edited a team note, updated its
@@ -226,6 +246,17 @@ These results cover the Windows
 test adapter. Linux file operations, the SDK in an ELF and the three
 X11 application launches still need hosted evidence on this revision.
 See [scope and reproduction](consumer/bitwarden/README.md).
+
+## Native scrolling
+
+The Angular 21.2.27 scene test exercised a retained viewport, horizontal
+and vertical focus reveal, overlay space, reset, hide, restore and close.
+The logical adapter supplies bounds for this test. The independent
+consumer builds a long external template with a return button and checks
+that changing the scroll position retains the select and other controls.
+The X11 scripts add wheel input, a short window and Ctrl+F recovery.
+These GTK scenarios, including keyboard traversal into clipped controls,
+still need native evidence. No Wayland run is claimed.
 
 ## Build and Node witness
 

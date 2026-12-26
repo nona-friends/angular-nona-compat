@@ -15,5 +15,6 @@ declare module '@bitwarden/sdk-internal/nona-http.js' {
   export function deleteFolder(origin: string, id: string, token: string): Promise<void>;
   export function writeCollection(origin: string, token: string, method: 'POST' | 'PUT' | 'DELETE',
     path: string, payload?: unknown): Promise<void>;
-  export function readAccount(origin: string, path: 'accounts/profile' | 'sync?excludeDomains=true', token: string): Promise<unknown>;
+  export function readAccount(origin: string, path: 'accounts/profile' | 'accounts/revision-date' | 'sync?excludeDomains=true',
+    token: string): Promise<unknown>;
 }

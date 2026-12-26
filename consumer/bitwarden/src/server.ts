@@ -82,13 +82,15 @@ export class ServerAccount {
   private cancelled = false;
   private disposed = false;
   private needsSync = false;
+  private snapshotRevision = 0;
+  private revoked = false;
   private teams: Team[] = [];
   private collections: SharedFolder[] = [];
   private collectionRows = new Map<string, Collection>();
   private organizationKeys = new Map<OrganizationId, UnsignedSharedKey>();
   private invalidMembership = false;
   get sessionRemaining() { return Math.max(0, this.expires - Date.now()); }
-  get mustLock() { return this.invalidMembership || this.sessionRemaining === 0; }
+  get mustLock() { return this.revoked || this.invalidMembership || this.sessionRemaining === 0; }
 
   private constructor(readonly alias: string, private readonly origin: string) {
     this.email = alias + '@example.invalid';
@@ -127,7 +129,7 @@ export class ServerAccount {
 
   private access() {
     this.active();
-    if (!this.token || this.expires <= Date.now()) throw Error('Sign-in required');
+    if (this.revoked || !this.token || this.expires <= Date.now()) throw Error('Sign-in required');
     return this.token;
   }
 
@@ -209,12 +211,47 @@ export class ServerAccount {
     PureCrypto.decrypt_user_key_with_master_password(data.masterKeyWrappedUserKey, password, data.salt, data.kdf).fill(0);
   }
 
+  private readFailure(error: unknown) {
+    if (typeof error === 'object' && error && 'status' in error &&
+        (error.status === 401 || error.status === 403)) this.revoked = true;
+    if (this.organizationKeys.size) this.invalidMembership = true;
+  }
+
+  private async revision() {
+    const revision = await readAccount(this.origin, 'accounts/revision-date', this.access());
+    this.access();
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision === 0 || revision > 8640000000000000) {
+      throw Error('Invalid account revision');
+    }
+    if (revision < 0) { this.revoked = true; throw Error('Account no longer available'); }
+    return revision;
+  }
+
+  async needsRefresh() {
+    if (this.needsSync || !this.snapshotRevision) return true;
+    try {
+      const revision = await this.revision();
+      return revision !== this.snapshotRevision || this.needsSync;
+    } catch (error) {
+      this.readFailure(error);
+      throw error;
+    }
+  }
+
   async sync(prefs: Preferences): Promise<ServerData> {
-    try { return await this.loadSnapshot(prefs); }
+    try {
+      // Sample the server before fetching the snapshot. A concurrent write
+      // can cause one extra refresh, but cannot be hidden by clock skew.
+      const revision = await this.revision();
+      const data = await this.loadSnapshot(prefs);
+      this.active();
+      this.snapshotRevision = revision;
+      return data;
+    }
     catch (error) {
       // A failed refresh may mean access was revoked. Never keep a stale
       // shared vault open or retry against half-initialized organization keys.
-      if (this.organizationKeys.size) this.invalidMembership = true;
+      this.readFailure(error);
       throw error;
     }
   }
@@ -422,6 +459,7 @@ export class ServerAccount {
 
   cancel() {
     this.cancelled = true;
+    this.snapshotRevision = 0;
     this.token = '';
     this.unlockData = undefined;
     this.account = undefined;

@@ -23,7 +23,9 @@ npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
 npm run test:profiles
 python3 ci/bitwarden-hint.test.py
+python3 ci/bitwarden-revision.test.py
 npm run test:server
+npm run test:server -- --background
 ```
 
 The hosted Linux build uses Ubuntu 24.04 x86-64, GTK 4.14+, tar, file,
@@ -57,6 +59,9 @@ For a short registration, sign-in and lock check run
 `npm run test:server -- --registration` after rebuilding the consumer.
 Use `npm run test:server -- --registration-recovery` to reject the first
 login after account creation and check sign-in without another registration.
+The `--background` test invokes the actual scheduled callbacks without a
+five-minute sleep. It exercises an unchanged revision, a server-side delete
+and restore, an open editor, an interrupted request and revoked access.
 For a manual test, start the following command in a separate terminal.
 
 ```sh
@@ -117,8 +122,23 @@ validates identifiers, permissions and folder references, then decrypts
 every record before replacing the displayed snapshot. **Sync now** fetches
 a full snapshot. Each successful write also reloads the snapshot. If the
 reply is lost, sync before another write to avoid duplicates. This mode
-has no offline cache, background refresh, key rotation or bulk edits.
+has no offline cache, key rotation or bulk edits.
 Settings here last only for the session.
+
+**Background checks.** After sign-in, the isolated session schedules a
+one-shot timer every five minutes. It checks `GET /api/accounts/revision-date`
+while the vault list is idle. The client samples the same server value
+before each full read and records it only after validating and decrypting
+the snapshot. This avoids relying on matching client and server clocks.
+An unchanged revision avoids another snapshot. A change while editing
+waits for the next eligible check. Use **Sync now** for an immediate read.
+Background work does not renew the inactivity timeout. Lock or close
+cancels the timer and outstanding request. A revoked account locks the vault.
+
+This schedule is specific to the one-hour fixture. The pinned Desktop
+`messaging.main.ts` uses a five-minute timer, but `app.component.ts` applies
+a six-hour threshold. Its notification service also handles push and
+reconnect. The port has neither a push connection nor incremental updates.
 
 ### Organizations on the isolated server
 
@@ -351,6 +371,13 @@ confirmation before editing or changing an item, including bulk changes.
 Protected records are searchable by name only. The profile stays unlocked
 in memory during the prompt. This is a UI check, separate from vault locking.
 
+In **Generator → Username**, **Plus addressed email** adds eight random
+characters to a synthetic address, extending any existing tag. **Catch-all
+email** uses a random name or a manually entered test hostname such as
+`shop.example.invalid`. Only `example.invalid` mailboxes are supported.
+Applying a generated username leaves the drafted password intact. The
+generator contacts no provider and sets up no forwarding.
+
 From the list, Ctrl+F focuses search, Ctrl+G opens the generator, Ctrl+N
 starts a login and Ctrl+, opens settings. Ctrl+Shift with L, C, I, S or K
 opens a login, card, identity, note or SSH key respectively. Ctrl+L locks
@@ -379,6 +406,9 @@ installed project is removed after compilation.
 A separate test entry opens the same component with a controlled GUI adapter.
 The GTK job uses the production entry and observes live controls through
 AT-SPI with X11 input. A successful logical test covers only the adapter.
+The native view sets a minimum content width of 960 logical pixels. The
+small-window test resizes the sample, uses wheel input on the list and
+login editor and checks that Ctrl+F restores the existing search field.
 
 ## Source boundaries
 
@@ -386,13 +416,16 @@ AT-SPI with X11 input. A successful logical test covers only the adapter.
 provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
 ellipsis and card formatting pipes, custom field types and link IDs, the
-EFF word list, Send deletion presets, generator limits, import vendor and
+EFF word list, Send deletion presets, generator limits, EmailCalculator, import vendor and
 format tables, item type counts, Desktop settings state and search,
 and the password hint and registration request classes.
 The configuration classes also come from the pinned Git objects. The
 build changes one local variable annotation in its temporary copy of
 `BaseResponse` from `string` to `string | null` to type its existing
 null initializer under strict checking. The generated behavior is unchanged.
+The temporary copy of `engine/email-calculator.ts` also gains three
+type-only non-null assertions for named match groups. The build checks
+the number of sites. The pinned SDK supplies the random characters.
 The pinned `SettingsStateService` resolves a local General and Security
 catalogue injected through `SETTINGS_STATE_PAGES`. The importer
 uses the client's format identifiers, extensions, API service, both import
@@ -504,11 +537,11 @@ session and its limitations see the [verification report](../../REPORT.md).
 | --- | --- | --- |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
-| Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
+| Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |
 | Settings | Section navigation, cross-section search, validation, switches, timeout presets, custom minutes and page size | Routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
-| Isolated V2 account | Two-step registration, fixed hint request, password login, eight personal types, folder edits, full sync, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, MFA, device keys and automatic sync |
+| Isolated V2 account | Two-step registration, fixed hint request, password login, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email verification, external providers, SSO, MFA, device keys, push and Desktop scheduling |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |

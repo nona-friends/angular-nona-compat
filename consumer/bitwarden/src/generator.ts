@@ -3,6 +3,7 @@ import { EFFLongWordList } from '@bitwarden/common/platform/misc/wordlist';
 import { DefaultPassphraseBoundaries } from '@bitwarden/generator/data/default-passphrase-boundaries';
 import { DefaultPasswordBoundaries } from '@bitwarden/generator/data/default-password-boundaries';
 import { SdkRandomNumberClient, type PassphraseGeneratorRequest, type PasswordGeneratorRequest } from '@bitwarden/sdk-internal';
+import { generateAlias, type AliasMode } from './generator-alias.js';
 import { withGenerator } from './sdk.js';
 
 type GeneratorMode = 'password' | 'passphrase' | 'username';
@@ -57,6 +58,10 @@ export class GeneratorComponent {
   includeNumber = false;
   capitalizeUsername = false;
   includeDigits = true;
+  usernameMode: 'word' | AliasMode = 'word';
+  baseEmail = 'inbox@example.invalid';
+  useWebsite = false;
+  website = 'shop.example.invalid';
 
   ngOnInit() { this.regenerate(); }
 
@@ -114,7 +119,13 @@ export class GeneratorComponent {
     this.error.set('');
     try {
       if (this.mode === 'username') {
-        this.value.set(generateUsername(this.capitalizeUsername, this.includeDigits));
+        if (this.usernameMode === 'word') {
+          this.value.set(generateUsername(this.capitalizeUsername, this.includeDigits));
+        } else {
+          const alias = generateAlias(this.usernameMode, this.baseEmail, this.useWebsite ? this.website : null);
+          if ('error' in alias) this.error.set(alias.error);
+          else this.value.set(alias.value);
+        }
         return;
       }
       const request = this.mode === 'password' ? this.passwordRequest() : this.passphraseRequest();
@@ -147,5 +158,9 @@ export class GeneratorComponent {
     this.value.set('');
   }
 
-  ngOnDestroy() { this.clear(); }
+  ngOnDestroy() {
+    this.clear();
+    this.baseEmail = '';
+    this.website = '';
+  }
 }

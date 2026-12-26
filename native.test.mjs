@@ -30,6 +30,8 @@ assert.equal(all('text')[1], generator)
 assert.equal(all('entry')[0], field)
 // A hidden bootstrap host keeps its Angular instance and a single window root.
 const rootWidget = all('column')[0]
+assert.equal(rootWidget.props.scroll, undefined)
+app.scrollToStart()
 const instance = app.instance
 instance.hidden.set(true)
 await app.applied()
@@ -49,6 +51,75 @@ close()
 assert.equal(app.app.destroyed, true)
 assert.equal(app.renderer.host.children.length, 0)
 console.log('PASS native scene logical controls, 10 clicks, filter, reorder, close')
+
+// The same AOT application with a small viewport. Supply committed layout
+// snapshots, leaving GTK's actual layout and wheel dispatch to the X11 test.
+{
+  const small = createTestGui()
+  const options = {title: 'Small window', width: 310, height: 190}
+  for (const minWidth of [-1, NaN, Infinity, 1048577]) {
+    await assert.rejects(openNative(small.gui, undefined, undefined, {...options, scroll: {minWidth}}), /scroll.minWidth/)
+  }
+  const client = await openNative(small.gui, undefined, undefined, {...options, scroll: {minWidth: 960}})
+  const [surface, content] = small.all('column')
+  const [search] = small.all('entry')
+  const [first] = small.all('button')
+  const controls = client.renderer.host.children[0].children
+  const input = controls.find(node => node.name === 'n-input')
+  const button = controls.find(node => node.name === 'n-button')
+  assert.equal(surface.owner.root, surface)
+  assert.ok(!('scroll' in surface.owner.options))
+  assert.equal(surface.owner.options.width, options.width)
+  assert.equal(surface.props.scroll, true)
+  assert.equal(surface.props.padding, undefined)
+  assert.deepEqual(content.props.padding, [0, 10, 10, 0])
+  assert.equal(surface.children.length, 1)
+  assert.equal(surface.children[0], content)
+  assert.equal(content.props.minWidth, 960)
+  surface.bounds = {x: 0, y: 0, width: 310, height: 190}
+  surface.viewport = {scrollX: 0, scrollY: 0, viewportWidth: 310, viewportHeight: 190,
+    maxScrollX: 650, maxScrollY: 680}
+  first.bounds = {x: 16, y: 24, width: 160, height: 40}
+  search.bounds = {x: 700, y: 580, width: 240, height: 40}
+  const offsets = () => [surface.viewport.scrollX, surface.viewport.scrollY]
+  input.focus()
+  await client.applied()
+  assert.deepEqual(offsets(), [640, 440])
+  assert.equal(small.focused(), search)
+  assert.equal(client.renderer.document.activeElement, input)
+  const before = surface.viewport
+  client.instance.count.set(2)
+  await client.applied()
+  assert.equal(small.all('entry')[0], search)
+  assert.equal(search.owner.root, surface)
+  assert.equal(small.focused(), search)
+  assert.equal(surface.viewport, before)
+  button.focus()
+  await client.applied()
+  assert.deepEqual(offsets(), [16, 24])
+  assert.equal(small.focused(), first)
+  client.scrollToStart()
+  assert.deepEqual(offsets(), [0, 0])
+  // Native traversal can focus a partly visible control without calling TreeNode.focus().
+  search.bounds = {x: 220, y: 160, width: 240, height: 40}
+  search.events.get('focus')({})
+  await client.applied()
+  assert.deepEqual(offsets(), [160, 20])
+  client.instance.hidden.set(true)
+  await client.applied()
+  assert.deepEqual(offsets(), [0, 0])
+  assert.ok(search.disposed && !input.focusNative)
+  assert.equal(content.props.minWidth, 0)
+  client.instance.hidden.set(false)
+  await client.applied()
+  assert.equal(small.all('column')[0], surface)
+  assert.equal(content.props.minWidth, 960)
+  assert.notEqual(small.all('entry')[0], search)
+  small.close()
+  client.scrollToStart()
+  assert.ok(surface.disposed && content.disposed && client.app.destroyed)
+}
+console.log('PASS opt-in native viewport, focus reveal, retained layout, reset and teardown')
 
 // Exercise the same compiled scene with a controlled sequence of native callbacks.
 const { Scene } = await import('./matrix/' + major + '/aot/scene.js')

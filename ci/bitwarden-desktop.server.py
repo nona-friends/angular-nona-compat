@@ -120,6 +120,7 @@ def registration(body):
     return {
         "profile": {"id": str(uuid.uuid4()), "email": email, "organizations": [], "accountKeys": snapshot},
         "verifier": verifier, "keys": keys, "unlock": option, "token": None, "has_hint": hint is not None,
+        "revision_ms": time.time_ns() // 1_000_000,
         "sends": {}, "ciphers": {}, "folders": {}, "collections": {},
     }
 
@@ -655,8 +656,20 @@ class Handler(BaseHTTPRequestHandler):
             return 401, {}
         if method == "GET" and path == "/api/accounts/profile":
             return 200, account["profile"]
+        if method == "GET" and path == "/api/accounts/revision-date":
+            require("Transfer-Encoding" not in self.headers and self.headers.get_all("Content-Length", []) in ([], ["0"]))
+            return 200, account["revision_ms"]
         if method == "GET" and path == "/api/sync?excludeDomains=true":
             return 200, snapshot(account)
+        status, payload = self.vault_route(account)
+        # The fixture handles one request at a time. Advance once per committed
+        # mutation, even for a batch or a delete with no remaining item timestamp.
+        if method in ("POST", "PUT", "DELETE") and status == 200:
+            account["revision_ms"] = max(account["revision_ms"] + 1, time.time_ns() // 1_000_000)
+        return status, payload
+
+    def vault_route(self, account):
+        method, path = self.command, self.path
         if method == "POST" and path == "/api/ciphers/import":
             return import_ciphers(account, self.change_body())
         organization_import = ORG_IMPORT.fullmatch(path)

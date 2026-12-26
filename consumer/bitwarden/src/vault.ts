@@ -137,6 +137,9 @@ export class VaultDesktop {
   };
   private timeout?: ReturnType<typeof setTimeout>;
   private sessionDeadline?: ReturnType<typeof setTimeout>;
+  private syncTimer?: ReturnType<typeof setTimeout>;
+  private revisionCheck = Promise.resolve();
+  readonly syncWarning = signal('');
 
   readonly searchPlan = computed(() => compileSearch(this.query(), this.items(), this.folders()));
   readonly results = computed(() => {
@@ -186,16 +189,18 @@ export class VaultDesktop {
 
   async settled() {
     await this.configReady;
+    await this.revisionCheck;
     // A failed shared refresh may queue a lock before the first operation returns.
     let current;
     do { current = this.pending; await current; } while (current !== this.pending);
   }
 
-  private transact(operation: () => Promise<void>, message: string, locking = false) {
-    if ((this.busy() && !locking) || this.destroyed) return;
+  private transact(operation: () => Promise<void>, message: string,
+                   kind: 'user' | 'lock' | 'background' = 'user') {
+    if ((this.busy() && kind !== 'lock') || this.destroyed) return;
     const generation = ++this.generation;
     this.busy.set(true);
-    this.alert.set('');
+    if (kind !== 'background') this.alert.set('');
     this.pending = this.pending.then(async () => {
       try { await operation(); }
       catch {
@@ -203,14 +208,15 @@ export class VaultDesktop {
           if (this.profile instanceof ServerAccount && this.profile.mustLock) {
             this.lock();
             this.alert.set('Cannot confirm access to server data. Sign in again.');
-          } else this.alert.set(message);
+          } else if (kind === 'background') this.syncWarning.set(message);
+          else this.alert.set(message);
         }
       }
       finally {
         if (this.generation === generation) {
           this.busy.set(false);
           if (this.destroyed) this.profile?.dispose();
-          else this.activity();
+          else if (kind !== 'background') this.activity();
         }
       }
     });
@@ -352,6 +358,7 @@ export class VaultDesktop {
           this.server.set('login');
           this.install(data);
           this.show('All items');
+          this.scheduleSync(profile);
         } catch (error) {
           if (!this.destroyed && ticket && !this.profile) {
             if (error instanceof RegisteredWithoutSession) {
@@ -441,6 +448,7 @@ export class VaultDesktop {
   private install(data: VaultData | ServerData) {
     if ('sends' in data) {
       if (!(this.profile instanceof ServerAccount) || this.profile.mustLock) throw Error('Sign-in required');
+      this.syncWarning.set('');
       this.sends.set(data.sends);
       this.teams.set(data.teams);
       this.collections.set(data.collections);
@@ -506,16 +514,55 @@ export class VaultDesktop {
     }, 'Could not confirm the assignment. Return to the vault and sync before retrying.');
   }
 
-  sync() {
+  // Desktop schedules a one-shot check every five minutes. The fixture
+  // has no push transport, so each idle list check queries the revision.
+  private scheduleSync(profile: ServerAccount) {
+    if (this.destroyed || this.profile !== profile) return;
+    const handle = setTimeout(() => {
+      if (this.destroyed || this.profile !== profile || this.syncTimer !== handle) return;
+      this.syncTimer = undefined;
+      this.revisionCheck = this.backgroundSync(profile).finally(() => this.scheduleSync(profile));
+    }, 5 * 60_000);
+    this.syncTimer = handle;
+  }
+
+  private async backgroundSync(profile: ServerAccount) {
+    if (this.busy() || this.screen() !== 'list' || this.switchMenu()) return;
+    const generation = this.generation;
+    try {
+      const changed = await profile.needsRefresh();
+      // Keep edits and foreground operations authoritative while the lightweight
+      // request is in flight. A later check will pick up any missed changes.
+      if (this.destroyed || this.profile !== profile || this.generation !== generation ||
+          this.screen() !== 'list' || this.busy() || this.switchMenu()) return;
+      if (changed) {
+        this.sync(true);
+        await this.pending;
+      } else this.syncWarning.set('');
+    } catch {
+      if (this.destroyed || this.profile !== profile) return;
+      if (profile.mustLock) {
+        this.lock();
+        this.alert.set('Cannot confirm access to server data. Sign in again.');
+      } else if (this.generation === generation) {
+        this.syncWarning.set('Could not check for updates. Automatic sync will retry.');
+      }
+    }
+  }
+
+  sync(background = false) {
     const profile = this.profile;
     if (!(profile instanceof ServerAccount) || this.screen() !== 'list') return;
     this.transact(async () => {
       const data = await profile.sync(this.prefs());
       if (this.destroyed || this.profile !== profile) return;
       this.install(data);
-      if (this.folderId() !== NO_FOLDER && !data.folders.some(row => row.id === this.folderId())) this.selectFolder('');
-      this.alert.set('Sync complete');
-    }, 'Sync failed. The previous vault is still displayed. Retry or sign in again.');
+      const folder = this.folderId();
+      if (folder && folder !== NO_FOLDER && !data.folders.some(row => row.id === folder)) this.selectFolder('');
+      this.page.set(this.currentPage());
+      if (!background) this.alert.set('Sync complete');
+    }, 'Sync failed. The previous vault is still displayed. Retry or sign in again.',
+    background ? 'background' : 'user');
   }
 
   changeSend(change: Submission | { remove: SendId }) {
@@ -638,6 +685,9 @@ export class VaultDesktop {
     this.initialAlias.set('');
     clearTimeout(this.timeout);
     clearTimeout(this.sessionDeadline);
+    clearTimeout(this.syncTimer);
+    this.syncTimer = undefined;
+    this.syncWarning.set('');
     this.clearTask();
     this.items.set([]);
     this.folders.set([]);
@@ -674,7 +724,7 @@ export class VaultDesktop {
     this.end();
     this.choose(profile.alias, profile instanceof ServerAccount ? 'login' : null);
     if (profile instanceof ServerAccount && (expired || !profile.sessionRemaining)) this.screen.set('expired');
-    this.transact(() => profile.lock(), 'Could not finish SDK lock. The client was closed.', true);
+    this.transact(() => profile.lock(), 'Could not finish SDK lock. The client was closed.', 'lock');
   }
 
   private clearTask() {

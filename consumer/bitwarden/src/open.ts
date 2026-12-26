@@ -1,4 +1,5 @@
 import { openNative } from 'angular-nona-compat';
+import { effect } from '@angular/core';
 import { CipherType } from '@bitwarden/common/vault/enums';
 import { VaultDesktop } from './vault.js';
 import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
@@ -8,7 +9,7 @@ export type DesktopGui = Parameters<typeof openNative>[0];
 export async function openDesktop(gui: DesktopGui) {
   const app = await openNative(gui, VaultDesktop, 'vault-desktop',
     { title: testOrigin() ? 'Vault workspace · Isolated service' : 'Vault workspace · Offline preview',
-      width: 980, height: 740 });
+      width: 980, height: 740, scroll: { minWidth: 960 } });
   const view = app.instance as VaultDesktop;
   // Match the Linux accelerators from the pinned Desktop main menu. Nona
   // uses GDK keyvals and modifier masks. A shortcut consumes the original key.
@@ -24,6 +25,14 @@ export async function openDesktop(gui: DesktopGui) {
     ['K', () => view.create(CipherType.SshKey)],
   ];
   try {
+    // Only screen transitions reset the viewport. Search changes, typing
+    // and background sync leave the current reading position alone.
+    effect(() => {
+      view.screen();
+      view.switchMenu();
+      view.pinPrompt();
+      app.scrollToStart();
+    }, { injector: app.app.injector });
     // There is only one unlocked vault at a time.
     app.addShortcut('l'.charCodeAt(0), 4, () => view.lock());
     for (const [key, action] of shortcuts) {
