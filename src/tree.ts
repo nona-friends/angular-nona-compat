@@ -30,6 +30,22 @@ export class TreeNode extends NativeEventTarget {
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
+  // Reflect [hidden] into the same attribute used by hidden and [attr.hidden].
+  // Keep the node attached so Angular can update its state while it has no widget.
+  get hidden() { return this.hasAttribute('hidden'); }
+  set hidden(value: boolean) {
+    if (value) this.setAttribute('hidden', '');
+    else this.removeAttribute('hidden');
+  }
+  get ownHidden() {
+    return this.hidden || ((this.name === 'input' || this.name === 'n-input') && fieldType(this) === 'hidden');
+  }
+  get hiddenInTree() {
+    for (let node: TreeNode | null = this; node; node = node.parent) {
+      if (node.ownHidden) return true;
+    }
+    return false;
+  }
   get ownDisabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
   get disabled() {
     if (this.ownDisabled) return true;
@@ -126,12 +142,12 @@ export class TreeNode extends NativeEventTarget {
       return Number.isInteger(index) && index >= 0 && index < options.length ? index : -1;
     }
     const selected = options.findIndex(option => Boolean(option.properties.get('selected') ?? option.hasAttribute('selected')));
-    return selected === -1 ? options.findIndex(option => !option.ownDisabled) : selected;
+    return selected === -1 ? options.findIndex(option => !option.ownDisabled && !option.ownHidden) : selected;
   }
   get options() { return { selectedIndex: this.selectedIndex }; }
   selectOption(index: number) {
     const options = this.optionNodes;
-    if (!options[index] || options[index].ownDisabled) return;
+    if (!options[index] || options[index].ownDisabled || options[index].hiddenInTree) return;
     if (this.properties.has('value') || this.hasAttribute('value')) {
       this.value = options[index].value;
       this.pickedOption = options[index];
@@ -140,7 +156,13 @@ export class TreeNode extends NativeEventTarget {
     options.forEach((option, position) => option.properties.set('selected', position === index));
   }
   focusNative: (() => void) | null = null;
-  focus() { if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name); this.focusNative(); }
+  // Outlives a GTK widget when a template is hidden or detached.
+  nativeInputKind: string | null = null;
+  focus() {
+    if (this.hiddenInTree) return;
+    if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name);
+    this.focusNative();
+  }
   submitNative: ((submitter: TreeNode | null) => void) | null = null;
   requestSubmit(submitter: TreeNode | null = null) {
     if (this.name !== 'form') return unsupported('requestSubmit on ' + this.name);
@@ -150,7 +172,9 @@ export class TreeNode extends NativeEventTarget {
       }
       if (submitter.closest('form') !== this) throw Error('Submit button belongs to a different form');
     }
-    if (this.isConnected && !this.disabled && !submitter?.disabled) this.submitNative?.(submitter);
+    if (this.isConnected && !this.hiddenInTree && !this.disabled && !submitter?.disabled && !submitter?.hiddenInTree) {
+      this.submitNative?.(submitter);
+    }
   }
   setCustomValidity(message: string) { this.properties.set('validationMessage', message); }
 }
@@ -313,7 +337,8 @@ export class TreeRenderer implements Renderer2 {
     if (['innerHTML', 'outerHTML', 'className', 'style', 'textContent'].includes(name)) {
       unsupported('property ' + name);
     }
-    node.properties.set(name, value);
+    if (name === 'hidden') node.hidden = Boolean(value);
+    else node.properties.set(name, value);
     this.changed();
   }
   setValue(node: TreeNode, value: string) { node.value = value; this.changed(); }
@@ -374,6 +399,7 @@ export class TreeRenderer implements Renderer2 {
     };
   }
   focus(target: TreeNode | null) {
+    if (target?.hiddenInTree) return;
     const previous = this.document.activeElement;
     if (previous === target) return;
     this.document.activeElement = target;
@@ -384,6 +410,7 @@ export class TreeRenderer implements Renderer2 {
     return this.dispatch(target, name, event).count;
   }
   dispatch(target: TreeNode, name: string, event: unknown = {}) {
+    if (target.hiddenInTree) return {count: 0, defaultPrevented: false};
     const path: NativeEventTarget[] = [];
     for (let node: TreeNode | null = target; node; node = node.parent) path.push(node);
     path.push(this.document, this.document.defaultView);

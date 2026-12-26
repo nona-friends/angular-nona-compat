@@ -33,6 +33,11 @@
           }
         }
       </bit-card-content>
+    } @else if (screen() === 'hint') {
+      <vault-hint [(alias)]="hintAlias" [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event)"
+        (cancelled)="returnToLogin()" />
+    } @else if (screen() === 'expired') {
+      <vault-timeout [busy]="busy()" (login)="returnToLogin()" />
     } @else if (screen() === 'account') {
       <fieldset [disabled]="busy()">
         @if (recent().length) { <button (click)="openSwitcher()">Switch account</button> }
@@ -40,7 +45,8 @@
           <vault-pin [alias]="alias()" [setup]="false" [remaining]="pinRemaining()" [busy]="busy()" [expectedLength]="pinLength()"
             (submitted)="unlockWithPin($event)" (cancelled)="usePin(false)" />
         } @else {
-          <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
+          <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="hintAlias()"
+            (hintRequested)="openHint($event)" (submitted)="authenticate($event)" (cancelled)="end()" />
           @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
         }
       </fieldset>

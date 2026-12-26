@@ -9,6 +9,7 @@ class NativeControl {}
 
 @Component({
   standalone: true, selector: 'native-demo', imports: [NativeControl], schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  host: {'[hidden]': 'hidden()'},
   template: `
     <n-column nativeControl [padding]="16" [gap]="12">
       <n-text nativeControl>Количество: {{ count() }}</n-text>
@@ -23,6 +24,7 @@ class NativeControl {}
   `
 })
 export class NativeDemo {
+  readonly hidden = signal(false);
   readonly count = signal(0);
   readonly query = signal('');
   readonly names = signal(['Сервер', 'Генератор']);

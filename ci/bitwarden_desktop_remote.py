@@ -14,6 +14,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     send_name = "GTK test Send"
     # Only these synthetic, non-password controls may be read for equality.
     fixtures = {
+        "Hint account alias": "gtk-test",
         "Notes": "Synthetic GTK note body",
         "Team notes": "Synthetic GTK organization note body",
         "CSV notes": "Synthetic CSV entry",
@@ -142,6 +143,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         ready("Sync now")
 
     click("Register on test server")
+    click_toggle("Add synthetic password hint")
     paste("Profile alias", "gtk-test")
     test_password("Test password")
     test_password("Confirm test password")
@@ -187,6 +189,10 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     print("Verified team, shared folder and organization note creation in GTK")
     lock()
 
+    click("Get password hint")
+    check_text("Hint account alias")
+    click("Request hint")
+    find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
     sign_in()
     find("Search vault", pyatspi.ROLE_TEXT, timeout=timeout)
     paste("Search vault", note_name)

@@ -36,6 +36,7 @@ class Native {}
 @Component({standalone:true,selector:'consumer-app',imports:[Native],schemas:[CUSTOM_ELEMENTS_SCHEMA],templateUrl:'./app.html'})
 class App {
   count = signal(0);
+  concealed = signal(false);
   selected = signal('choice-299');
   choices = signal(Array.from({length: 300}, (_, index) => 'choice-' + index));
   add() { this.count.update(value => value + 1); }
@@ -64,12 +65,14 @@ for (const title of ['Первый', 'Второй']) {
   await writeFile(resolve(src,'app.html'), `<n-column native>
     <n-text native>${title} {{ count() }}</n-text>
     <n-button native (click)="add()">Добавить</n-button>
-    <select aria-label="Выбор" [value]="selected()" (change)="selected.set($any($event.target).value)">
+    <select aria-label="Выбор" [hidden]="concealed()" [value]="selected()" (change)="selected.set($any($event.target).value)">
       @for (option of choices(); track option) {
         <option [value]="option">{{ option }}</option>
       }
     </select>
     <n-text native>Selected {{ selected() }}</n-text>
+    <button type="button" (click)="concealed.set(!concealed())">{{ concealed() ? 'Show choices' : 'Hide choices' }}</button>
+    <p hidden>Static hidden text</p>
   </n-column>`)
   if (title === 'Второй') {
     const original = await readFile(resolve(src, 'main.ts'), 'utf8')
@@ -113,6 +116,24 @@ for (const title of ['Первый', 'Второй']) {
   await sandbox.consumer.applied()
   assert.equal(selector.props.selectedId, '0')
   assert.equal(all('text')[1].props.text.trim(), 'Selected choice-299')
+  assert.equal(all('text').length, 2)
+  const toggle = all('button')[1]
+  const stale = selector.events.get('change')
+  toggle.events.get('activate')({})
+  await sandbox.consumer.applied()
+  assert.equal(all('dropdown').length, 0)
+  assert.ok(selector.disposed && selector.events.size === 0)
+  sandbox.consumer.instance.selected.set('choice-1')
+  await sandbox.consumer.applied()
+  assert.equal(all('text')[1].props.text.trim(), 'Selected choice-1')
+  toggle.events.get('activate')({})
+  await sandbox.consumer.applied()
+  stale({selectedId: '0'})
+  await sandbox.consumer.applied()
+  assert.equal(all('button')[1], toggle)
+  assert.equal(all('dropdown')[0].props.selectedId, '298')
+  assert.equal(sandbox.consumer.instance.selected(), 'choice-1')
+  console.log('PASS installed hidden binding, detached native events and restore', title)
   close()
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')

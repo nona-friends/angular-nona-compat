@@ -22,15 +22,30 @@ npm ci --prefix matrix/21 --ignore-scripts
 npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
 npm run test:profiles
+python3 ci/bitwarden-hint.test.py
 npm run test:server
 ```
 
-On Ubuntu 24.04 x86-64 with GTK 4.14+, curl, tar and file, use the ELF option.
+The hosted Linux build uses Ubuntu 24.04 x86-64, GTK 4.14+, tar, file,
+GNU time and the Nona 0.38.0 source compiler. Switch to Node 26.9.0 for
+the compiler only, after the Angular build and tests above. The script
+builds from a temporary archive and checks the pinned revision.
 
 ```sh
-npm run build:bitwarden -- out/upstream --elf
+git init out/nona-v038
+git -C out/nona-v038 fetch --depth=1 https://github.com/nona-friends/nona.git 3a785121c27273241c9b92d2efe42c8dbde96958
+git -C out/nona-v038 checkout --detach FETCH_HEAD
+mkdir -p out/21
+cp out/bitwarden/desktop.js out/21/probe.js
+bash ci/bitwarden-desktop.build.sh 21 out/nona-v038
+cp out/21/probe out/bitwarden/desktop
 ./out/bitwarden/desktop
 ```
+
+The one-step `npm run build:bitwarden -- out/upstream --elf` path uses
+the published self-hosted compiler with a 900 second timeout. The
+[standalone SDK check](sdk/COMPILER.md) timed out on that path. Neither
+build path is verified for a complete Desktop ELF with the SDK yet.
 
 ### Isolated server
 
@@ -38,6 +53,8 @@ npm run build:bitwarden -- out/upstream --elf
 ephemeral IPv4 loopback port. The test launches the AOT application in a
 controlled GUI adapter. The application never starts the service. The
 Linux X11 workflow also runs an independent session through the ELF.
+For a short registration, sign-in and lock check run
+`npm run test:server -- --registration` after rebuilding the consumer.
 For a manual test, start the following command in a separate terminal.
 
 ```sh
@@ -53,9 +70,21 @@ Treat all local processes as trusted. This fixture uses HTTP, has no TLS
 or server authentication and checks shapes and an opaque verifier only.
 It cannot establish interoperability with an actual Bitwarden deployment.
 
+Registration offers **Add synthetic password hint**. Enabling it sends
+the fixed text “Synthetic reminder” to the test service. There is no
+free-form field. The form and SDK adapter reject a password identical
+to the selected hint. On the sign-in screen, **Get password hint** clears
+the password and retains a valid alias. The native form sends the pinned
+`PasswordHintRequest` without credentials. The alias stays fixed while a
+request is pending and when returning from a locked account. Valid test aliases receive
+the same response. The fixture records one in-memory flag for a matching
+account with a hint and sends no mail. This flag is unavailable over HTTP.
+
 The SDK creates V2 account keys, prelogs in, signs in and opens the vault
 using its default password KDF. Tokens stay in memory for at most an hour
 of allowed API use. Lock clears the client and requires another sign-in.
+The fixture enforces its own expiry and invalidates old tokens at sign-in.
+On expiry the native timeout screen offers **Return to sign in**.
 The client checks the profile and wrapped account state against login,
 validates identifiers, permissions and folder references, then decrypts
 every record before replacing the displayed snapshot. **Sync now** fetches
@@ -331,7 +360,9 @@ provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
 ellipsis and card formatting pipes, custom field types and link IDs, the
 EFF word list, Send deletion presets, generator limits, import vendor and
-format tables, item type counts and Desktop settings search. The importer
+format tables, item type counts, Desktop settings state and search.
+The pinned `SettingsStateService` resolves a local General and Security
+catalogue injected through `SETTINGS_STATE_PAGES`. The importer
 uses the client's format identifiers, extensions, API service, both import
 request classes and index pairs. The local `upstream/` declarations provide
 type-only interfaces for these dependencies, including the subset of encrypted
@@ -389,13 +420,20 @@ It checks the SHA-512 from the clients lockfile, creates a profile and client,
 generates a disposable test password, prints only status markers and frees
 the handles. This exercises no account or network service. The Node control
 exposes only Web Crypto randomness, text codecs and a logger to the SDK.
-Run the last two commands on Linux x86-64.
+Use Node 22.22.3 with the matrix dependencies above to bundle the probe.
 
 ```sh
 mkdir -p out
 curl -fsSL -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
 node consumer/bitwarden/sdk/build.mjs
-bash ci/bitwarden-desktop.build.sh sdk-probe
+```
+
+On Linux x86-64 use Node 26.9.0, jq and the source checkout above to run
+the instrumented compiler. The last command runs in an isolated Ubuntu
+container without Node.
+
+```sh
+bash ci/bitwarden-desktop.build.sh sdk-probe out/nona-v038
 docker run --rm --network none -v "$PWD/out/sdk-probe/probe:/probe:ro" ubuntu:24.04 /probe
 ```
 
@@ -418,10 +456,10 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 18 | 61 |
+| Route entries | 20 | 59 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 29 | 18 |
-| External route components | 3 | 16 |
+| External route components | 5 | 14 |
 
 The map describes functional overlap. The account switcher appears in
 sixteen original route declarations. Only the lock screen header counts
@@ -437,7 +475,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Settings | Section navigation, cross-section search, validation, switches, timeout presets, custom minutes and page size | Routed pages, full security and device preferences |
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
-| Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys and automatic sync |
+| Isolated V2 account | Registration, fixed hint request, password login, eight personal types, folder edits, full sync, invalid snapshots, interrupted requests, session expiry, lock and sign-in | External providers, SSO, MFA, device keys and automatic sync |
 | Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |

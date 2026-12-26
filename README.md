@@ -35,17 +35,29 @@ the native heading role. Use separate Angular branches to switch an entry
 between masked and visible states. Single-line readonly fields are disabled.
 Multiline fields use the native text view's editable flag.
 
+Use `[hidden]="condition"` to remove a native subtree while retaining
+its Angular instances, bindings and logical form values. The scene releases
+the hidden widgets, focus and event subscriptions. It builds fresh widgets
+from current values when shown again. Global Angular listeners remain
+registered until unsubscription or component teardown. A static `hidden`
+attribute hides an element regardless of its string value. To show it
+using `[attr.hidden]`, bind `null`. Hiding a field does not clear its data.
+Use a separate template branch to change the type of a password field,
+even when the previous widget has already been removed by `[hidden]`.
+
 An Angular template can call `form.requestSubmit()` on a connected
 `<form #form (submit)="...">`. It dispatches a single logical submit
 event with a null submitter. Supplying a submit button from that form
-sets `$event.submitter`. Disabled buttons, detached forms and recursive
+sets `$event.submitter`. Hidden or disabled buttons, hidden or detached forms and recursive
 submissions are ignored. There is no synthetic click, browser validation,
 navigation or network action. The application handles validation and
 persistence. The same dispatch path handles GTK activation and Enter.
 
 For a single `select`, bind `[value]` or `[selectedIndex]` and read
 `$any($event.target).value` on `(change)`. Direct `option` children can
-come from `@for`. Disabled choices are omitted. With more than 256 enabled
+come from `@for`. Disabled and hidden choices are omitted. The original
+indices are preserved. An explicitly selected hidden option retains its
+logical value without a visible selection. With more than 256 available
 choices the GTK dropdown shows up to 254 choices plus navigation entries.
 Changing pages preserves the selection without emitting form events.
 Multiple selection is unsupported. Option labels are limited to 1,024

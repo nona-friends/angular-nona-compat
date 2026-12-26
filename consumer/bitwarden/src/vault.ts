@@ -12,7 +12,7 @@ import { newItem, recordChanges, sampleVault, type VaultItem, type Folder } from
 import { ItemEditorComponent } from './editor.js';
 import { BulkComponent, type BulkChange, changeItems } from './bulk.js';
 import { SettingsComponent, type Preferences } from './settings.js';
-import { ProfileStorage } from './storage.js';
+import { ProfileStorage, validAlias } from './storage.js';
 import { LocalProfile, RejectedPin, StalePin, type VaultData, type ProfileCredential, type SessionPin } from './profile.js';
 import { pinLength } from './pin-policy.js';
 import { PinGate } from './pin-gate.js';
@@ -35,10 +35,11 @@ import { ImportShellComponent, type ImportFormat } from './import-shell.js';
 import { ImportDestinationComponent } from './import-destination.js';
 import type { ImportTarget } from './server-import.js';
 import { prepareBackup } from './backup-data.js';
+import { PasswordHintGate, AuthenticationTimeout, requestHint } from './auth-help.js';
 import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
-type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
+type Screen = 'start' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'shared' | 'membership' | 'pin-setup';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
@@ -50,7 +51,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
     SendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
-    SharedFoldersComponent, PinGate],
+    SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -59,6 +60,7 @@ export class VaultDesktop {
   readonly items = signal<VaultItem[]>([]);
   readonly prefs = signal<Preferences>(defaults);
   readonly alias = signal('');
+  readonly hintAlias = signal('');
   readonly accounts = signal<string[]>([]);
   readonly recent = signal<string[]>([]);
   private readonly pins = new Map<string, { access: SessionPin; remaining: number; length: number }>();
@@ -193,6 +195,7 @@ export class VaultDesktop {
   }
 
   choose(alias: string, server: 'register' | 'login' | null = null) {
+    this.hintAlias.set('');
     this.server.set(server);
     this.alias.set(alias);
     this.pinRemaining.set(server ? 0 : this.pins.get(alias)?.remaining ?? 0);
@@ -226,6 +229,34 @@ export class VaultDesktop {
     this.openSwitcher();
   }
 
+  openHint(alias: string) {
+    if (this.profile || this.busy() || this.screen() !== 'account' || this.server() !== 'login') return;
+    this.alert.set('');
+    this.hintAlias.set(this.alias() || alias);
+    this.screen.set('hint');
+  }
+
+  returnToLogin() {
+    if (this.profile || this.server() !== 'login' || !['hint', 'expired'].includes(this.screen())) return;
+    this.hintAlias.set(this.alias() || (validAlias(this.hintAlias()) ? this.hintAlias() : ''));
+    this.alert.set('');
+    this.screen.set('account');
+  }
+
+  sendHint(alias: string) {
+    if (this.profile || this.busy() || this.screen() !== 'hint' || this.server() !== 'login') return;
+    if (alias !== (this.alias() || this.hintAlias())) return;
+    const connection = this.connecting = new AbortController();
+    this.transact(async () => {
+      try {
+        await requestHint(alias, connection.signal);
+        if (this.destroyed || connection.signal.aborted) return;
+        this.returnToLogin();
+        this.alert.set('Request accepted. If the test account has a hint, it was queued in the test mailbox.');
+      } finally { this.connecting = undefined; }
+    }, 'Could not request a hint. Check the isolated test service.');
+  }
+
   authenticate(request: Credentials) {
     if (this.switchMenu() || this.screen() !== 'account' || this.busy()) return;
     const mode = this.server();
@@ -235,13 +266,15 @@ export class VaultDesktop {
       this.transact(async () => {
         try {
           const { profile, data } = await ServerAccount.connect(request.alias, request.password,
-            mode === 'register', defaults, connection.signal);
+            mode === 'register', defaults, connection.signal, request.includeHint);
           if (this.destroyed) { profile.dispose(); return; }
           this.profile = profile;
           // Account expiry applies even if the user disables the inactivity timer.
+          const remaining = profile.sessionRemaining;
+          if (!remaining) { this.lock(true); return; }
           this.sessionDeadline = setTimeout(() => {
-            if (this.profile === profile) this.lock();
-          }, profile.sessionRemaining);
+            if (this.profile === profile) this.lock(true);
+          }, remaining);
           this.alias.set(profile.alias);
           this.server.set('login');
           this.install(data);
@@ -321,6 +354,7 @@ export class VaultDesktop {
 
   private install(data: VaultData | ServerData) {
     if ('sends' in data) {
+      if (!(this.profile instanceof ServerAccount) || this.profile.mustLock) throw Error('Sign-in required');
       this.sends.set(data.sends);
       this.teams.set(data.teams);
       this.collections.set(data.collections);
@@ -508,7 +542,7 @@ export class VaultDesktop {
   activity() {
     clearTimeout(this.timeout);
     const minutes = this.prefs().lockMinutes;
-    if (!this.destroyed && this.screen() !== 'start' && this.screen() !== 'account' && minutes > 0) {
+    if (!this.destroyed && !['start', 'account', 'hint', 'expired'].includes(this.screen()) && minutes > 0) {
       this.timeout = setTimeout(() => this.profile ? this.lock() : this.end(), minutes * 60_000);
     }
   }
@@ -531,6 +565,7 @@ export class VaultDesktop {
     this.folderId.set('');
     this.prefs.set(defaults);
     this.alias.set('');
+    this.hintAlias.set('');
     this.pinPrompt.set(false);
     this.pinRemaining.set(0);
     this.type.set(null);
@@ -543,13 +578,14 @@ export class VaultDesktop {
     this.screen.set('start');
   }
 
-  lock() {
+  lock(expired = false) {
     const profile = this.profile;
     if (!profile) return;
     this.profile = undefined;
     if (profile instanceof ServerAccount) profile.cancel();
     this.end();
     this.choose(profile.alias, profile instanceof ServerAccount ? 'login' : null);
+    if (profile instanceof ServerAccount && (expired || !profile.sessionRemaining)) this.screen.set('expired');
     this.transact(() => profile.lock(), 'Could not finish SDK lock. The client was closed.', true);
   }
 
@@ -715,6 +751,7 @@ export class VaultDesktop {
     switch (this.screen()) {
       case 'start': break;
       case 'account': this.end(); break;
+      case 'hint': case 'expired': this.returnToLogin(); break;
       case 'list': this.search(''); break;
       case 'import':
         if (this.server() && this.preview()) this.backToFile();

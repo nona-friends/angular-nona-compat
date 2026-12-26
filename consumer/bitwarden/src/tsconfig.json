@@ -11,6 +11,7 @@
       "@bitwarden/components/*": ["./upstream/components/*"],
       "@bitwarden/generator/*": ["./upstream/generator/*"],
       "@bitwarden/importer/*": ["./upstream/importer/*"],
+      "@bitwarden/ui-common": ["./upstream/ui-common/safe-injection-token.ts"],
       "@bitwarden/vault/*": ["./upstream/vault/*"],
       "@bitwarden/angular/*": ["./upstream/angular/*"]
     }

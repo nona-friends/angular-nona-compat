@@ -29,6 +29,23 @@ Use synthetic data only. This artifact predates the SDK, encrypted profiles,
 indexed search, CSV import and keyboard changes. Those features need their
 own Linux receipts. This run provides no Wayland evidence.
 
+## Desktop SDK compilation
+
+The [SDK job at 5844183](https://github.com/nona-friends/angular-nona-compat/actions/runs/51942489657/job/160595976269)
+passed the Node check through client creation, generation and cleanup.
+The published Nona 0.38.0 CLI hit the 900 second limit while building
+the standalone SDK probe on Linux. The exit code was 124. The log
+does not identify a compiler phase. No SDK executable was tested.
+The [other job in that run](https://github.com/nona-friends/angular-nona-compat/actions/runs/51942489657/job/160595975955)
+exercised an earlier GTK sample without the SDK.
+
+On Windows the Nona 0.38.0 source compiler and its instrumented copy
+produced identical x86-64 ELF files for a small script and for an
+independent Angular 21.2.27 AOT application. Both compiler runs exited
+with status 0 on each input. The traces reached linking. These
+cross-compilation checks did not execute the files or include the SDK.
+See the [reproducer and input hashes](consumer/bitwarden/sdk/COMPILER.md).
+
 ## Desktop account checks on Windows
 
 With Node 22.22.3, Angular 21.2.27 AOT and the installed compat package,
@@ -55,6 +72,17 @@ items and filters on a simulated membership change.
 A simulated restricted collection, a rejected write (HTTP 403) and the
 session deadline each locked the application and cleared its shared data.
 The test drove the deadline callback directly. It did not wait an hour.
+The timeout screen cleared the vault before returning to password login.
+An [isolated hint request](ci/bitwarden-hint.test.py) checked only a
+single in-memory receipt. All five Python tests passed, including server
+rejection of an expired session and an old token after reauthentication. Through the
+Angular form, registration used a fixed reminder and the pinned SDK.
+Opening the hint screen removed the password control and its value.
+The client preserved the alias, rejected an external address, recovered
+from a simulated service error and displayed the same acknowledgement
+for known and unknown aliases. A pending request disabled alias edits.
+The lock screen restricted hints to the current alias. Escape and Cancel
+both restored the most recent valid alias to sign-in. No email was sent.
 The original 403 test exposed a missing response URL in the SDK error
 path. The transport now uses the validated loopback request URL and
 rejects redirected or mismatched responses. The rerun exited 0.
@@ -84,7 +112,8 @@ The Windows server test including cancellation and teardown exited 0.
 File inputs and outputs were in memory. GTK and actual Linux files
 remain separate hosted checks.
 
-The settings test navigated from General to a Security search result
+The settings test used the pinned SettingsStateService and navigated
+from General to a Security search result
 and back. It checked that a hidden invalid draft prevented saving,
 that changing a preset preserved custom minutes, and that Cancel and
 Save discarded or applied the draft respectively. The test used the
@@ -127,13 +156,28 @@ with and without an explicit button, rejection of non-submit and foreign
 controls, disabled controls, recursive submission suppression, detachment,
 reattachment and destruction.
 
+The first visibility regression caught a missing toggle caption when
+an unrelated label remained in the same form. The renderer now checks
+the actual label association or a matching visible caption. On Angular
+21 it passed hiding and showing the bootstrap host, focus release, stale
+callback rejection, skipped hidden submitters and stable option indices.
+Two additional tests first reproduced an unmasked password after remount
+and an attached-child error on a same-frame move. After the fixes a
+password field retained its kind across remounts. Moving a live entry
+out of a disappearing container and back retained the widget and delivered
+each edit once.
+The installed-package test also hides and restores a 300-entry select,
+changes its bound selection while hidden, then sends a stale event from
+the released widget. The X11 scenario is defined in the workflow. It
+has not yet run on this revision.
+
 The logical renderer exercised 512 choices, navigation without a change
 event, selection, reordering and reuse of the same dropdown. An independent
 consumer installed the tarball, reinstalled offline and rebuilt
-the external template with 300 choices on Angular 18.2.14, 21.2.27 and
-22.3.3. On each of these three rows a separate external form called
+the external template with 300 choices on Angular 18.2.14, 19.2.25,
+20.3.36, 21.2.27 and 22.3.3. On each of these five rows a separate external form called
 `requestSubmit()` twice. Each input delivered one submit event, no
-click and a visible count change. Angular 19 and 20 still need hosted
+click and a visible count change. All five rows still need hosted
 results for this addition. The GTK test definition compiles the same workspace template
 with its dropdown and checks an adjacent choice with X11 input.
 The independent ticket desk

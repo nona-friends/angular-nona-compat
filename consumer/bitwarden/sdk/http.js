@@ -13,6 +13,7 @@ const requests = new Set()
 const allowed = [
   /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
   /^GET \/api\/(?:accounts\/profile|sync\?excludeDomains=true)$/,
+  /^POST \/api\/accounts\/password-hint$/,
   /^POST \/api\/(?:sends|ciphers|folders)$/,
   /^POST \/api\/(?:fixture\/organizations|ciphers\/create)$/,
   /^POST \/api\/ciphers\/(?:import|import-organization\?organizationId=[0-9a-f-]{36})$/,
@@ -112,6 +113,16 @@ export async function sdkFetch(request) {
     init.signal?.removeEventListener('abort', abort)
     requests.delete(controller)
   }
+}
+
+export async function postPasswordHint(origin, request, signal) {
+  if (!origin || origin !== testOrigin() || typeof request?.email !== 'string' ||
+      !/^[a-z0-9_-]{1,32}@example\.invalid$/.test(request.email)) throw Error('Expected a test address')
+  const response = await sdkFetch(new SdkRequest(origin + '/api/accounts/password-hint', {
+    method: 'POST', headers: [['content-type', 'application/json']],
+    body: JSON.stringify({ email: request.email }), signal,
+  }))
+  if (response.status !== 200 || signal.aborted) throw Error('Cannot request a hint')
 }
 
 export async function readAccount(origin, path, token) {

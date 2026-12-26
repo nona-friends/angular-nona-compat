@@ -69,10 +69,34 @@ click(find(None, pyatspi.ROLE_COMBO_BOX))
 find("choice-298", pyatspi.ROLE_LABEL)
 subprocess.run(["xdotool", "key", "Up", "Return"], check=True, timeout=5)
 find("Selected choice-298", pyatspi.ROLE_LABEL)
+click(find("Hide choices", pyatspi.ROLE_PUSH_BUTTON))
+find("Show choices", pyatspi.ROLE_PUSH_BUTTON)
+# Wait for the same process to publish the hidden state in its accessibility tree.
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    try:
+        app = next((app for app in desktop if app.get_process_id() == pid), None)
+        if app is not None:
+            showing = [node for node in walk(app) if node.getState().contains(pyatspi.STATE_SHOWING)]
+            if (any(node.name == "Show choices" for node in showing)
+                    and not any(node.getRole() == pyatspi.ROLE_COMBO_BOX for node in showing)):
+                break
+    except GLib.Error:
+        pass
+    time.sleep(.05)
+else:
+    raise AssertionError("The hidden dropdown is still visible")
+click(find("Show choices", pyatspi.ROLE_PUSH_BUTTON))
+find("Hide choices", pyatspi.ROLE_PUSH_BUTTON)
+find("Selected choice-298", pyatspi.ROLE_LABEL)
+click(find(None, pyatspi.ROLE_COMBO_BOX))
+find("choice-297", pyatspi.ROLE_LABEL)
+subprocess.run(["xdotool", "key", "Up", "Return"], check=True, timeout=5)
+find("Selected choice-297", pyatspi.ROLE_LABEL)
 find("Второй 1", pyatspi.ROLE_LABEL)
 subprocess.run(["scrot","-o","/receipts/accepted.png"],check=True)
 subprocess.run(["xdotool","key","alt+F4"],check=True)
-print("PASS installed consumer native ELF, changed AOT template, GTK click and selection in a 300-choice list")
+print("PASS installed consumer native ELF, AOT template, GTK click, selection and hidden dropdown restore")
 PY
 wait "$pid"
 grep -Fx 'closed' /receipts/events.log

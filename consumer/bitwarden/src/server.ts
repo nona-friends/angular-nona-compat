@@ -16,6 +16,7 @@ import { prepareServerImport, type ImportBatch, type ImportTarget } from './serv
 import { exportPersonal } from './protected-export.js';
 import type { Preferences } from './settings.js';
 import { validAlias } from './storage.js';
+import { registrationHint } from './auth-help.js';
 import { assertItemsFit, assertSendsFit } from './ui-limits.js';
 import { changeCollection, checkAssignment, openCollections,
   type Team, type SharedFolder, type Assignment, type SharedCommand } from './sharing.js';
@@ -95,16 +96,17 @@ export class ServerAccount {
   }
 
   static async connect(alias: string, password: string, create: boolean, prefs: Preferences,
-                       signal: AbortSignal) {
+                       signal: AbortSignal, includeHint = false) {
     const origin = testOrigin();
-    if (!origin || signal.aborted || !validAlias(alias) || !password || (create && password.length < 12)) {
+    if (!origin || signal.aborted || !validAlias(alias) || !password ||
+        (create && (password.length < 12 || (includeHint && password === registrationHint)))) {
       throw Error('Invalid test account');
     }
     const profile = new ServerAccount(alias, origin);
     const stop = () => profile.cancel();
     signal.addEventListener('abort', stop, { once: true });
     try {
-      await profile.authenticate(password, create);
+      await profile.authenticate(password, create, includeHint);
       const data = await profile.sync(prefs);
       return { profile, data };
     } catch (error) {
@@ -123,7 +125,7 @@ export class ServerAccount {
     return this.token;
   }
 
-  private async authenticate(password: string, create: boolean) {
+  private async authenticate(password: string, create: boolean, includeHint: boolean) {
     const platform = this.client.platform();
     try {
       const state = platform.state();
@@ -145,7 +147,8 @@ export class ServerAccount {
         const registration = auth.registration();
         try {
           await registration.post_keys_for_user_password_registration({
-            email, salt: email, master_password: password, master_password_hint: undefined,
+            email, salt: email, master_password: password,
+            master_password_hint: includeHint ? registrationHint : undefined,
             email_verification_token: undefined, sales_assisted_token: undefined, organization_user_id: undefined,
             org_invite_token: undefined, org_sponsored_free_family_plan_token: undefined,
             accept_emergency_access_invite_token: undefined, accept_emergency_access_id: undefined,

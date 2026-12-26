@@ -21,6 +21,7 @@ export interface Gui {
 }
 interface RecordEntry {
   kind: string;
+  parent: TreeNode | null;
   widget: NativeElement;
   props: Props;
   children: NativeElement[];
@@ -62,6 +63,7 @@ function navigationKey(kind: string, keyval: number, modifiers: number) {
 }
 
 function text(node: TreeNode): string {
+  if (node.ownHidden) return '';
   if (node.kind === 'text') return node.value;
   if (node.kind === 'comment') return '';
   if (node.name === 'br') return '\n';
@@ -71,7 +73,7 @@ function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
 }
 function isInline(node: TreeNode): boolean {
-  return node.kind !== 'element' || (inline.has(node.name) && node.children.every(isInline));
+  return node.kind !== 'element' || node.ownHidden || (inline.has(node.name) && node.children.every(isInline));
 }
 function controlKind(node: TreeNode): string {
   if (node.kind === 'text') return 'text';
@@ -98,7 +100,7 @@ function controlKind(node: TreeNode): string {
 }
 
 function labelText(node: TreeNode): string {
-  if (['input', 'n-input', 'textarea', 'select', 'button', 'n-button'].includes(node.name)) return '';
+  if (node.ownHidden || ['input', 'n-input', 'textarea', 'select', 'button', 'n-button'].includes(node.name)) return '';
   return node.kind === 'text' ? node.value : node.children.map(labelText).join('');
 }
 
@@ -108,11 +110,13 @@ interface Labels {
 }
 
 function collectLabels(node: TreeNode, labels: Labels) {
+  if (node.ownHidden) return;
   const id = node.id;
   if (id && !labels.references.has(id)) labels.references.set(id, node);
   if (node.name === 'label') {
     const control = node.properties.get('htmlFor') ?? property(node, 'for');
-    if (control) labels.explicit.set(String(control), labelText(node).trim());
+    const caption = labelText(node).trim();
+    if (control && caption) labels.explicit.set(String(control), caption);
   }
   for (const child of node.children) collectLabels(child, labels);
 }
@@ -130,7 +134,7 @@ function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
     if (parts.length) return parts.join(' ');
   }
   const parentLabel = node.closest('label');
-  const label = labels.explicit.get(node.id) ?? (parentLabel ? labelText(parentLabel).trim() : undefined);
+  const label = labels.explicit.get(node.id) ?? (parentLabel ? labelText(parentLabel).trim() || undefined : undefined);
   return String(property(node, 'aria-label') ?? node.properties.get('ariaLabel') ?? label ??
     property(node, 'placeholder') ?? fallback);
 }
@@ -141,7 +145,8 @@ function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
   if (node.properties.get('multiple') ?? node.hasAttribute('multiple')) throw Error('Native select does not support multiple');
   const options = node.optionNodes;
   const selected = node.selectedIndex;
-  const enabled = options.flatMap((option, index) => option.ownDisabled ? [] : [index]);
+  // Keep logical indices stable even as options enter or leave the native list.
+  const enabled = options.flatMap((option, index) => option.ownDisabled || option.ownHidden ? [] : [index]);
   const size = enabled.length > 256 ? 254 : 256;
   const page = record?.optionPage;
   const start = page && page.selected === options[selected] && page.start < enabled.length && size === 254
@@ -176,9 +181,15 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
   }
   if (kind === 'toggle') {
     const label = accessibleName(node, labels);
-    const hasVisibleLabel = node.closest('label') || labels.explicit.has(node.id) || node.parent?.children.some(child => child.name === 'label');
+    const enclosing = node.closest('label');
+    // Some libraries put an unbound visible label next to an aria-labelled
+    // switch. Match its caption so an unrelated label cannot hide this one.
+    const hasVisibleLabel = labels.explicit.has(node.id) || (enclosing && labelText(enclosing).trim()) ||
+      (label && node.parent?.children.some(child => child.name === 'label' &&
+        !property(child, 'for') && !property(child, 'htmlFor') &&
+        labelText(child).trim().replace(/:$/, '') === label.replace(/:$/, '')));
     return {text: hasVisibleLabel ? '' : label, accessibleName: label, checked: node.checked,
-      enabled: !node.disabled, height: 40, ...(hasVisibleLabel ? {width: 48} : {})};
+      enabled: !node.disabled, height: 40, width: hasVisibleLabel ? 48 : 'auto'};
   }
   if (kind === 'dropdown') return dropdown(node, labels, record);
   if (kind === 'textview') return {text: node.value,
@@ -203,7 +214,7 @@ export class Scene {
     }});
   }
   private activateButton(node: TreeNode) {
-    if (this.closed || !node.isConnected || node.disabled) return;
+    if (this.closed || !node.isConnected || node.hiddenInTree || node.disabled) return;
     const click = this.renderer.dispatch(node, 'click');
     const form = node.closest('form');
     if (!this.closed && !click.defaultPrevented && form && form.isConnected && !node.disabled && isSubmitter(node)) {
@@ -220,7 +231,7 @@ export class Scene {
     let fields = 0;
     const visit = (parent: TreeNode) => {
       for (const child of parent.children) {
-        if (child.name === 'form') continue;
+        if (child.name === 'form' || child.ownHidden) continue;
         if (isSubmitter(child)) { submitter = child; return; }
         const kind = this.live.get(child)?.kind;
         if (kind === 'entry' || kind === 'password') fields++;
@@ -248,13 +259,16 @@ export class Scene {
   private sync(node: TreeNode, seen: Set<TreeNode>, labels: Labels,
     replacements: RecordEntry[]): NativeElement {
     const kind = node === this.renderer.host ? 'column' : controlKind(node);
+    if (node.name === 'input' || node.name === 'n-input') {
+      // A remount must never copy a retained password to an ordinary entry.
+      if (node.nativeInputKind !== null && node.nativeInputKind !== kind) {
+        throw Error('Changing the native input kind requires separate template branches');
+      }
+      node.nativeInputKind = kind;
+    }
     let entry = this.live.get(node);
     let reattach = false;
     if (entry && entry.kind !== kind) {
-      // Never apply password changes to an ordinary entry, or expose a prior password as text.
-      if (node.name === 'input' || node.name === 'n-input') {
-        throw Error('Changing the native input kind requires separate template branches');
-      }
       // dispose() destroys the entire native subtree. Detached children keep their window owner.
       if (entry.children.length) {
         entry.widget.setChildren([]);
@@ -264,21 +278,25 @@ export class Scene {
       entry.widget.dispose();
       entry = undefined;
     }
-    let visible = node.children.filter(n => n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()) &&
-      !(n.name === 'input' && fieldType(n) === 'hidden'));
+    // A hidden bootstrap host keeps only the empty window root. Every other
+    // hidden subtree drops out of the seen set and releases its GTK resources.
+    let visible = node.ownHidden ? [] : node.children.filter(n =>
+      !n.ownHidden && n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()));
     if (node.name === 'tui-textfield') {
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
+    // A retained widget already has a window owner. Mount its new parent first.
+    if (!entry && visible.some(child => this.live.has(child))) reattach = true;
     const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels, replacements)) : [];
-    const props = properties(node, kind, labels, entry);
+    const props: Props = node.ownHidden ? {gap: 0, padding: 0, align: 'stretch'} : properties(node, kind, labels, entry);
     if (!entry) {
       const widget = new this.gui.Element(kind, props, reattach ? [] : children);
-      const record: RecordEntry = {kind, widget, props, children, unsubscribe: []};
+      const record: RecordEntry = {kind, widget, parent: node.parent, props, children, unsubscribe: []};
       if (reattach && children.length) replacements.push(record);
       const on = (event: string, callback: Parameters<NativeElement['on']>[1]) =>
         record.unsubscribe.push(widget.on(event, payload => {
           // A delayed native event must not mutate a detached or re-created control.
-          if (!this.closed && node.isConnected && this.live.get(node) === record) callback(payload);
+          if (!this.closed && node.isConnected && !node.hiddenInTree && this.live.get(node) === record) callback(payload);
         }));
       if (kind === 'button') on('activate', () => this.activateButton(node));
       if (kind === 'toggle') on('change', event => {
@@ -301,7 +319,7 @@ export class Scene {
         }
         const selected = Number(event.selectedId);
         const option = node.optionNodes[selected];
-        if (!option || option.disabled) return;
+        if (!option || option.disabled || option.ownHidden) return;
         record.optionPage = undefined;
         node.selectOption(selected);
         record.props.selectedId = event.selectedId;
@@ -356,14 +374,34 @@ export class Scene {
         entry.widget.setChildren(children);
       }
       entry.props = props;
+      entry.parent = node.parent;
       entry.children = children;
     }
     seen.add(node);
     return entry.widget;
   }
+  private detachMoves() {
+    // The old parent may be hidden, removed or visited after the destination.
+    // Leave siblings and same-parent reorders in place to preserve their focus.
+    const moves = new Map<RecordEntry, Set<NativeElement>>();
+    for (const [node, record] of this.live) {
+      if (!node.parent || !record.parent || record.parent === node.parent) continue;
+      const from = this.live.get(record.parent);
+      if (!from) continue;
+      const leaving = moves.get(from) ?? new Set<NativeElement>();
+      leaving.add(record.widget);
+      moves.set(from, leaving);
+    }
+    for (const [from, leaving] of moves) {
+      const kept = from.children.filter(child => !leaving.has(child));
+      from.widget.setChildren(kept);
+      from.children = kept;
+    }
+  }
   commit() {
     if (this.closed) return;
     this.renderer.flushDestroyed();
+    this.detachMoves();
     const seen = new Set<TreeNode>();
     const labels: Labels = {explicit: new Map(), references: new Map()};
     collectLabels(this.renderer.host, labels);

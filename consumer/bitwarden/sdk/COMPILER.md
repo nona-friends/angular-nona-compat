@@ -1,0 +1,91 @@
+# Reproducing the standalone SDK compilation timeout
+
+The [Linux SDK job](https://github.com/nona-friends/angular-nona-compat/actions/runs/51942489657/job/160595976269)
+ran on Ubuntu 24.04 x86-64 with PR head
+`58441838e09ad200f47592952d09334507f9f53b`. The harness uses the official
+SDK JavaScript fallback without Angular, GTK, WebAssembly, an account,
+network calls from the SDK or a browser environment.
+
+## Original reproduction
+
+In a fresh checkout of that commit use Node 22.22.3, npm, curl, tar and file.
+
+```sh
+npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
+mkdir -p out
+curl -fsSL -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
+node consumer/bitwarden/sdk/build.mjs
+bash ci/build-elf.sh sdk-probe
+```
+
+The first script verifies the SDK tarball against the pinned integrity
+digest and runs the bundled probe in a Node VM. The four final messages were
+
+```text
+SDK initialized
+SDK client constructed
+SDK generator returned a valid length
+SDK closed
+```
+
+The build script checked the release archive SHA-256
+`809bdfa515a4336709f30374910bfe43659636896a3dbec13ae4551160c70da5`.
+The self-hosted CLI printed `0.38.0`. At 14:37:22 UTC on 2026-12-26
+it entered the timed command below. The runner reported exit 124 at
+14:52:22 UTC. No other compiler output or SDK ELF run was recorded.
+
+```sh
+timeout 900 out/sdk-probe/sdk/nona-0.38.0-linux-x64/nona build out/sdk-probe/probe.js -o out/sdk-probe/probe --target linux-x64
+```
+
+The evidence places this failure in the compile command. It cannot
+distinguish slow progress, a stalled compiler or a particular phase.
+The original job did not record a hash of the input bundle. Later probes
+also refresh generated views on memory growth and check that behavior.
+
+## Current experiment
+
+Use the [build instructions](../README.md#build) and the
+[standalone probe](../README.md#coverage) on the current checkout.
+The build host for Nona uses Node 26.9.0 and source revision
+`3a785121c27273241c9b92d2efe42c8dbde96958`. Both jobs use a fresh archive,
+the release lockfile, their own compiler cache and a 2400 second deadline.
+The SDK job runs Nona's `bench/compiler/instrument.mjs` against the temporary
+compiler output. The Desktop job uses the uninstrumented compiler.
+
+Read `out/sdk-probe/receipts` or `out/bitwarden/receipts` for the revision,
+input and compiler hashes, build stage, elapsed time, maximum RSS and exit
+code. The SDK job also stores hashes of the instrumentation and a trace.
+Each begin event in `phases.jsonl` has an ID. Match end events by ID.
+An open phase at exit shows where to investigate. A passing SDK run also
+requires all five markers in an isolated Ubuntu container, including the
+memory-growth marker, and a zero process exit. The separate GTK job must
+pass native input and teardown before publishing a Desktop artifact.
+
+## Cross-compilation control
+
+On Windows x86-64, Node 26.9.0 built that archived Nona release using
+`npm ci --offline --ignore-scripts` and `npm run build`. The application
+input was `bundle.js` from `npm run test:consumer -- 21` on Node 22.22.3.
+The small input was `console.log('Source compiler check');` followed by CRLF.
+Both runs used the same input path within an otherwise fresh directory.
+For each input, run the following commands in the temporary compiler directory
+with the input saved as `probe.js`.
+
+```sh
+export NONA_CACHE_DIR="$PWD/cache"
+node dist/cli.js build probe.js -o a --target linux-x64
+node bench/compiler/instrument.mjs .
+NONA_PROFILE="$PWD/phases.jsonl" node dist/cli.js build probe.js -o b --target linux-x64
+sha256sum probe.js a b
+cmp a b
+```
+
+| Control | Input SHA-256 | Common ELF SHA-256 |
+| --- | --- | --- |
+| Small script | `be5962079dfffad3752fb00d81d19de247a932ec11e8478407521139cf123e7a` | `00967bbd86c4bb21097d08f3a92766f3aad8f16f853a848748aa23245845cce7` |
+| Angular 21.2.27, 769898 bytes | `c30161f552593abca1235982b247b836761172cbe34d22375c98511eb225d87d` | `f19cd3ba8a5a68ef4f3be21a97bf7cbb9d46bf52a11b35acd22120cce1fdecf5` |
+
+The Angular run wrote two distinct cache entries and reached linking.
+The two ELF files each measured 34045952 bytes after the remount fixes.
+No Linux execution is inferred from the cross-compiled files.

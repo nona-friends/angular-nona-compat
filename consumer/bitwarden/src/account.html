@@ -23,8 +23,17 @@
     <input id="confirm" type="password" [value]="confirmation()" (input)="confirmation.set($any($event.target).value)" />
     <p>Use at least 12 characters.</p>
   }
+  @if (server() === 'register') {
+    <input type="checkbox" aria-label="Add synthetic password hint" [checked]="includeHint()"
+      (change)="includeHint.set($any($event.target).checked)" />
+    <p [hidden]="!includeHint()">The fixed hint “{{ hint }}” goes to the test service in plain text.</p>
+    @if (hintMatchesPassword()) { <p>The password must differ from its hint.</p> }
+  }
   <n-row [gap]="8">
     <button type="submit" [disabled]="!valid()">{{ server() === 'register' ? 'Register and sign in' : server() === 'login' ? 'Sign in' : reprompt() ? 'Verify password' : exporting() ? 'Save export' : alias() ? 'Unlock' : 'Create profile' }}</button>
     <button type="button" [disabled]="busy()" (click)="cancelled.emit()">{{ exporting() || reprompt() ? 'Cancel' : 'Back to profiles' }}</button>
+    @if (server() === 'login') {
+      <button type="button" [disabled]="busy()" (click)="requestHint()">Get password hint</button>
+    }
   </n-row>
 </form>

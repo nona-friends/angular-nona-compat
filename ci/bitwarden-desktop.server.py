@@ -8,6 +8,7 @@ import base64
 import json
 import re
 import secrets
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15,7 +16,10 @@ from urllib.parse import parse_qs
 
 
 LIMIT = 8 * 1024 * 1024
+SESSION_SECONDS = 3600
 KDF = {"kdfType": 0, "iterations": 600000}
+TEST_EMAIL = re.compile(r"[a-z0-9_-]{1,32}@example\.invalid")
+TEST_HINT = "Synthetic reminder"
 KINDS = ("login", "secureNote", "card", "identity", "sshKey", "bankAccount",
          "driversLicense", "passport")
 RESOURCE = re.compile(r"/api/(sends|ciphers|folders)(?:/([a-f0-9-]{36})(?:/(delete|restore|share|shared-folders_v2))?)?")
@@ -90,8 +94,10 @@ def date(value):
 
 
 def registration(body):
-    email = body["email"].strip().lower()
-    require(re.fullmatch(r"[a-z0-9_.+-]{1,64}@example\.invalid", email))
+    email = body["email"]
+    require(TEST_EMAIL.fullmatch(email))
+    hint = body.get("masterPasswordHint")
+    require(hint is None or hint == TEST_HINT)
     auth = body["masterPasswordAuthentication"]
     unlock = body["masterPasswordUnlock"]
     require(auth["kdf"] == unlock["kdf"] == KDF)
@@ -112,7 +118,7 @@ def registration(body):
     snapshot = {field: keys[field] for field in ("publicKeyEncryptionKeyPair", "signatureKeyPair", "securityState")}
     return {
         "profile": {"id": str(uuid.uuid4()), "email": email, "organizations": [], "accountKeys": snapshot},
-        "verifier": verifier, "keys": keys, "unlock": option, "token": None,
+        "verifier": verifier, "keys": keys, "unlock": option, "token": None, "has_hint": hint is not None,
         "sends": {}, "ciphers": {}, "folders": {}, "collections": {},
     }
 
@@ -126,9 +132,10 @@ def token(account, form):
         return 400, {"error": "invalid_grant", "error_description": "Invalid fixture credentials"}
     # One opaque session per login. A new login invalidates the previous session.
     account["token"] = secrets.token_urlsafe(32)
+    account["expires_at"] = time.monotonic() + SESSION_SECONDS
     return 200, {
         "access_token": account["token"], "token_type": "Bearer",
-        "expires_in": 3600, "scope": "api offline_access",
+        "expires_in": SESSION_SECONDS, "scope": "api offline_access",
         "AccountKeys": account["keys"], "Kdf": KDF["kdfType"], "KdfIterations": KDF["iterations"],
         "UserDecryptionOptions": {"HasMasterPassword": True, "MasterPasswordUnlock": account["unlock"]},
     }
@@ -509,6 +516,13 @@ def text_send(body, old):
 
 class Fixture(HTTPServer):
     account = None
+    # One in-process receipt. No mail transport, address, message or HTTP reader.
+    _hint_delivered = False
+
+    def take_hint_delivery(self):
+        delivered = self._hint_delivered
+        self._hint_delivered = False
+        return delivered
 
     def handle_error(self, request, client_address):
         pass  # Never print requests, payloads or exception details.
@@ -569,9 +583,16 @@ class Handler(BaseHTTPRequestHandler):
             return 200, {"kdfSettings": KDF, "salt": account["unlock"]["Salt"]}
         if method == "POST" and path == "/identity/connect/token":
             return token(account, self.body(form=True))
+        if method == "POST" and path == "/api/accounts/password-hint":
+            body = self.body()
+            require("Authorization" not in self.headers and "Cookie" not in self.headers)
+            require(set(body) == {"email"} and TEST_EMAIL.fullmatch(body["email"]))
+            if account and account["has_hint"] and account["profile"]["email"] == body["email"]:
+                self.server._hint_delivered = True
+            return 200, {}
 
         authorization = self.headers.get("Authorization", "")
-        if not (account and account["token"] and authorization.isascii()
+        if not (account and account["token"] and time.monotonic() < account["expires_at"] and authorization.isascii()
                 and secrets.compare_digest(authorization, "Bearer " + account["token"])):
             return 401, {}
         if method == "GET" and path == "/api/accounts/profile":

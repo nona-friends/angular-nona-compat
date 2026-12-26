@@ -38,7 +38,7 @@ delete process.env.NONA_BITWARDEN_TEST_PORT
 async function exercise(port) {
   const { gui, all, close } = createTestGui()
   const calls = []
-  let fault, paused, denyUpdate = false, aborted = false, closed = 0
+  let fault, paused, hintReply, denyUpdate = false, denyHint = false, aborted = false, closed = 0
   // Drive the one-hour token deadline without sleeping or changing SDK time.
   const deadlines = new Map()
   const context = {
@@ -65,6 +65,20 @@ async function exercise(port) {
       if (init.body) {
         const body = await new Request(url, init).text()
         assert.ok(!body.includes(marker) && !body.includes(password), 'Sent a plaintext fixture')
+        if (path === '/identity/accounts/register/finish') {
+          assert.equal(JSON.parse(body).masterPasswordHint, 'Synthetic reminder')
+        }
+        if (path === '/api/accounts/password-hint') {
+          const request = JSON.parse(body)
+          assert.deepEqual(Object.keys(request), ['email'])
+          assert.ok(request.email === alias + '@example.invalid' || request.email === 'unknown@example.invalid')
+          assert.ok(!new Headers(init.headers).has('authorization'))
+          if (hintReply) await hintReply.promise
+          if (denyHint) {
+            denyHint = false
+            return Response.json({}, { status: 503 })
+          }
+        }
         if (path === '/api/ciphers/import' || path === '/api/ciphers/import-organization') {
           const payload = JSON.parse(body)
           const invalid = async (change, status = 400) => {
@@ -153,17 +167,66 @@ async function exercise(port) {
   try {
     exerciseSync(context.parseSync)
     console.log('PASS strict sync schema, personal types, team roles, permissions and cross-team references')
+    await click('Sign in to test server')
+    await enter('Profile alias', 'unknown')
+    await enter('Test password', password, 'password')
+    await click('Get password hint')
+    assert.ok(!all('password').length)
+    assert.equal(find('entry', 'Hint account alias').props.text, 'unknown')
+    await enter('Hint account alias', 'unknown@other.invalid')
+    assert.equal(find('button', 'Request hint').props.enabled, false)
+    await enter('Hint account alias', 'unknown')
+    await click('Cancel')
+    assert.ok(!find('password', 'Test password').props.text)
+    assert.equal(find('entry', 'Profile alias').props.text, 'unknown')
+    const hintPost = 'POST /api/accounts/password-hint'
+    assert.equal(count(hintPost), 0)
+    await click('Get password hint')
+    await enter('Hint account alias', 'edited')
+    vault.escape()
+    await client.applied()
+    assert.equal(find('entry', 'Profile alias').props.text, 'edited')
+    await click('Get password hint')
+    await enter('Hint account alias', 'unknown')
+    hintReply = Promise.withResolvers()
+    activate('button', 'Request hint', 'activate', {})
+    await client.applied()
+    assert.equal(find('entry', 'Hint account alias').props.enabled, false)
+    assert.equal(find('button', 'Cancel').props.enabled, false)
+    hintReply.resolve()
+    await vault.settled()
+    await client.applied()
+    hintReply = undefined
+    assert.equal(count(hintPost), 1)
+    const unknownNotice = vault.alert()
+    assert.ok(unknownNotice.startsWith('Request accepted.') && !vault.profile)
+    await click('Back to profiles')
     await click('Register on test server')
+    const hintText = () => all('text').some(node => node.props.text.includes('Synthetic reminder'))
+    assert.ok(!hintText())
+    await change('Add synthetic password hint', true)
+    assert.ok(hintText())
     await enter('Profile alias', 'user@example.invalid')
     await enter('Test password', password, 'password')
     await enter('Confirm test password', password, 'password')
     assert.equal(find('button', 'Register and sign in').props.enabled, false)
     await enter('Profile alias', alias)
+    await enter('Test password', 'Synthetic reminder', 'password')
+    await enter('Confirm test password', 'Synthetic reminder', 'password')
+    assert.equal(find('button', 'Register and sign in').props.enabled, false)
+    assert.equal(count('POST /identity/accounts/register/finish'), 0)
+    await enter('Test password', password, 'password')
+    await enter('Confirm test password', password, 'password')
     await click('Register and sign in')
     assert.ok(find('button', 'Sync now') && !vault.items().length)
     assert.ok(!find('button', 'Bulk actions') && !find('button', 'Export vault'))
     assert.ok(count('POST /identity/accounts/register/finish') === 1 && count('GET /api/sync') === 1)
     console.log('PASS SDK V2 registration, password login, unlock and empty sync')
+    if (process.argv[2] === '--registration') {
+      await click('Lock vault')
+      locked()
+      return
+    }
     const requests = calls.length
     context.process.env.NONA_BITWARDEN_TEST_PORT = port === '41234' ? '41235' : '41234'
     await click('Sync now')
@@ -259,6 +322,18 @@ async function exercise(port) {
     }
     await click('Lock vault')
     locked()
+    await click('Get password hint')
+    assert.equal(find('entry', 'Hint account alias').props.text, alias)
+    assert.equal(find('entry', 'Hint account alias').props.enabled, false)
+    vault.sendHint('unknown')
+    assert.equal(count(hintPost), 1)
+    denyHint = true
+    await click('Request hint')
+    assert.ok(vault.alert().startsWith('Could not request') && !denyHint && !vault.profile)
+    await click('Request hint')
+    locked()
+    assert.ok(vault.alert() === unknownNotice && !hintText() && count(hintPost) === 3)
+    console.log('PASS isolated hint requests, alias validation, no password retention, generic reply and retry')
     await signIn('wrong-synthetic-value')
     locked()
     await click('Back to profiles')
@@ -294,6 +369,10 @@ async function exercise(port) {
     deadlines.values().next().value()
     await vault.settled()
     await client.applied()
+    assert.equal(vault.screen(), 'expired')
+    assert.ok(!vault.profile && !vault.items().length && !vault.teams().length && !all('password').length)
+    assert.equal(deadlines.size, 0)
+    await click('Return to sign in')
     locked()
     console.log('PASS rejected organization write before sync and token deadline both lock the vault')
     await signIn(password)
@@ -313,8 +392,10 @@ async function exercise(port) {
   } catch (error) {
     console.error('Last fixture requests', calls.slice(-5).join(', '))
     throw error
-  } finally { close() }
-  assert.equal(closed, 1)
+  } finally {
+    close()
+    assert.equal(closed, 1)
+  }
 }
 
 const server = spawn(process.platform === 'win32' ? 'python.exe' : 'python3', ['-u', script],

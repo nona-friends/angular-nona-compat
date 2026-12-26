@@ -8,6 +8,7 @@ on:
       - 'test-gui.mjs'
       - 'tsconfig.base.json'
       - 'ci/bitwarden-desktop.*'
+      - 'ci/bitwarden-hint.test.py'
       - 'ci/bitwarden_desktop_remote.py'
       - 'ci/build-elf.sh'
       - 'matrix/21/**'
@@ -16,10 +17,17 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+# Keep the running diagnostic and only the latest subsequent revision of a PR.
+# Manual runs have independent groups.
+concurrency:
+  group: desktop-vault-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
 jobs:
   sdk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,13 +41,22 @@ jobs:
           mkdir -p out
           curl -fsSL --retry 3 -o out/sdk.tgz https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
           node consumer/bitwarden/sdk/build.mjs
-      - name: Compile the same SDK probe to an ELF
-        run: bash ci/bitwarden-desktop.build.sh sdk-probe
+      - uses: actions/checkout@v4
+        with:
+          repository: nona-friends/nona
+          ref: 3a785121c27273241c9b92d2efe42c8dbde96958
+          path: out/nona-v038
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.9.0
+      - name: Trace the compiler phases for the same SDK probe
+        run: bash ci/bitwarden-desktop.build.sh sdk-probe out/nona-v038
       - name: Run the SDK in Ubuntu without Node
         run: |
           cd out/sdk-probe
           docker run --rm --network none -v "$PWD/probe:/probe:ro" ubuntu:24.04 \
-            bash -ec '! command -v node && timeout 60 /probe' | tee sdk.log
+            bash -ec 'if command -v node || command -v npm; then exit 1; fi; timeout 60 /probe' | tee sdk.log
           grep -Fxq 'SDK initialized' sdk.log
           grep -Fxq 'SDK client constructed' sdk.log
           grep -Fxq 'SDK views refreshed after growth' sdk.log
@@ -58,7 +75,7 @@ jobs:
             out/sdk-probe/receipts/
   desktop:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,12 +100,22 @@ jobs:
           npm run build:bitwarden -- out/upstream
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
           npm run test:server | tee out/bitwarden/receipts/server.log
-      - name: Compile the tested application bundle with Nona v0.38.0
+      - uses: actions/checkout@v4
+        with:
+          repository: nona-friends/nona
+          ref: 3a785121c27273241c9b92d2efe42c8dbde96958
+          path: out/nona-v038
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.9.0
+      - name: Compile the tested application with the uninstrumented Nona v0.38.0 compiler
         run: |
           mkdir -p out/21
           cp out/bitwarden/desktop.js out/21/probe.js
-          bash ci/bitwarden-desktop.build.sh 21
+          bash ci/bitwarden-desktop.build.sh 21 out/nona-v038
           cp out/21/probe out/bitwarden/desktop
       - name: Exercise GTK with native input on X11
         run: |
@@ -122,7 +149,7 @@ jobs:
           if grep -q '/bitwarden_license/' out/sdk-files; then exit 1; fi
           gzip out/bitwarden/*.tar
           cd out/bitwarden
-          sha256sum desktop *.tar.gz LICENSE*.txt sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
+          sha256sum desktop *.tar.gz LICENSE*.txt THIRD_PARTY_NOTICES.md sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-vault-ubuntu-x64
@@ -130,6 +157,7 @@ jobs:
             out/bitwarden/desktop
             out/bitwarden/*.tar.gz
             out/bitwarden/LICENSE*.txt
+            out/bitwarden/THIRD_PARTY_NOTICES.md
             out/bitwarden/sdk-revision.txt
             out/bitwarden/consumer-lock.json
             out/bitwarden/upstream.json

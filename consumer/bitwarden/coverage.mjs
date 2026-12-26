@@ -41,7 +41,7 @@ function scenarioMap() {
     'profile.lock': partial(
       'Lock an offline profile or isolated server session. Reopen with a test password or local session PIN.',
       'Offline server unlock, PIN before first unlock, biometrics and remote unlock methods.',
-      [vault('  lock() {'), source('profile.ts', 'static async open(')],
+      [vault('  lock(expired = false)'), source('profile.ts', 'static async open(')],
       [profile('const unlock = async value'), pin("await ui.click('Use PIN')"), server('assert.ok(aborted)')],
       [gtk('click("x11fixture")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
     'vault.list': partial(
@@ -72,7 +72,8 @@ function scenarioMap() {
     'settings.search': partial(
       'Search a local settings list with the upstream search function.',
       'Localized settings catalogue and account restrictions.',
-      [source('settings.ts', '? searchSettings(')], [logical("await input('Search settings',")]),
+      [source('settings.ts', '? searchSettings('), source('settings.ts', 'this.state.entries()')],
+      [logical("await input('Search settings',")]),
     'settings.timeout': partial(
       'Configure inactivity timeout and lock an offline profile or end a sample session.',
       'Unlock methods, policy-enforced timeouts and configurable timeout actions.',
@@ -102,7 +103,11 @@ function scenarioMap() {
       [gtk('click("Preview import")'), gtk('click("Confirm import")'), gtk('click("Confirm restore")')]),
     'routing.guard': missing('Angular route guards, redirects and wrapper routes.'),
     'routing.layout': missing('Anonymous layout, nested router outlets and secondary pages.'),
-    'auth.timeout': missing('Authentication request timeout screen.'),
+    'auth.timeout': partial(
+      'Clear the isolated account at token expiry, explain the expired session and return to sign-in.',
+      'Router, refresh tokens, other authentication methods and account-switcher outlet.',
+      [source('auth-help.ts', 'export class AuthenticationTimeout'), vault('this.sessionDeadline = setTimeout(')],
+      [server("await click('Return to sign in')")]),
     'auth.deviceVerification': missing('Verification of a new device.'),
     'auth.signup': partial(
       'Complete a synthetic password registration on the isolated server with SDK V2 account keys.',
@@ -119,7 +124,12 @@ function scenarioMap() {
     'auth.environment': missing('Selection and configuration of server environments.'),
     'auth.sso': missing('Single sign-on.'),
     'auth.approval': missing('Login by device or administrator approval.'),
-    'auth.hint': missing('Master password hint request.'),
+    'auth.hint': partial(
+      'Request the optional fixed test hint for a synthetic alias, with a generic response and no external delivery.',
+      'Production providers, real mail services and free-form hints.',
+      [source('auth-help.ts', 'new PasswordHintRequest('), vault('  sendHint(alias:')],
+      [server("assert.ok(vault.alert() === unknownNotice"), link('ci/bitwarden-hint.test.py', 'def test_omitted_hint(')],
+      [remoteGtk('click("Request hint")')]),
     'auth.mfa': missing('Account two-factor authentication.'),
     'auth.password': missing('Set, change or remove an account master password.'),
     'auth.connector': missing('Key Connector domain confirmation.'),

@@ -1,5 +1,8 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, input, linkedSignal, output, signal } from '@angular/core';
-import { searchSettings } from './search-settings.js';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
+import { settingsSection } from './upstream/settings/definitions/setting-definition.js';
+import { SETTINGS_STATE_PAGES, SettingsStateService } from './upstream/settings/definitions/settings-state.service.js';
+import { searchSettings } from './upstream/settings/search/search-settings.js';
+import type { SettingsPage } from './upstream/settings/settings-pages.js';
 import type { SettingsSearchEntry } from './settings-search-entry.js';
 import { SettingsSelectComponent, SettingsSwitchComponent } from './settings-controls.js';
 
@@ -50,6 +53,20 @@ const settings: readonly (SettingsSearchEntry & { action: string })[] = [
   },
 ];
 
+function settingsPages(): SettingsPage[] {
+  // Each native page renders one section in the shared SettingsComponent.
+  return (['general', 'security'] as const).map(id => ({
+    id,
+    sections: [settingsSection({
+      id,
+      headingKey: id === 'general' ? 'General' : 'Security',
+      component: SettingsComponent,
+      settings: Object.fromEntries(settings.filter(entry => entry.page === id)
+        .map(entry => [entry.id, entry] as const)),
+    })],
+  }));
+}
+
 function inRange(value: string, min: number, max: number) {
   return /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
 }
@@ -58,10 +75,15 @@ function inRange(value: string, min: number, max: number) {
   standalone: true,
   selector: 'vault-settings',
   imports: [SettingsSelectComponent, SettingsSwitchComponent],
+  providers: [
+    { provide: SETTINGS_STATE_PAGES, useFactory: settingsPages },
+    SettingsStateService,
+  ],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './settings.html',
 })
 export class SettingsComponent {
+  private readonly state = inject(SettingsStateService);
   readonly prefs = input.required<Preferences>();
   readonly local = input(false);
   readonly hasPin = input(false);
@@ -90,7 +112,7 @@ export class SettingsComponent {
 
   readonly results = computed(() => {
     const query = this.searching() ? this.query().trim() : '';
-    const entries = settings.filter(entry => this.local() || entry.id !== 'pin');
+    const entries = this.state.entries().filter(entry => this.local() || entry.id !== 'pin');
     // Search all accessible settings, even when opened from a single section.
     return query
       ? searchSettings(entries, query, key => key)

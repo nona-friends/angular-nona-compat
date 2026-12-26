@@ -34,7 +34,12 @@ const modules = {
   'libs/vault/src/directives/remount-on.directive.ts': 'upstream/vault/directives/remount-on.directive.ts',
   'libs/angular/src/platform/pipes/ellipsis.pipe.ts': 'upstream/angular/ellipsis.pipe.ts',
   'libs/angular/src/pipes/pluralize.pipe.ts': 'upstream/angular/pluralize.pipe.ts',
-  'apps/desktop/src/app/accounts/settings/search/search-settings.ts': 'search-settings.ts',
+  'libs/ui/common/src/di/safe-injection-token.ts': 'upstream/ui-common/safe-injection-token.ts',
+  'libs/common/src/auth/models/request/password-hint.request.ts': 'upstream/common/password-hint.request.ts',
+}
+for (const file of ['definitions/setting-definition.ts', 'definitions/settings-state.service.ts',
+  'search/settings-search-entry.ts', 'search/search-settings.ts']) {
+  modules['apps/desktop/src/app/accounts/settings/' + file] = 'upstream/settings/' + file
 }
 for (const file of ['import-ciphers.request.ts', 'import-organization-ciphers.request.ts', 'kvp.request.ts']) {
   modules['libs/common/src/models/request/' + file] = 'upstream/common/models/request/' + file
