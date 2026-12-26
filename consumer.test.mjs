@@ -69,13 +69,19 @@ for (const title of ['Первый', 'Второй']) {
         <option [value]="option">{{ option }}</option>
       }
     </select>
-    <n-text native>{{ selected() }}</n-text>
+    <n-text native>Selected {{ selected() }}</n-text>
   </n-column>`)
   if (title === 'Второй') {
     const original = await readFile(resolve(src, 'main.ts'), 'utf8')
     await writeFile(resolve(src, 'main.ts'), "import {initialCount} from '@example/count';\n" +
       original.replace('signal(0)', 'signal(initialCount)'))
     run(process.execPath, [...cli, '--workspace'], directory)
+    if (process.argv.includes('--elf')) {
+      // Compile the same workspace entry and template the logical witness
+      // exercises, including the 300-choice dropdown.
+      console.log(run(process.execPath, [...cli.slice(0,4), 'native', '--workspace', '--elf'], directory))
+      await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
+    }
     await writeFile(resolve(src, 'main.ts'), original)
   } else {
     run(process.execPath, cli, directory)
@@ -94,11 +100,11 @@ for (const title of ['Первый', 'Второй']) {
   assert.equal(selector.props.selectedId, '299')
   selector.events.get('change')({selectedId: selector.props.items[0].id})
   await sandbox.consumer.applied()
-  assert.equal(all('text')[1].props.text.trim(), 'choice-299')
+  assert.equal(all('text')[1].props.text.trim(), 'Selected choice-299')
   assert.ok(selector.props.items.some(item => item.id === '1'))
   selector.events.get('change')({selectedId: '1'})
   await sandbox.consumer.applied()
-  assert.equal(all('text')[1].props.text.trim(), 'choice-1')
+  assert.equal(all('text')[1].props.text.trim(), 'Selected choice-1')
   sandbox.consumer.instance.choices.update(rows => [...rows].reverse())
   await sandbox.consumer.applied()
   assert.equal(all('dropdown')[0], selector)
@@ -106,14 +112,9 @@ for (const title of ['Первый', 'Второй']) {
   sandbox.consumer.instance.selected.set('choice-299')
   await sandbox.consumer.applied()
   assert.equal(selector.props.selectedId, '0')
-  assert.equal(all('text')[1].props.text.trim(), 'choice-299')
+  assert.equal(all('text')[1].props.text.trim(), 'Selected choice-299')
   close()
 }
 await writeFile(resolve(src,'app.html'), '<n-text native>{{ count( }}</n-text>')
 assert.match(run(process.execPath, cli, directory, 1), /app\.html/)
-if (process.argv.includes('--elf')) {
-  await writeFile(resolve(src,'app.html'), '<n-column native><n-text native>Второй {{ count() }}</n-text><n-button native (click)="add()">Добавить</n-button></n-column>')
-  console.log(run(process.execPath, [...cli.slice(0,4), 'native', '--elf'], directory))
-  await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
-}
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)

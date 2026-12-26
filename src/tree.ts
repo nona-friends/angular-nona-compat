@@ -35,11 +35,14 @@ export class TreeNode extends NativeEventTarget {
     if (this.ownDisabled) return true;
     // Native controls can be nested under component hosts and a disabled
     // fieldset. The first direct legend stays active, even when it wraps controls.
-    for (let branch: TreeNode = this; branch.parent; branch = branch.parent) {
-      const group = branch.parent;
-      if (group.name !== 'fieldset' || !group.ownDisabled) continue;
-      if (branch.name === 'legend' && group.children.find(node => node.name === 'legend') === branch) continue;
-      return true;
+    let branch: TreeNode = this;
+    while (branch.parent) {
+      const group: TreeNode = branch.parent;
+      if (group.name === 'fieldset' && group.ownDisabled) {
+        const exempt = branch.name === 'legend' && group.children.find(node => node.name === 'legend') === branch;
+        if (!exempt) return true;
+      }
+      branch = group;
     }
     return false;
   }

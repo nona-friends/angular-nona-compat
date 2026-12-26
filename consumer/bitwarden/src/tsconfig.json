@@ -3,9 +3,11 @@
     "paths": {
       "@bitwarden/common/vault/enums": ["./enums.ts"],
       "@bitwarden/common/platform/misc/wordlist": ["./upstream/common/wordlist.ts"],
+      "@bitwarden/common/tools/util": ["./upstream/common/tools/util.ts"],
       "@bitwarden/common/vault/utils/cipher-view-like-utils": ["./model.ts"],
       "@bitwarden/components/*": ["./upstream/components/*"],
       "@bitwarden/generator/*": ["./upstream/generator/*"],
+      "@bitwarden/importer/*": ["./upstream/importer/*"],
       "@bitwarden/vault/*": ["./upstream/vault/*"],
       "@bitwarden/angular/*": ["./upstream/angular/*"]
     }

@@ -7,7 +7,10 @@
         <button (click)="interruptedWrite.set(false)">Dismiss warning</button>
       </n-row>
     }
-    @if (screen() === 'start') {
+    @if (switchMenu(); as menu) {
+      <vault-switcher [entries]="menu" [busy]="busy()" (switched)="switchProfile($event)"
+        (forgotten)="forgetProfile($event)" (added)="switchProfile('')" (cancelled)="switchMenu.set(null)" />
+    } @else if (screen() === 'start') {
       <bit-card-content>
         <h1>Vault workspace</h1>
         <p>Bitwarden Desktop port · {{ available ? 'Isolated service enabled' : 'Offline preview with sample data' }}</p>
@@ -22,6 +25,7 @@
         }
         @if (storage) {
           <h2>Offline test profiles</h2>
+          @if (recent().length) { <button (click)="openSwitcher()">Switch account</button> }
           <p>{{ storage.persistent ? 'Encrypted in the private test directory.' : 'In memory only. Closing discards all profiles.' }}</p>
           <button (click)="choose('')">Create test profile</button>
           @for (name of accounts(); track name) {
@@ -31,6 +35,7 @@
       </bit-card-content>
     } @else if (screen() === 'account') {
       <fieldset [disabled]="busy()">
+        @if (recent().length) { <button (click)="openSwitcher()">Switch account</button> }
         <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" (submitted)="authenticate($event)" (cancelled)="end()" />
       </fieldset>
     } @else {
@@ -42,6 +47,9 @@
         }
         @if (screen() === 'list') { <button [disabled]="busy()" (click)="screen.set('generator')">Generator</button> }
         @if (alias()) {
+          @if (screen() === 'list' && !server()) {
+            <button [disabled]="busy()" (click)="openSwitcher()">Switch account</button>
+          }
           <button (click)="lock()">Lock vault</button>
         } @else {
           <button (click)="end()">End session</button>
@@ -110,8 +118,7 @@
           </n-row>
           @if (alias() && !server() && storage?.persistent) {
             <n-row [gap]="8">
-              <button (click)="openImport()">Import CSV</button>
-              <button (click)="openRestore()">Restore JSON</button>
+              <button (click)="openImport()">Import data</button>
               <button (click)="openExport()">Export vault</button>
             </n-row>
           }
@@ -128,30 +135,10 @@
             (submitted)="confirmPassword($event.password)" (cancelled)="back()" />
         }
         @case ('import') {
-          <h2>Import Bitwarden CSV</h2>
-          @if (preview(); as staged) {
-            <p>Add {{ staged.items.length | pluralize:'item':'items' }} and {{ staged.folders.length | pluralize:'folder':'folders' }}?</p>
-            <p>Import appends new records. Importing the same file twice creates duplicates.</p>
-            <button [disabled]="busy()" (click)="importBackup()">Confirm import</button>
-          } @else {
-            <p>Use synthetic logins and notes only. CSV contains readable data. Custom fields import as text.</p>
-            <p>Use a file named bitwarden-import-example.csv with mode 0600 in the private test directory.</p>
-            @if (files().length) {
-              <select aria-label="CSV file" [value]="file()" (change)="file.set($any($event.target).value)">
-                @for (name of files(); track name) {
-                  <option [value]="name">{{ name }}</option>
-                }
-              </select>
-              <button (click)="previewImport()">Preview import</button>
-            } @else {
-              <p>No matching files. Reopen this screen after adding a file.</p>
-            }
-          }
-          <button [disabled]="busy()" (click)="back()">Cancel</button>
-        }
-        @case ('restore') {
-          <vault-restore [files]="files()" [busy]="busy()" [preview]="preview()" (requested)="previewBackup($event)"
-            (confirmed)="importBackup()" (cancelled)="back()" />
+          <vault-import [alias]="alias()" [busy]="busy()" [format]="importFormat()" [files]="files()"
+            [preview]="preview()" [typeLabels]="typeLabels" (chosen)="selectSource($event)"
+            (csv)="previewImport($event)" (backup)="previewBackup($event)" (confirmed)="importBackup()"
+            (previous)="openImport()" (cancelled)="back()" />
         }
         @case ('export') {
           @if (exported()) {

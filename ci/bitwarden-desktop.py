@@ -72,7 +72,7 @@ def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
 
 
 def wait_text(name, value):
-    if name not in ("Name", "Search vault", "Profile alias"):
+    if name not in ("Name", "Search vault", "Search sources", "Profile alias"):
         raise AssertionError("Only synthetic name and search fields may be read")
 
     def matches():
@@ -106,16 +106,16 @@ def check_filtered(name):
     print("Verified filtered result", name)
 
 
-def test_password(name, *, for_export=False):
+def test_password(name, *, for_export=False, second=False):
     click(name, pyatspi.ROLE_PASSWORD_TEXT)
     wait_for("password focus", lambda: any(
         node.getState().contains(pyatspi.STATE_FOCUSED)
         for node in visible(name, pyatspi.ROLE_PASSWORD_TEXT)
     ))
     # Synthetic input via stdin, never read a password control or put it on the clipboard.
+    value = b"exportFixtureOnly562" if for_export else b"desktopFixtureOnly773"
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--file", "-"],
-                   input=b"exportFixtureOnly562" if for_export else b"desktopFixtureOnly773",
-                   check=True, timeout=8)
+                   input=b"otherFixtureOnly428" if second else value, check=True, timeout=8)
 
 
 if phase == "remote":
@@ -142,7 +142,9 @@ if phase == "reopen":
     click("Save export")
     find("Encrypted export saved", pyatspi.ROLE_HEADING, sensitive=False, timeout=180)
     click("Back to vault")
-    click("Restore JSON")
+    click("Import data")
+    click("Bitwarden encrypted JSON")
+    click("Continue import")
     test_password("Export password", for_export=True)
     click("Preview backup")
     find("Confirm restore", timeout=180)
@@ -153,10 +155,37 @@ if phase == "reopen":
         visible("Private native note", pyatspi.ROLE_PUSH_BUTTON)
     )) == 2)
     print("Verified encrypted JSON export and confirmed restore in GTK")
+    click("Switch account")
+    click("Add account")
+    find("Profile alias", pyatspi.ROLE_TEXT, timeout=120)
+    paste("Profile alias", "otherfixture")
+    test_password("Test password", second=True)
+    test_password("Confirm test password", second=True)
+    click("Create profile")
+    find("Lock vault", timeout=180)
+    wait_text("Search vault", "")
+    click("Switch account")
+    click("Switch to x11fixture")
+    find("Switch account", timeout=120)
+    click("Switch account")
+    click("Forget otherfixture")
+    wait_for("removal from switcher", lambda: not list(
+        visible("Switch to otherfixture", pyatspi.ROLE_PUSH_BUTTON, sensitive=False)
+    ))
+    click("Cancel")
+    test_password("Test password")
+    click("Unlock")
+    find("Lock vault", timeout=120)
+    paste("Search vault", ">name:imported")
+    wait_for("original profile after switching", lambda: len(list(
+        visible("Imported test note", pyatspi.ROLE_PUSH_BUTTON)
+    )) == 2)
+    print("Verified local switch, lock and removal from the menu")
     click("Lock vault")
     find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
     click("Back to profiles")
     find("x11fixture")
+    find("otherfixture")
     print("Verified encrypted profile after ELF restart")
     xdo("key", "alt+F4")
     sys.exit(0)
@@ -203,9 +232,17 @@ paste("Name", "Private native note")
 click("Save")
 paste("Search vault", "Private native note")
 check_filtered("Private native note")
-click("Import CSV")
+click("Import data")
+paste("Search sources", "csv")
+click("Bitwarden CSV")
+click("Continue import")
+click("Back to sources")
+wait_text("Search sources", "csv")
+click("Continue import")
 click("Preview import")
 click("Confirm import")
+find("Search vault", pyatspi.ROLE_TEXT, timeout=120)
+wait_text("Search vault", "Private native note")
 paste("Search vault", ">name:imported")
 check_filtered("Imported test note")
 print("Verified CSV import and indexed search")

@@ -14,6 +14,8 @@ import { SettingsComponent, type Preferences } from './settings.js';
 import { ProfileStorage } from './storage.js';
 import { LocalProfile, type VaultData } from './profile.js';
 import { AccountGate, type Credentials } from './account.js';
+import { SwitcherComponent } from './switcher.js';
+import { profileMenu } from './session-profiles.js';
 import { newId } from './sdk.js';
 import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
@@ -22,13 +24,13 @@ import { testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
 import { ServerAccount, type ServerData } from './server.js';
 import { SendComponent, type Submission } from './send.js';
-import { RestoreComponent } from './backup.js';
+import { ImportShellComponent, type ImportFormat } from './import-shell.js';
 import { prepareBackup } from './backup-data.js';
 import { canExport, readProtectedExport } from './protected-export.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'account' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
-  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'restore';
+  'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -38,7 +40,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
-    SendComponent, RestoreComponent],
+    SendComponent, ImportShellComponent, SwitcherComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -48,6 +50,8 @@ export class VaultDesktop {
   readonly prefs = signal<Preferences>(defaults);
   readonly alias = signal('');
   readonly accounts = signal<string[]>([]);
+  readonly recent = signal<string[]>([]);
+  readonly switchMenu = signal<ReturnType<typeof profileMenu> | null>(null);
   readonly alert = signal('');
   readonly interruptedWrite = signal(false);
   readonly busy = signal(false);
@@ -64,7 +68,7 @@ export class VaultDesktop {
     return { included, excluded, archived };
   });
   readonly files = signal<string[]>([]);
-  readonly file = signal('');
+  readonly importFormat = signal<ImportFormat | null>(null);
   readonly preview = signal<ReturnType<typeof prepareCsv> | null>(null);
   private verifiedAction?: () => void;
   // SDK I/O must not hold Angular stability open. The locked scene has to
@@ -156,7 +160,32 @@ export class VaultDesktop {
     this.screen.set('account');
   }
 
+  openSwitcher() {
+    if (this.busy() || !this.storage || this.profile instanceof ServerAccount ||
+        !['start', 'account', 'list'].includes(this.screen())) return;
+    this.alert.set('');
+    this.switchMenu.set(profileMenu(this.recent(), this.server() ? '' : this.alias(),
+      this.profile instanceof LocalProfile));
+  }
+
+  switchProfile(alias: string) {
+    const menu = this.switchMenu();
+    if (!menu || this.busy() || (alias ? !menu.inactive.some(entry => entry.id === alias) : !menu.canAddAccount)) return;
+    // Clear the previous vault immediately. Its SDK lock must settle before
+    // the destination's form accepts input.
+    if (this.profile) this.lock();
+    else this.end();
+    this.choose(alias);
+  }
+
+  forgetProfile(alias: string) {
+    if (this.busy() || !this.switchMenu()?.inactive.some(entry => entry.id === alias)) return;
+    this.recent.update(ids => ids.filter(id => id !== alias));
+    this.openSwitcher();
+  }
+
   authenticate(request: Credentials) {
+    if (this.switchMenu() || this.screen() !== 'account' || this.busy()) return;
     const mode = this.server();
     if (mode) {
       if (!this.available || this.busy()) return;
@@ -178,6 +207,10 @@ export class VaultDesktop {
     }
     const storage = this.storage;
     if (!storage) return;
+    if (!this.recent().includes(request.alias) && !profileMenu(this.recent(), '', false).canAddAccount) {
+      this.alert.set('Account limit reached. Use Switch account to forget an inactive profile first.');
+      return;
+    }
     const create = !this.alias();
     this.transact(async () => {
       const initial = create ? { ...sampleVault(), prefs: defaults } : undefined;
@@ -185,6 +218,7 @@ export class VaultDesktop {
       if (this.destroyed) { profile.dispose(); return; }
       this.profile = profile;
       this.alias.set(profile.alias);
+      this.recent.update(ids => [profile.alias, ...ids.filter(id => id !== profile.alias)]);
       if (create) this.accounts.update(names => [...names, profile.alias].sort());
       this.install(data);
       this.show('All items');
@@ -247,7 +281,7 @@ export class VaultDesktop {
       const old = new Map(this.items().map(item => [item.id, item]));
       next.items = patch.items.map(item => old.get(item.id) === item ? item : {
         ...item, creationDate: item.creationDate ?? now,
-        revisionDate: this.screen() === 'restore' && !old.has(item.id) ? item.revisionDate ?? now : now,
+        revisionDate: this.importFormat() === 'bitwardenjson' && !old.has(item.id) ? item.revisionDate ?? now : now,
         archivedDate: item.archived ? item.archivedDate ?? now : undefined,
         deletedDate: item.deleted ? item.deletedDate ?? now : undefined,
       });
@@ -334,10 +368,11 @@ export class VaultDesktop {
   }
 
   private clearTask() {
+    this.switchMenu.set(null);
     this.verifiedAction = undefined;
     this.preview.set(null);
     this.files.set([]);
-    this.file.set('');
+    this.importFormat.set(null);
     this.exported.set('');
     this.allowPartial.set(false);
     this.alert.set('');
@@ -346,19 +381,24 @@ export class VaultDesktop {
   openImport() {
     if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent) return;
     this.clearTask();
+    this.screen.set('import');
+  }
+
+  selectSource(format: ImportFormat) {
+    if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent ||
+        this.screen() !== 'import' || this.importFormat() ||
+        (format !== 'bitwardencsv' && format !== 'bitwardenjson')) return;
+    this.alert.set('');
     try {
-      const files = this.storage.csvFiles();
-      this.files.set(files);
-      this.file.set(files[0] ?? '');
-      this.screen.set('import');
+      this.files.set(format === 'bitwardencsv' ? this.storage.csvFiles() : this.storage.backupFiles());
+      this.importFormat.set(format);
     } catch { this.alert.set('Cannot list files in the private test directory.'); }
   }
 
-  previewImport() {
-    const file = this.file();
-    if (!this.profile || !this.storage || this.screen() !== 'import' || !this.files().includes(file)) return;
+  previewImport(file: string) {
+    if (!(this.profile instanceof LocalProfile) || !this.storage?.persistent || this.screen() !== 'import' ||
+        this.importFormat() !== 'bitwardencsv' || this.busy() || this.preview() || !this.files().includes(file)) return;
     this.alert.set('');
-    this.preview.set(null);
     try {
       this.preview.set(prepareCsv(this.storage.csv(file), this.folders()));
     } catch {
@@ -369,28 +409,22 @@ export class VaultDesktop {
   importBackup() {
     const preview = this.preview();
     if (!(this.profile instanceof LocalProfile) || !preview || this.busy() ||
-        (this.screen() !== 'import' && this.screen() !== 'restore')) return;
+        this.screen() !== 'import' || !this.importFormat()) return;
     this.change({
       items: [...this.items(), ...preview.items],
       folders: [...this.folders(), ...preview.folders],
-    }, () => this.show('All items'));
-  }
-
-  openRestore() {
-    if (this.busy() || !(this.profile instanceof LocalProfile) || !this.storage?.persistent) return;
-    this.clearTask();
-    try {
-      this.files.set(this.storage.backupFiles());
-      this.screen.set('restore');
-    } catch { this.alert.set('Cannot list protected exports. Check the private directory and file permissions.'); }
+    }, () => {
+      this.back();
+      this.alert.set('Import complete. Added ' + preview.items.length + ' item(s) and ' + preview.folders.length + ' folder(s).');
+    });
   }
 
   previewBackup({file, password}: {file: string; password: string}) {
     const storage = this.storage;
     if (!(this.profile instanceof LocalProfile) || !storage?.persistent || !this.files().includes(file) ||
-        this.screen() !== 'restore' || this.busy() || this.preview()) return;
+        this.screen() !== 'import' || this.importFormat() !== 'bitwardenjson' || this.busy() || this.preview()) return;
     this.transact(async () => {
-      if (this.destroyed || this.screen() !== 'restore') return;
+      if (this.destroyed || this.profile === undefined || this.importFormat() !== 'bitwardenjson') return;
       const value = readProtectedExport(storage.backup(file), password);
       this.preview.set(prepareBackup(value, this.folders()));
     }, 'Unable to open this export. Check the export password, file and supported format.');
@@ -413,6 +447,7 @@ export class VaultDesktop {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.recent.set([]);
     this.connecting?.abort();
     if (this.profile instanceof ServerAccount) this.profile.cancel();
     if (!this.busy()) this.profile?.dispose();
@@ -465,10 +500,12 @@ export class VaultDesktop {
 
   escape() {
     if (this.busy()) return;
+    if (this.switchMenu()) { this.switchMenu.set(null); return; }
     switch (this.screen()) {
       case 'start': break;
       case 'account': this.end(); break;
       case 'list': this.search(''); break;
+      case 'import': if (this.importFormat()) this.openImport(); else this.back(); break;
       case 'edit': break; // The editor handles its nested generator and tabs.
       default: this.back();
     }

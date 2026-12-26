@@ -1,0 +1,49 @@
+<n-column [gap]="8">
+  @if (!format()) {
+    <h2>Step 1 of 2 · Choose an import source</h2>
+    <p>Import synthetic files into {{ alias() }}. Only personal Bitwarden exports are supported.</p>
+    <label for="import-search">Search sources</label>
+    <input type="search" id="import-search" [value]="query()" (input)="query.set($any($event.target).value)" />
+    @for (source of matches(); track source.id) {
+      <button type="button" [disabled]="selection() === source.id" (click)="selection.set(source.id)">{{ source.label }}</button>
+    } @empty {
+      <p>No supported sources match.</p>
+    }
+    @if (selected(); as choice) { <p>Selected {{ choice.label }}</p> }
+    <n-row [gap]="8">
+      <button type="button" [disabled]="busy() || !selected()" (click)="proceed()">Continue import</button>
+      <button type="button" [disabled]="busy()" (click)="cancelled.emit()">Cancel</button>
+    </n-row>
+  } @else {
+    <h2>Step 2 of 2 · Import to {{ alias() }}</h2>
+    @if (preview()) {
+      <p>{{ summary().join('   ') }}</p>
+    }
+    @if (format() === 'bitwardenjson') {
+      <vault-restore [files]="files()" [busy]="busy()" [preview]="preview()" (requested)="backup.emit($event)"
+        (confirmed)="confirmed.emit()" (cancelled)="cancelled.emit()" />
+    } @else {
+      <h3>Import Bitwarden CSV</h3>
+      @if (preview(); as staged) {
+        <p>Add {{ staged.items.length | pluralize:'item':'items' }} and {{ staged.folders.length | pluralize:'folder':'folders' }}?</p>
+        <p>Import appends new records. Importing the same file twice creates duplicates.</p>
+        <button [disabled]="busy()" (click)="confirmed.emit()">Confirm import</button>
+      } @else {
+        <p>Use synthetic logins and notes only. CSV contains readable data. Custom fields import as text.</p>
+        <p>Use a file named bitwarden-import-example.csv with mode 0600 in the private test directory.</p>
+        @if (files().length) {
+          <select aria-label="CSV file" [value]="file()" (change)="file.set($any($event.target).value)">
+            @for (name of files(); track name) {
+              <option [value]="name">{{ name }}</option>
+            }
+          </select>
+          <button (click)="csv.emit(file())">Preview import</button>
+        } @else {
+          <p>No matching files. Reopen this screen after adding a file.</p>
+        }
+      }
+      <button [disabled]="busy()" (click)="cancelled.emit()">Cancel</button>
+    }
+    <button type="button" [disabled]="busy()" (click)="previous.emit()">Back to sources</button>
+  }
+</n-column>

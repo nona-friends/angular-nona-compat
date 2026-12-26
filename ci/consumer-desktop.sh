@@ -26,6 +26,7 @@ import pyatspi
 import subprocess
 import sys
 import time
+from gi.repository import GLib
 
 pid, wid = int(sys.argv[1]), sys.argv[2]
 desktop = pyatspi.Registry.getDesktop(0)
@@ -33,30 +34,45 @@ desktop = pyatspi.Registry.getDesktop(0)
 def walk(node):
     yield node
     for child in node:
-        yield from walk(child)
+        if child is not None:
+            yield from walk(child)
 
 def find(name, role):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        for app in desktop:
-            if app.get_process_id() != pid:
-                continue
-            for node in walk(app):
-                if node.name == name and node.getRole() == role and node.getState().contains(pyatspi.STATE_SHOWING):
-                    return node
+        try:
+            for app in desktop:
+                if app.get_process_id() != pid:
+                    continue
+                for node in walk(app):
+                    if node.getRole() == role and (name is None or node.name == name) and node.getState().contains(pyatspi.STATE_SHOWING):
+                        return node
+        except GLib.Error:
+            pass  # GTK may replace an accessible while a popup opens.
         time.sleep(.05)
     raise AssertionError(f"Missing native accessible name {name}")
 
+def click(node):
+    assert node.getState().contains(pyatspi.STATE_SENSITIVE)
+    b = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    assert b.width > 0 and b.height > 0
+    subprocess.run(["xdotool", "mousemove", "--window", wid, str(b.x + b.width//2),
+                    str(b.y + b.height//2), "click", "1"], check=True, timeout=5)
+
 find("Второй 0", pyatspi.ROLE_LABEL)
-button = find("Добавить", pyatspi.ROLE_PUSH_BUTTON)
-assert button.getState().contains(pyatspi.STATE_SENSITIVE)
-b = button.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-assert b.width > 0 and b.height > 0
-subprocess.run(["xdotool","mousemove","--window",wid,str(b.x+b.width//2),str(b.y+b.height//2),"click","1"],check=True)
+find("Selected choice-299", pyatspi.ROLE_LABEL)
+click(find("Добавить", pyatspi.ROLE_PUSH_BUTTON))
+find("Второй 1", pyatspi.ROLE_LABEL)
+click(find(None, pyatspi.ROLE_COMBO_BOX))
+# Wait for an adjacent item in the actual popup. The selected value alone
+# might also be exposed when the dropdown is closed.
+find("choice-298", pyatspi.ROLE_LABEL)
+subprocess.run(["xdotool", "key", "Up", "Return"], check=True, timeout=5)
+find("Selected choice-298", pyatspi.ROLE_LABEL)
 find("Второй 1", pyatspi.ROLE_LABEL)
 subprocess.run(["scrot","-o","/receipts/accepted.png"],check=True)
 subprocess.run(["xdotool","key","alt+F4"],check=True)
-print("PASS installed consumer native ELF, changed SFC/AOT template and real GTK click")
+print("PASS installed consumer native ELF, changed AOT template, GTK click and selection in a 300-choice list")
 PY
 wait "$pid"
 grep -Fx 'closed' /receipts/events.log

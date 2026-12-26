@@ -29,7 +29,7 @@ export async function openDesktop(gui: DesktopGui) {
     for (const [key, action] of shortcuts) {
       const modifiers = key === key.toLowerCase() ? 4 : 5;
       app.addShortcut(key.charCodeAt(0), modifiers, () => {
-        if (view.screen() !== 'list' || view.busy()) return;
+        if (view.screen() !== 'list' || view.switchMenu() || view.busy()) return;
         view.activity();
         action();
       });

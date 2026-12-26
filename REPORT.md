@@ -49,12 +49,27 @@ explicit consent to a partial export, reopened the result and restored
 and unlocking, rejected damaged input and a wrong password and verified
 that cancelling the preview leaves the profile unchanged. CSV staging,
 delayed writes and lock also passed using in-memory file adapters.
+The two-step personal import test checked search in the pinned source
+catalogue, prevention of continuing with a hidden selection, back navigation
+without a staged payload or password, and return to the original folder.
+The account switcher test opened two synthetic profiles, checked that
+switching disposed of the first client, rejected the second password for
+the first profile and cleared an incomplete password on the lock screen.
+Forgetting an alias left both sealed records intact. Separate metadata
+snapshots exercised the five-account limit of the pinned switcher service.
 
 The logical renderer exercised 512 choices, navigation without a change
 event, selection, reordering and reuse of the same dropdown. An independent
-Angular 21 consumer installed the tarball, reinstalled offline and rebuilt
-the external template with 300 choices. The independent ticket desk
-check passed 100 editor cycles. These results cover the Windows
+consumer installed the tarball, reinstalled offline and rebuilt
+the external template with 300 choices on Angular 18.2.14, 21.2.27 and
+22.3.3. The GTK test definition now compiles the same workspace template
+with its dropdown and checks an adjacent choice with X11 input.
+The independent ticket desk
+check passed 100 editor cycles. The Angular 18.2.14 Taiga consumer exposed
+a TypeScript 5.5.4 error in the disabled fieldset traversal. After the
+loop fix, the installed package linked 49 libraries and passed the hint,
+switch, dropdown, save, notification, reopen and cleanup checks offline.
+These results cover the Windows
 test adapter. Linux file operations, the SDK in an ELF and the three
 X11 application launches still need hosted evidence on this revision.
 See [scope and reproduction](consumer/bitwarden/README.md).

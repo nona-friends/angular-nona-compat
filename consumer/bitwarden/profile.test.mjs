@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseBackupData } from './backup-data.test.mjs'
+import { exerciseSwitcher } from './switcher.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
 const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
@@ -58,6 +59,8 @@ async function launch() {
     assert.equal(client.instance.visible().length, 0)
     assert.equal(client.instance.query(), '')
     assert.equal(client.instance.preview(), null)
+    assert.equal(client.instance.importFormat(), null)
+    assert.equal(client.instance.files().length, 0)
     assert.equal(client.instance.verifiedAction, undefined)
     assert.equal(find('password', 'Test password').props.text.length, 0)
     assert.equal(all('textview').length, 0)
@@ -70,7 +73,7 @@ async function launch() {
     await client.applied()
   }
   return { close, click, enter, find, unlock, locked, client, idle, verify, select, dispatch, shortcut,
-    prepareBackup: context.prepareBackup }
+    prepareBackup: context.prepareBackup, profileMenu: context.profileMenu }
 }
 
 let ui = await launch()
@@ -226,15 +229,44 @@ try {
     await ui.click('Favorites')
     await ui.click('All items')
   }
-  await ui.click('Import CSV')
+  const openSource = async label => {
+    await ui.click('Import data')
+    assert.equal(ui.find('button', 'Continue import').props.enabled, false)
+    await ui.click(label)
+    await ui.click('Continue import')
+  }
+  await ui.click('Import data')
+  await ui.click('Bitwarden CSV')
+  await ui.enter('Search sources', 'no match', 'entry')
+  assert.ok(!ui.find('button', 'Bitwarden CSV') && !ui.find('button', 'Bitwarden encrypted JSON'))
+  assert.equal(ui.find('button', 'Continue import').props.enabled, false)
+  await ui.enter('Search sources', 'CsV bitward', 'entry')
+  assert.ok(ui.find('button', 'Bitwarden CSV') && !ui.find('button', 'Bitwarden encrypted JSON'))
+  await ui.click('Continue import')
+  assert.equal(ui.client.instance.importFormat(), 'bitwardencsv')
   await ui.click('Preview import')
   assert.equal(ui.client.instance.preview()?.items.length, 2)
+  await ui.click('Back to sources')
+  assert.equal(ui.client.instance.preview(), null)
+  assert.equal(ui.client.instance.files().length, 0)
+  assert.equal(ui.find('entry', 'Search sources').props.text, 'CsV bitward')
+  assert.ok(ui.find('button', 'Continue import').props.enabled)
+  await ui.click('Continue import')
+  assert.ok(!ui.find('button', 'Confirm import'))
+  await ui.click('Preview import')
   await ui.click('Cancel')
   assert.equal(ui.client.instance.preview(), null)
   assert.ok(storage.read(alias) === stored)
-  await ui.click('Import CSV')
+  await ui.select('Filter by folder', 'Work')
+  const originalFolder = ui.client.instance.folderId()
+  assert.ok(originalFolder)
+  await openSource('Bitwarden CSV')
   await ui.click('Preview import')
   await ui.click('Confirm import')
+  assert.equal(ui.client.instance.folderId(), originalFolder)
+  assert.equal(ui.client.instance.importFormat(), null)
+  assert.ok(ui.client.instance.results().some(item => item.name === 'CSV note'))
+  console.log('PASS Desktop import picker, hidden choice, back, cancelled preview and folder return')
   assert.equal(ui.client.instance.items().length, 16)
   assert.equal(ui.client.instance.folders().length, 3)
   const imported = storage.read(alias)
@@ -317,8 +349,14 @@ try {
     await ui.enter('Export password', value)
     await ui.click('Preview backup')
   }
-  await ui.click('Restore JSON')
+  await openSource('Bitwarden encrypted JSON')
   assert.ok(ui.find('dropdown', 'Backup file'))
+  await ui.enter('Export password', backupPassword)
+  ui.client.instance.escape()
+  await ui.client.applied()
+  assert.ok(!ui.find('password', 'Export password') && ui.find('button', 'Continue import'))
+  await ui.click('Continue import')
+  assert.ok(!ui.find('password', 'Export password').props.text)
   await preview('different synthetic export password')
   assert.ok(!ui.client.instance.preview())
   assert.ok(!ui.find('password', 'Export password').props.text && storage.read(alias) === original)
@@ -337,7 +375,7 @@ try {
   assert.ok(staged.items.every(item => !existingIds.has(item.id)))
   await ui.click('Cancel')
   assert.ok(!ui.client.instance.preview() && storage.read(alias) === original)
-  await ui.click('Restore JSON')
+  await openSource('Bitwarden encrypted JSON')
   await preview(backupPassword)
   await ui.click('Confirm restore')
   assert.ok(!ui.client.instance.preview() && storage.read(alias) !== original)
@@ -355,6 +393,7 @@ try {
   assert.ok(added.find(item => item.name === doc)?.notes === 'Synthetic private note')
   assert.ok(!storage.read(alias).includes('Synthetic custom value'))
   console.log('PASS explicit partial export, invalid backup rejection, cancelled restore and five types after reopen')
+  await exerciseSwitcher(ui, alias, secret, doc)
   await ui.click('Lock vault')
   await ui.click('Back to profiles')
   const updated = ui.client.instance.storage.read(alias)

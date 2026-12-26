@@ -1,0 +1,26 @@
+<n-column [gap]="8">
+  <h2>Local test profiles</h2>
+  @if (entries().active; as account) {
+    <h3>Active account</h3>
+    <span>{{ account.name || account.id }} · {{ status[account.status] }}</span>
+  }
+  @if (inactive().length) {
+    <h3>Other accounts</h3>
+    @for (account of inactive(); track account.id) {
+      <n-row [gap]="8">
+        <span>{{ account.name || account.id }} · {{ status[account.status] }}</span>
+        <button type="button" [disabled]="busy()" (click)="switched.emit(account.id)">Switch to {{ account.id }}</button>
+        <button type="button" [disabled]="busy()" (click)="forgotten.emit(account.id)">Forget {{ account.id }}</button>
+      </n-row>
+    }
+    <p>Forget removes the account from this menu only. The local profile file stays on disk.</p>
+  } @else if (!entries().active) {
+    <p>No local test profiles in this menu.</p>
+  }
+  <n-row [gap]="8">
+    @if (entries().canAddAccount) {
+      <button type="button" [disabled]="busy()" (click)="added.emit()">Add account</button>
+    }
+    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">Cancel</button>
+  </n-row>
+</n-column>

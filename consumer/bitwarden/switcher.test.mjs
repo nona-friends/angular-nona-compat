@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+
+export async function exerciseSwitcher(ui, originalAlias, originalPassword, itemName) {
+  const client = ui.client.instance
+  const five = ['constructor', '__proto__', 'a', 'b', 'c']
+  const snapshot = ui.profileMenu(five, 'a', false)
+  assert.equal(snapshot.canAddAccount, false)
+  assert.equal(snapshot.active.status, 1)
+  assert.deepEqual(Array.from(snapshot.inactive, entry => entry.id), ['constructor', '__proto__', 'b', 'c'])
+  assert.ok(ui.profileMenu(five.slice(0, 4), '', false).canAddAccount)
+
+  const previous = client.profile
+  const originalFile = client.storage.read(originalAlias)
+  await ui.enter('Search vault', itemName, 'entry')
+  await ui.click('Switch account')
+  assert.equal(client.switchMenu().active.id, originalAlias)
+  assert.equal(client.switchMenu().active.status, 2)
+  assert.ok(!ui.find('button', 'Switch to ' + originalAlias))
+  ui.shortcut(110, 4)
+  await ui.client.applied()
+  assert.equal(client.screen(), 'list')
+  await ui.click('Cancel')
+  assert.equal(client.query(), itemName)
+
+  await ui.click('Switch account')
+  await ui.click('Add account')
+  assert.ok(previous.disposed && !client.profile && !client.items().length && !client.query())
+  const other = 'second-test'
+  const temporary = 'second synthetic profile 21'
+  await ui.enter('Profile alias', other, 'entry')
+  await ui.enter('Test password', temporary)
+  await ui.enter('Confirm test password', temporary)
+  await ui.click('Create profile')
+  assert.equal(client.alias(), other)
+  assert.ok(client.items().length && !client.items().some(item => item.name === itemName))
+  const otherFile = client.storage.read(other)
+  assert.ok(otherFile && otherFile !== originalFile)
+  await ui.click('Switch account')
+  assert.equal(client.switchMenu().inactive[0].status, 1)
+  await ui.click('Switch to ' + originalAlias)
+  ui.locked()
+  assert.equal(client.alias(), originalAlias)
+  await ui.unlock(temporary)
+  ui.locked()
+  await ui.enter('Test password', 'unused test password')
+  await ui.click('Switch account')
+  assert.equal(client.switchMenu().active.status, 1)
+  await ui.click('Switch to ' + other)
+  ui.locked()
+  assert.equal(client.alias(), other)
+  await ui.click('Switch account')
+  await ui.click('Switch to ' + originalAlias)
+  ui.locked()
+  await ui.unlock(originalPassword)
+  assert.ok(client.items().some(item => item.name === itemName))
+  await ui.click('Switch account')
+  await ui.click('Forget ' + other)
+  assert.ok(!ui.find('button', 'Switch to ' + other))
+  assert.equal(client.switchMenu().inactive.length, 0)
+  assert.ok(client.storage.read(other) === otherFile && client.storage.read(originalAlias) === originalFile)
+  await ui.click('Cancel')
+  console.log('PASS account limit, add, switch, password clearing, profile isolation and forget without deletion')
+}

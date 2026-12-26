@@ -94,6 +94,10 @@ test -s "$profile"
 test "$(stat -c %a "$profile")" = 600
 if grep -qE 'Private native note|desktopFixtureOnly773|alex@example.invalid|Imported test note|Synthetic CSV entry' "$profile"; then exit 1; fi
 done
+second_profile="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-otherfixture.enc"
+test -s "$second_profile"
+test "$(stat -c %a "$second_profile")" = 600
+if grep -qE 'otherFixtureOnly428|desktopFixtureOnly773|Private native note' "$second_profile"; then exit 1; fi
 shopt -s nullglob
 backups=("$NONA_BITWARDEN_TEST_DIR"/bitwarden-export-*.json)
 test "${#backups[@]}" -eq 1

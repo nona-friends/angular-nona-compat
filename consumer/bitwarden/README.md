@@ -95,6 +95,22 @@ separate. The SDK's export format differs from the local profile format.
 An export requires the profile password first, followed by an independent
 password for the exported file.
 
+### Switch offline profiles
+
+After opening an offline profile choose **Switch account** to add another
+profile or reopen a recent one. A switch clears the visible vault, closes
+the previous SDK client and requires the destination password. The menu
+is also available from the lock screen. **Forget** removes an inactive
+alias from this menu only. It leaves the profile available on the start
+screen. The five-entry menu and its ordering live for one process. Other
+test server sessions are excluded.
+
+The client uses the pinned
+[DefaultAccountSwitcherService](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/common/src/auth/account-switcher/default-account-switcher.service.ts)
+and its authentication status enum. Local adapters provide RxJS snapshots
+of aliases, order, status and a synthetic environment. The menu retains
+no passwords or user keys. Only one vault can be unlocked at a time.
+
 ### Export and restore synthetic data
 
 **Export vault** writes a password-protected personal JSON export.
@@ -107,7 +123,8 @@ app opens the result with the supplied password, checks item IDs and types
 and folder IDs, and verifies that the restore preview can read it. Keep
 the original profile. This export cannot replace it.
 
-**Restore JSON** reads the resulting `bitwarden-export-<uuid>.json` files
+Choose **Import data**, **Bitwarden encrypted JSON**, then **Continue
+import**. The reader finds the resulting `bitwarden-export-<uuid>.json` files
 from the same private directory. The UUID must be lowercase. The owner
 and mode requirements above also apply to backups. Enter the export
 password and choose **Preview backup**. Confirming appends new items
@@ -143,8 +160,9 @@ readable values. The importer leaves the source file in place.
 )
 ```
 
-Open an offline profile, select **Import CSV**, review the record and folder
-counts and confirm. The importer reads regular files named
+Open an offline profile, select **Import data**, choose **Bitwarden CSV**
+and press **Continue import**. Choose the file, review the counts per item
+type and the number of new folders, then confirm. The importer reads regular files named
 `bitwarden-import-<label>.csv` with a 1–48 character ASCII label of letters,
 digits, hyphens and underscores. The file must have mode 0600 and the same
 owner as the private directory. Only logins and notes are supported. The
@@ -153,6 +171,16 @@ custom fields per item. Existing folders are reused by exact name. Each
 record receives a new ID, so repeated imports create duplicates. CSV custom
 fields have no type and become text. A malformed or unsupported row rejects
 the complete batch. An accepted batch is saved as a single profile change.
+
+Both readers use the same two-step flow. Search narrows the available
+source formats. A hidden selection cannot continue. **Back to sources**
+or Escape on step two clears the preview and password and retains the
+source selection. Confirming or cancelling returns to the original
+vault view with its search and folder filter. The selected folder filters
+the results only. The records use the folder paths in the file.
+The [Desktop destination service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/importer/src/services/default-import-destination.service.ts)
+adds a third step for other destinations. This port supports only the
+active personal profile.
 
 ### Search and shortcuts
 
@@ -211,8 +239,12 @@ AT-SPI with X11 input. A successful logical test covers only the adapter.
 provides the actual page, card content and item group components, vault
 remount directive, cipher enumeration, filter predicates, pluralization,
 ellipsis and card formatting pipes, custom field types and link IDs, the
-EFF word list, Send deletion presets, generator limits and
-Desktop settings search. The adapter supplies an individual-vault view
+EFF word list, Send deletion presets, generator limits, import vendor and
+format tables, item type counts and Desktop settings search. The importer
+uses the client's format identifiers and extensions. The local
+`upstream/` declarations provide the two importer model type exports
+and the translation key type without loading the entire tools registry.
+The adapter supplies an individual-vault view
 with numeric cipher types and the settings search entry interface.
 The native adapter supplies the profile UI, item editor and event handlers.
 It preserves multiple URI entries and match modes, and rejects shared,
@@ -292,13 +324,15 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 11 | 68 |
-| Lazy routes within those entries | 1 | 2 |
-| Desktop components | 16 | 31 |
+| Route entries | 14 | 65 |
+| Lazy routes within those entries | 2 | 1 |
+| Desktop components | 19 | 28 |
 | External route components | 3 | 16 |
 
-The map describes functional overlap. No row claims full parity, reuse
-of the original component or a passing test. For the first native sample
+The map describes functional overlap. The account switcher appears in
+sixteen original route declarations. Only the lock screen header counts
+as a partial analogue. No row claims full parity, reuse of the original
+component or a passing test. For the first native sample
 session and its limitations see the [verification report](../../REPORT.md).
 
 | Area | Exercised in the logical AOT test | Remaining |
@@ -307,16 +341,16 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Items | Encryption and recovery of all eight types, multiple addresses and match modes, password confirmation, note editing, card display, custom fields, SDK verification codes | Full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, masking, apply, failure without randomness | Policies, history and alias providers |
 | Settings | Desktop search, validation and page size | Full security and device preferences |
-| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection | PIN, biometrics and recovery |
+| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | PIN, biometrics, recovery and concurrent remote sessions |
 | Isolated V2 account | Registration, password login, eight personal types, folder edits, full sync, rejection of invalid snapshots, interrupted requests, lock and sign-in | External providers, SSO, MFA, device keys, automatic sync, organizations and collections |
 | Text Send | Create, hide, search, edit, disable, delete, access count and expiry settings | Authenticated recipients, files, links and delivery |
-| Data exchange | Verified partial export and staged restore of five personal types, staged import of synthetic CSV logins and notes | Full-fidelity backups, other formats, IPC and OS integrations |
+| Data exchange | Source search, back and return to original folder, verified partial export and staged restore of five personal types, CSV logins and notes | Full-fidelity backups, organization destinations, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation and lock in the test adapter | GTK focus and shortcut verification, system-wide shortcuts |
 
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the X11 job
 to create, lock, close and reopen the same file in a second ELF process,
-then export and restore an item.
+then export, restore and switch between profiles.
 A third process tests server registration, a note, a hidden Send, lock,
 sign-in and rediscovery. Each launch requires normal teardown and exit 0.
 The Windows memory test injects synthetic CSV and backup file sources. It provides

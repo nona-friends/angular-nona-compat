@@ -40,7 +40,7 @@ function scenarioMap() {
       'Offline server unlock, PIN, biometrics and remote unlock methods.',
       [vault('  lock() {'), source('profile.ts', 'static async open(')],
       [profile('const unlock = async value'), server('assert.ok(aborted)')],
-      [gtk('click("Unlock")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
+      [gtk('click("x11fixture")'), gtk('click("Lock vault")'), remoteGtk('click("Lock vault")')]),
     'vault.list': partial(
       'Browse, search and edit personal items. Offline bulk operations and isolated V2 synchronization.',
       'Shared data, incremental and background sync, server bulk actions, policy, attachments and full table interaction.',
@@ -88,7 +88,7 @@ function scenarioMap() {
     'import.csv': partial(
       'Preview and append synthetic CSV data or restore five types from an encrypted SDK export.',
       'Other formats and KDF settings, vendor integrations, online import and route-specific validation.',
-      [source('csv-import.ts', 'export function prepareCsv('), vault('  previewImport()'), vault('  importBackup()'),
+      [source('csv-import.ts', 'export function prepareCsv('), vault('  previewImport(file:'), vault('  importBackup()'),
         source('backup-data.ts', 'export function prepareBackup('), vault('  previewBackup(')],
       [link('consumer/bitwarden/csv.test.mjs', 'const { items, folders } = prepare('),
         profile("await ui.click('Confirm import')"), profile("await ui.click('Confirm restore')"),
@@ -117,7 +117,14 @@ function scenarioMap() {
     'auth.mfa': missing('Account two-factor authentication.'),
     'auth.password': missing('Set, change or remove an account master password.'),
     'auth.connector': missing('Key Connector domain confirmation.'),
-    'auth.switch': missing('Switch signed-in accounts in the Desktop header.'),
+    'auth.switch': partial(
+      'Select a recent local profile, lock before switching, add another or forget a menu entry without deleting data.',
+      'Concurrent authenticated accounts, remote account switching, biometrics, avatars and persisted recent order.',
+      [source('session-profiles.ts', 'export function profileMenu('), vault('  switchProfile('),
+        source('switcher.ts', 'export class SwitcherComponent')],
+      [link('consumer/bitwarden/switcher.test.mjs', 'export async function exerciseSwitcher(')],
+      [gtk('click("Switch to x11fixture")'), gtk('click("Forget otherfixture")')]),
+    'auth.otherHeaders': missing('Other authentication routes and their account-switcher outlets.'),
     'auth.devices': missing('Manage authenticated devices.'),
     'auth.pin': missing('Configure PIN unlock.'),
     'autofill.ssh': missing('Approve an SSH agent request.'),
@@ -128,8 +135,18 @@ function scenarioMap() {
     'settings.general': missing('Desktop appearance, startup, favicon and quick-copy options.'),
     'settings.unlock': missing('Configure Desktop biometric and PIN unlock methods.'),
     'settings.controls': missing('Desktop settings select cards, selects and switches.'),
-    'import.shell': missing('Multi-step import shell, progress and back navigation.'),
-    'import.source': missing('Select a provider or format from the source catalogue.'),
+    'import.shell': partial(
+      'Personal import with two steps, return to source selection, staged counts and return to the originating folder.',
+      'Routed shell, organization destinations, file progress and policy-dependent steps.',
+      [source('import-shell.ts', 'export class ImportShellComponent'), vault('  openImport()')],
+      [profile("await ui.click('Back to sources')"), profile('assert.equal(ui.client.instance.folderId(), originalFolder)')],
+      [gtk('click("Back to sources")'), gtk('wait_text("Search vault", "Private native note")')]),
+    'import.source': partial(
+      'Filter the pinned Bitwarden file formats and require a visible selection to proceed.',
+      'Other providers, IPC, direct imports and browser data.',
+      [source('import-shell.ts', 'function formats()'), vault('  selectSource(format:')],
+      [profile("await ui.enter('Search sources', 'no match'")],
+      [gtk('paste("Search sources", "csv")'), gtk('click("Bitwarden encrypted JSON")')]),
     'import.destination': missing('Choose an account, organization or collection for staged items.'),
     'vault.organization': missing('Organization items, shared folders and collection assignment.'),
     'vault.share': missing('Share a vault item.'),
@@ -204,7 +221,9 @@ function routeRules(byComponent) {
     add(path, name);
     if (secondary) add(path, secondary, undefined, 'secondary');
     if (environment) add(path, 'EnvironmentSelector', undefined, 'environment-selector');
-    add(path, 'AccountSwitcherV2', undefined, 'header-actions');
+    // Attribute only the tested lock screen. A shared header is declared
+    // on many other authentication routes that have no native scenario.
+    add(path, 'AccountSwitcherV2', path === '/lock' ? 'auth.switch' : 'auth.otherHeaders', 'header-actions');
   }
   add('/', null, 'routing.guard');
   add('/', 'AnonLayoutWrapper');

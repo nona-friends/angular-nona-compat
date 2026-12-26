@@ -19,6 +19,7 @@ const modules = {
   'libs/common/src/vault/enums/cipher-type.ts': 'upstream/common/cipher-type.ts',
   'libs/common/src/platform/misc/wordlist.ts': 'upstream/common/wordlist.ts',
   'libs/common/src/tools/models/send-deletion-date-preset.ts': 'upstream/common/send-deletion-date-preset.ts',
+  'libs/common/src/tools/util.ts': 'upstream/common/tools/util.ts',
   'libs/common/src/vault/enums/field-type.enum.ts': 'upstream/common/enums/field-type.enum.ts',
   'libs/common/src/vault/enums/cipher-reprompt-type.ts': 'upstream/common/enums/cipher-reprompt-type.ts',
   'libs/common/src/vault/enums/linked-id-type.enum.ts': 'upstream/common/enums/linked-id-type.enum.ts',
@@ -30,8 +31,17 @@ const modules = {
   'libs/angular/src/pipes/pluralize.pipe.ts': 'upstream/angular/pluralize.pipe.ts',
   'apps/desktop/src/app/accounts/settings/search/search-settings.ts': 'search-settings.ts',
 }
+for (const file of ['enums/authentication-status.ts', 'account-switcher/default-account-switcher.service.ts',
+  'account-switcher/account-switcher.service.ts', 'account-switcher/account-switcher-entries.type.ts',
+  'account-switcher/account-switcher-entry.type.ts', 'account-switcher/active-account-resolution.type.ts']) {
+  modules['libs/common/src/auth/' + file] = 'upstream/common/auth/' + file
+}
 for (const file of ['data/default-passphrase-boundaries.ts', 'data/default-password-boundaries.ts']) {
   modules['libs/tools/generator/core/src/' + file] = 'upstream/generator/' + file
+}
+for (const file of ['components/import-source-select/picker-vendor-data.ts', 'models/import-options.ts',
+  'models/import-upgrade-options.ts', 'metadata/data.ts', 'sdk/credential-kind.ts', 'services/item-type-counts.ts']) {
+  modules['libs/importer/src/' + file] = 'upstream/importer/' + file
 }
 for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'item/item-group.component.ts',
   'card/card-content.component.ts']) {
