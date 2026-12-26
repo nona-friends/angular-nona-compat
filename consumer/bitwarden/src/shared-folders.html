@@ -12,18 +12,27 @@
       }
       <button type="button" [disabled]="teams().length >= 3" (click)="createTeam()">Create test team</button>
     </n-row>
+    @if (canJoin()) {
+      <p>Joining a managed test team restricts new items, edits and imports to organizations.</p>
+      <p>Your existing personal items stay private until you confirm a transfer.</p>
+      <button type="button" (click)="joinManaged()">Join managed test team</button>
+    }
     @if (organizationId()) {
-      <form (submit)="save()">
-        <n-row [gap]="8">
-          <label for="shared-name">Shared folder name</label>
-          <input id="shared-name" placeholder="Team/Projects" [value]="name()" (input)="name.set($any($event.target).value)" />
-          <button type="submit" [disabled]="!!problem() || !!removing()">{{ editing() ? 'Save shared folder' : 'Add shared folder' }}</button>
-          @if (editing()) {
-            <button type="button" (click)="reset()">Cancel rename</button>
-          }
-        </n-row>
-        @if (name() && problem()) { <p>{{ problem() }}</p> }
-      </form>
+      @if (selected()?.myItemsId; as mine) {
+        <button type="button" (click)="opened.emit({ organizationId: organizationId(), collectionId: mine })">{{ language.t('myItemsV2') }}</button>
+      } @else {
+        <form (submit)="save()">
+          <n-row [gap]="8">
+            <label for="shared-name">Shared folder name</label>
+            <input id="shared-name" placeholder="Team/Projects" [value]="name()" (input)="name.set($any($event.target).value)" />
+            <button type="submit" [disabled]="!!problem() || !!removing()">{{ editing() ? 'Save shared folder' : 'Add shared folder' }}</button>
+            @if (editing()) {
+              <button type="button" (click)="reset()">Cancel rename</button>
+            }
+          </n-row>
+          @if (name() && problem()) { <p>{{ problem() }}</p> }
+        </form>
+      }
       @for (row of rows(); track row.folder.id) {
         <n-row [gap]="8">
           @if (removing() === row.folder.id && row.empty) {
@@ -34,9 +43,11 @@
             <button type="button" [attr.aria-label]="'Folder · ' + row.folder.name"
               (click)="opened.emit({ organizationId: row.folder.organizationId, collectionId: row.folder.id })">Folder · {{ row.folder.name | ellipsis:32 }}</button>
             <span>{{ row.active }} active{{ row.nested ? ' including nested folders' : '' }}</span>
-            <button type="button" [disabled]="!!removing()" (click)="rename(row.folder)">Rename</button>
-            @if (row.empty) {
-              <button type="button" [disabled]="!!removing() || !!editing()" (click)="removing.set(row.folder.id)">Remove</button>
+            @if (!selected()?.myItemsId) {
+              <button type="button" [disabled]="!!removing()" (click)="rename(row.folder)">Rename</button>
+              @if (row.empty) {
+                <button type="button" [disabled]="!!removing() || !!editing()" (click)="removing.set(row.folder.id)">Remove</button>
+              }
             }
           }
         </n-row>

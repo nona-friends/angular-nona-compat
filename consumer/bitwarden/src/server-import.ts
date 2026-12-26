@@ -2,10 +2,11 @@ import { ImportApiService } from '@bitwarden/importer/services/import-api.servic
 import { ImportCiphersRequest } from '@bitwarden/common/models/request/import-ciphers.request';
 import { ImportOrganizationCiphersRequest } from '@bitwarden/common/models/request/import-organization-ciphers.request';
 import { KvpRequest } from '@bitwarden/common/models/request/kvp.request';
-import type { Cipher, Collection, EncryptionContext, Folder as SdkFolder,
-  PasswordManagerClient } from '@bitwarden/sdk-internal';
+import { CollectionType, type Cipher, type Collection, type EncryptionContext, type Folder as SdkFolder,
+  type PasswordManagerClient } from '@bitwarden/sdk-internal';
 import { postImport } from '@bitwarden/sdk-internal/nona-http.js';
 import type { Folder, VaultItem } from './model.js';
+import type { Team } from './sharing.js';
 import { toCipherView } from './cipher-map.js';
 import { assertItemsFit } from './ui-limits.js';
 
@@ -31,12 +32,29 @@ function payload({cipher, encryptedFor, encryptedByKeyId}: EncryptionContext) {
 
 export async function prepareServerImport(client: PasswordManagerClient, accountId: string,
     batch: ImportBatch, target: ImportTarget, folders: ReadonlyMap<string, SdkFolder>,
-    collections: ReadonlyMap<string, Collection>) {
+    collections: ReadonlyMap<string, Collection>, teams: readonly Team[]) {
   const { items, folders: added } = batch;
   const { organizationId, collectionId } = target;
   const shared = organizationId ? collections.get(collectionId) : undefined;
-  check(organizationId ? shared?.id && String(shared.organizationId) === organizationId &&
-    shared.manage && !shared.readOnly && !shared.hidePasswords : !collectionId);
+  if (organizationId === '') {
+    check(collectionId === '' && !teams.some(team => team.myItemsId !== undefined));
+  } else {
+    // Organization policy restricts only this team's destination. The same
+    // account can still manage ordinary shared folders in other teams.
+    const owners = teams.filter(team => team.id === organizationId);
+    check(owners.length === 1 && organizationId && collectionId && shared?.id &&
+      String(shared.id) === collectionId && String(shared.organizationId) === organizationId &&
+      shared.readOnly === false && shared.hidePasswords === false && shared.hasEnabledAccessRule === false &&
+      shared.defaultUserCollectionEmail == null && shared.externalId == null);
+    const { myItemsId } = owners[0];
+    if (myItemsId !== undefined) {
+      check([...collections.values()].some(folder => folder.manage && folder.type === CollectionType.SharedCollection &&
+        teams.some(team => !team.myItemsId && team.id === String(folder.organizationId))));
+      check(collectionId === myItemsId && shared.type === CollectionType.DefaultUserCollection && shared.manage === false);
+    } else {
+      check(shared.type === CollectionType.SharedCollection && shared.manage === true);
+    }
+  }
   check(items.length > 0 && items.length <= 1000 && added.length <= 1000);
   assertItemsFit(items, added);
   const request = shared ? new ImportOrganizationCiphersRequest() : new ImportCiphersRequest();

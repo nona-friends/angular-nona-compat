@@ -19,6 +19,7 @@ const copy = anchor => link('consumer/bitwarden/copy.test.mjs', anchor);
 const pin = anchor => link('consumer/bitwarden/pin.test.mjs', anchor);
 const server = anchor => link('consumer/bitwarden/server.test.mjs', anchor);
 const sharing = anchor => link('consumer/bitwarden/sharing.test.mjs', anchor);
+const myItems = anchor => link('consumer/bitwarden/my-items.test.mjs', anchor);
 const destination = anchor => link('consumer/bitwarden/server-import.test.mjs', anchor);
 const gtk = anchor => link('ci/bitwarden-desktop.py', anchor);
 const remoteGtk = anchor => link('ci/bitwarden_desktop_remote.py', anchor);
@@ -290,19 +291,25 @@ function scenarioMap() {
       [profile("await ui.enter('Search sources', 'no match'")],
       [gtk('paste("Search sources", "csv")'), gtk('click("Bitwarden encrypted JSON")')]),
     'import.destination': partial(
-      'Import to the current test account or to a managed team folder with explicit sharing consent. Verify synced ownership and folders.',
-      'Other accounts, multi-collection import, delegated permissions, policy checks and production servers.',
+      'Import into the test account, an owner-managed folder or My items under the fixture ownership policy. Verify consent and the synced result.',
+      'Other accounts, multi-collection import, delegated permissions, other policies and production servers.',
       [source('import-destination.ts', 'export class ImportDestinationComponent'), vault('  importToServer('),
         source('server-import.ts', 'export async function prepareServerImport('), source('server.ts', 'async importBatch(')],
       [destination("await click('Back to file')"), destination("await choose('Bitwarden encrypted JSON')"),
         destination('assert.ok(vault.owner() === team && vault.sharedId() === folder)'),
-        destination('setFault(data => { delete data.ciphers.at(-1).folderId })')],
+        destination('setFault(data => { delete data.ciphers.at(-1).folderId })'), myItems('PASS managed CSV destination')],
       [remoteGtk('click_toggle("Confirm sharing imported items")'), remoteGtk('click("Confirm server import")'),
         remoteGtk('open_team_folder(imported=True)')]),
-    'vault.myItems': missing('Default user collections and organization My items.'),
+    'vault.myItems': partial(
+      'Open one confirmed member’s default user collection, create and filter items, transfer ownership, import and change assignments.',
+      'Invitation and offboarding, other policies, administrative access, production servers and multiple managed organizations.',
+      [source('remote-data.ts', 'const ownershipData ='), source('server.ts', 'policies.filter_by_type('),
+        vault('!matchesMyItems('), source('membership.ts', 'readonly removingMyItems =')],
+      [myItems('PASS SDK ownership policy'), myItems('PASS shared plus default'), myItems('PASS relogin and fail-closed')],
+      [remoteGtk('def check_my_items():'), remoteGtk('click("Join managed test team")')]),
     'vault.organization': partial(
-      'Manage encrypted shared folders, browse and create team items and change collection assignments as owner.',
-      'Real memberships, delegated permissions, invitations, directory sync and policies.',
+      'Manage encrypted shared folders as an owner. Browse and create team items and change collection assignments as owner or test member.',
+      'Real memberships, delegated permissions, invitations, directory sync and additional policies.',
       [source('shared-folders.ts', 'export class SharedFoldersComponent'), source('sharing.ts', 'function openCollections('),
         source('server.ts', 'await ciphers.update_collection('), vault('  openShared({')],
       [sharing("await click('Save shared folder')"), sharing("await click('Save assignments')"),

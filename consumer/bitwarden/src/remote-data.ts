@@ -3,6 +3,8 @@ import {
   type Folder, type FolderId, type LinkedIdType, type Login, type Send, type SendId,
   type WrappedAccountCryptographicState,
   type Collection, type CollectionId, type OrganizationId, type UnsignedSharedKey, CollectionType,
+  OrganizationUserStatusType, OrganizationUserType, PolicyType, type OrganizationUserPolicyContext,
+  type Policy, type PolicyId,
 } from '@bitwarden/sdk-internal';
 import type { Team } from './sharing.js';
 import {
@@ -44,7 +46,7 @@ function encrypted(value: unknown) {
   return string(value) as EncString;
 }
 
-function uuid<T extends CipherId | FolderId | SendId | OrganizationId | CollectionId | string>(value: unknown): T {
+function uuid<T extends CipherId | FolderId | SendId | OrganizationId | CollectionId | PolicyId | string>(value: unknown): T {
   const id = string(value).toLowerCase();
   check(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(id) &&
     id !== '00000000-0000-0000-0000-000000000000', 'invalid UUID');
@@ -297,24 +299,37 @@ export function checkAccountKeys(value: unknown, expected: AccountV2) {
 
 const membershipRow = schema(['id', 'organizationUserId', 'userId', 'key', 'name', 'type', 'status', 'enabled',
   'hasPublicAndPrivateKeys', 'usePasswordManager', 'permissions', 'limitCollectionCreation',
-  'limitCollectionDeletion', 'limitItemDeletion', 'useMyItems']);
+  'limitCollectionDeletion', 'limitItemDeletion', 'useMyItems', 'usePolicies', 'isProviderUser']);
+const policyRow = schema(['id', 'organizationId', 'type', 'enabled', 'data', 'revisionDate']);
+const ownershipData = schema(['enableIndividualItemsTransfer']);
 const collectionRow = schema(['id', 'object', 'organizationId', 'name', 'externalId', 'type',
   'hidePasswords', 'readOnly', 'manage', 'defaultUserCollectionEmail', 'hasEnabledAccessRule']);
 
-// Only the fixture's confirmed owner membership and explicitly managed,
-// unrestricted SharedCollections are supported. Never infer access from an ID.
+// Only two fixture profiles are supported. Match the role, policy and
+// collection grants independently before handing the snapshot to the SDK.
 function sharing(profile: Row, sync: Row, expectedId: string) {
   const organizationKeys = new Map<OrganizationId, UnsignedSharedKey>();
+  const contexts: OrganizationUserPolicyContext[] = [];
+  let managedId: OrganizationId | undefined;
   const memberIds = new Set<string>();
   const teams: Team[] = list(profile.organizations === undefined ? [] : profile.organizations, raw => {
     const row = membershipRow(raw);
     const id = uuid<OrganizationId>(row.id);
     const memberId = uuid<string>(row.organizationUserId);
     const name = string(row.name);
-    check(uuid<string>(row.userId) === expectedId && row.status === 2 && row.type === 0 && row.enabled === true &&
-      row.hasPublicAndPrivateKeys === true && row.usePasswordManager === true && row.useMyItems === false &&
-      row.limitCollectionCreation === false && row.limitCollectionDeletion === false && row.limitItemDeletion === false &&
+    const managed = row.type === OrganizationUserType.User;
+    check(managed || row.type === OrganizationUserType.Owner, 'unsupported role');
+    check(uuid<string>(row.userId) === expectedId && row.status === OrganizationUserStatusType.Confirmed &&
+      row.enabled === true && row.hasPublicAndPrivateKeys === true && row.usePasswordManager === true &&
+      row.useMyItems === managed && row.limitCollectionCreation === managed &&
+      row.limitCollectionDeletion === managed && row.limitItemDeletion === false &&
       /^Test team [1-3]$/.test(name), 'unsupported organization membership');
+    if (managed) {
+      check(!managedId && row.usePolicies === true && row.isProviderUser === false, 'unsupported managed member');
+      managedId = id;
+    } else check(row.usePolicies === undefined && row.isProviderUser === undefined, 'unsupported owner flags');
+    contexts.push({ id, role: managed ? OrganizationUserType.User : OrganizationUserType.Owner,
+      status: OrganizationUserStatusType.Confirmed, usePolicies: managed, enabled: true, isProviderUser: false });
     schema([])(row.permissions);
     check(!organizationKeys.has(id) && !memberIds.has(memberId), 'duplicate organization');
     memberIds.add(memberId);
@@ -322,21 +337,40 @@ function sharing(profile: Row, sync: Row, expectedId: string) {
     return { id: String(id), name, memberId };
   });
   check(teams.length <= 3 && new Set(teams.map(row => row.name)).size === teams.length, 'ambiguous teams');
+  const policies = list(sync.policies ?? [], (value): Policy => {
+    const row = policyRow(value);
+    const organizationId = uuid<OrganizationId>(row.organizationId);
+    check(organizationId === managedId && row.type === PolicyType.OrganizationDataOwnership &&
+      row.enabled === true && ownershipData(row.data).enableIndividualItemsTransfer === false,
+      'unsupported ownership policy');
+    return { id: uuid<PolicyId>(row.id), organizationId, type: row.type, enabled: true,
+      data: JSON.stringify({ enableIndividualItemsTransfer: false }), revisionDate: timestamp(row.revisionDate) };
+  });
+  check(policies.length === (managedId ? 1 : 0), 'missing or ambiguous ownership policy');
+  const member = teams.find(team => team.id === String(managedId));
   const collections = list(sync.collections === undefined && !teams.length ? [] : sync.collections, (value): Collection => {
     const row = collectionRow(value);
     const organizationId = uuid<OrganizationId>(row.organizationId);
+    const id = uuid<CollectionId>(row.id);
+    const managed = organizationId === managedId;
     check(organizationKeys.has(organizationId) && row.object === 'collectionDetails' &&
-      row.type === CollectionType.SharedCollection && row.manage === true && row.readOnly === false &&
+      (row.type === CollectionType.SharedCollection || (managed && row.type === CollectionType.DefaultUserCollection)) &&
+      row.manage === !managed && row.readOnly === false &&
       row.hidePasswords === false && row.hasEnabledAccessRule === false && row.externalId == null &&
       row.defaultUserCollectionEmail == null, 'unsupported or restricted collection');
+    if (row.type === CollectionType.DefaultUserCollection) {
+      check(member && !member.myItemsId, 'ambiguous default collection');
+      member.myItemsId = String(id);
+    }
     return {
-      id: uuid<CollectionId>(row.id), organizationId, name: encrypted(row.name), externalId: undefined,
-      type: row.type, manage: true, readOnly: false, hidePasswords: false,
+      id, organizationId, name: encrypted(row.name), externalId: undefined,
+      type: row.type, manage: !managed, readOnly: false, hidePasswords: false,
       hasEnabledAccessRule: false, defaultUserCollectionEmail: undefined,
     };
   });
   ids(collections);
-  return { teams, organizationKeys, collections };
+  check(!managedId || member?.myItemsId, 'missing default collection');
+  return { teams, organizationKeys, collections, policies, contexts };
 }
 
 /** Stage a full /api/sync snapshot. The caller must decrypt and
@@ -348,7 +382,7 @@ export function parseSync(value: unknown, expectedId: string, email: string, acc
   check(profile.object == null || profile.object === 'profile', 'unexpected profile');
   check(uuid<string>(profile.id) === uuid<string>(expectedId) &&
     string(profile.email).trim().toLowerCase() === string(email).trim().toLowerCase(), 'account mismatch');
-  empty(profile.organizationsNew, profile.providers, profile.providerOrganizations, sync.policies, sync.policiesNew);
+  empty(profile.organizationsNew, profile.providers, profile.providerOrganizations, sync.policiesNew);
   check((profile.forcePasswordReset ?? false) === false && (profile.usesKeyConnector ?? false) === false,
     'unsupported account state');
   const keys = optional(profile.accountKeys, accountKeysRow);

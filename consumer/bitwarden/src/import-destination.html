@@ -7,27 +7,32 @@
   <n-row [gap]="8">
     <label for="import-owner">Import destination</label>
     <select id="import-owner" [disabled]="busy()" [value]="owner()" (change)="chooseOwner($any($event.target).value)">
-      @if (owner() && !team()) { <option [value]="owner()">Choose a destination</option> }
-      <option value="">My vault</option>
+      @if (!team() && owner() !== personal) { <option [value]="owner()">Choose a destination</option> }
+      @if (personalAllowed()) { <option [value]="personal">My vault</option> }
       @for (destination of destinations(); track destination.id) {
         <option [value]="destination.id">{{ destination.name }}</option>
       }
     </select>
   </n-row>
   @if (team(); as selected) {
-    <n-row [gap]="8">
-      <label for="import-collection">Shared folder</label>
-      <select id="import-collection" [disabled]="busy()" [value]="folder()" (change)="chooseFolder($any($event.target).value)">
-        <option value="">Choose a shared folder</option>
-        @for (choice of choices(); track choice.id) {
-          <option [value]="choice.id">Folder · {{ choice.name }}</option>
-        }
-      </select>
-    </n-row>
-    <p>{{ selected.name }} will own the imported items. Members with access to the shared folder can see them. Your personal folders stay private.</p>
+    @if (selected.myItemsId) {
+      <h3>My items</h3>
+      <p>{{ selected.name }} will own the imported items in My items. Your personal folders stay private.</p>
+    } @else {
+      <n-row [gap]="8">
+        <label for="import-collection">Shared folder</label>
+        <select id="import-collection" [disabled]="busy()" [value]="folder()" (change)="chooseFolder($any($event.target).value)">
+          <option value="">Choose a shared folder</option>
+          @for (choice of choices(); track choice.id) {
+            <option [value]="choice.id">Folder · {{ choice.name }}</option>
+          }
+        </select>
+      </n-row>
+      <p>{{ selected.name }} will own the imported items. Members with access to the shared folder can see them. Your personal folders stay private.</p>
+    }
     <input type="checkbox" aria-label="Confirm sharing imported items" [disabled]="busy() || !!problem()"
       [checked]="sharing()" (change)="sharing.set($any($event.target).checked)" />
-  } @else if (!owner()) {
+  } @else if (owner() === personal && personalAllowed()) {
     <p>{{ alias() }} will own the imported items in My vault. Personal folders stay private.</p>
   }
   @if (problem()) { <p>{{ problem() }}</p> }

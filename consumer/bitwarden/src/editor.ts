@@ -112,6 +112,7 @@ export class ItemEditorComponent {
   readonly item = input.required<VaultItem>();
   readonly folders = input.required<Folder[]>();
   readonly canReprompt = input(false);
+  readonly readOnly = input(false);
   readonly saved = output<VaultItem>();
   readonly cancelled = output<void>();
   readonly types = CipherType;
@@ -214,7 +215,7 @@ export class ItemEditorComponent {
   }
 
   save() {
-    if (this.error) return;
+    if (this.readOnly() || this.error) return;
     const customFields = this.customFields.map(field => ({ ...field, name: field.name.trim() }));
     const item = { ...this.draft, name: this.draft.name.trim(), fields: { ...this.draft.fields }, customFields };
     if (item.type === CipherType.Login) {

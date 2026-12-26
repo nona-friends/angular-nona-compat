@@ -3,7 +3,7 @@ import {
   type CipherView, type CipherViewType, type Folder as SdkFolder, type FolderId,
   type LocalUserDataKeyState, type MasterPasswordUnlockData, type Send, type SendId,
   type SendView, type UserId,
-  type OrganizationId, type UnsignedSharedKey, type Collection, type CollectionId,
+  type OrganizationId, type UnsignedSharedKey, type Collection, type CollectionId, PolicyType,
 } from '@bitwarden/sdk-internal';
 import { cancelRequests, deleteFolder, passwordLogin, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
 import { loginFields, type PromptCode } from './two-factor.js';
@@ -51,6 +51,13 @@ function changes<T extends {id: string}>(previous: T[], next: T[]) {
   return [...new Set([...before.keys(), ...after.keys()])]
     .filter(id => before.get(id) !== after.get(id))
     .map(id => ({ id, before: before.get(id), after: after.get(id) }));
+}
+
+// List actions stamp the revision and state dates before save(). Compare
+// every other field, including key material and any future content fields.
+function personalContent(item: VaultItem) {
+  const { favorite, archived, deleted, archivedDate, deletedDate, revisionDate, folderId, ...content } = item;
+  return JSON.stringify(content);
 }
 
 function replace<T extends {id?: unknown}>(repository: SdkRepository<T>, rows: T[]) {
@@ -268,6 +275,19 @@ export class ServerAccount {
     if (!this.account) throw Error('Missing account state');
     const rows = parseSync(response, this.accountId, this.email, this.account);
     if (rows.organizationKeys.size) this.invalidMembership = true;
+    const member = rows.teams.find(team => team.myItemsId);
+    const previousMember = this.teams.find(team => team.myItemsId);
+    if (previousMember && (previousMember.id !== member?.id || previousMember.memberId !== member.memberId ||
+        previousMember.myItemsId !== member.myItemsId)) throw Error('Managed membership changed');
+    if (member) {
+      const policies = this.client.policies();
+      try {
+        const enforced = policies.filter_by_type(rows.policies, rows.contexts, PolicyType.OrganizationDataOwnership);
+        if (enforced.length !== 1 || String(enforced[0].organizationId) !== member.id) {
+          throw Error('Ownership policy not enforced');
+        }
+      } finally { policies.free(); }
+    }
     const collections = await openCollections(this.client, this.organizationKeys, rows.organizationKeys, rows.collections);
     this.active();
     const vault = this.client.vault();
@@ -283,7 +303,7 @@ export class ServerAccount {
         if (item.id !== String(row.id)) throw Error('Mismatched item');
         if (item.organizationId) {
           const ids = item.collectionIds ?? [];
-          checkAssignment(collections, item.organizationId, ids);
+          checkAssignment(collections, item.organizationId, ids, rows.teams);
           if (ids.length !== row.collectionIds.length || !row.collectionIds.every(id => ids.includes(String(id)))) {
             throw Error('Mismatched collection membership');
           }
@@ -347,7 +367,7 @@ export class ServerAccount {
     this.access();
     if (this.needsSync) throw Error('Sync required before retry');
     const plan = await prepareServerImport(this.client, this.accountId, batch, target,
-      this.folders.records, this.collectionRows);
+      this.folders.records, this.collectionRows, this.teams);
     const data = await this.write(() => plan.send(this.origin, () => this.access()), prefs);
     try { plan.verify(this.ciphers.records.values(), this.folders.records); }
     catch (error) { this.invalidMembership = true; throw error; }
@@ -358,6 +378,17 @@ export class ServerAccount {
     const folders = changes(previous.folders, next.folders);
     const items = changes(previous.items, next.items);
     if (!folders.length && !items.length) return undefined;
+    if (this.teams.some(team => team.myItemsId)) {
+      for (const { before, after } of items) {
+        if (!after || after.organizationId) continue;
+        // Existing personal items retain list actions. The edit form and
+        // creation require a permitted organization destination.
+        const removingFolder = folders.length === 1 && !folders[0].after && folders[0].id === before?.folderId;
+        if (!before || !this.sources.has(before) || this.sources.get(before) !== this.ciphers.records.get(before.id) ||
+            after.folderId !== (removingFolder ? null : before.folderId) ||
+            personalContent(before) !== personalContent(after)) throw Error('Choose an organization before editing');
+      }
+    }
     return this.write(async () => {
       if (folders.length === 1) {
         const { id, before, after } = folders[0];
@@ -391,7 +422,7 @@ export class ServerAccount {
       throw Error('Use the dedicated ownership or collection operation');
     }
     if (after?.organizationId) {
-      checkAssignment(this.collections, after.organizationId, after.collectionIds ?? []);
+      checkAssignment(this.collections, after.organizationId, after.collectionIds ?? [], this.teams);
       if (after.archived) throw Error('Organization archive unsupported');
     }
     const vault = this.client.vault();
@@ -420,15 +451,32 @@ export class ServerAccount {
     } finally { ciphers.free(); vault.free(); }
   }
 
-  manage(command: SharedCommand, prefs: Preferences) {
+  async manage(command: SharedCommand, prefs: Preferences) {
     if ('remove' in command && [...this.ciphers.records.values()].some(row =>
         row.collectionIds.some(id => String(id) === command.remove))) throw Error('Shared folder in use');
-    return this.write(() => changeCollection(this.client, this.origin, () => this.access(),
-      this.teams, this.collections, command), prefs);
+    if ('joinManaged' in command && (this.teams.length >= 3 || this.teams.some(team => team.myItemsId))) {
+      throw Error('Cannot join another managed team');
+    }
+    const owner = 'organizationId' in command ? command.organizationId :
+      'remove' in command ? this.collections.find(row => row.id === command.remove)?.organizationId : undefined;
+    if (owner && this.teams.some(team => team.id === owner && team.myItemsId)) {
+      throw Error('Cannot administer member collections');
+    }
+    let joining: string | undefined;
+    const data = await this.write(async () => {
+      if ('joinManaged' in command) this.invalidMembership = true;
+      joining = await changeCollection(this.client, this.origin, () => this.access(),
+        this.teams, this.collections, command, this.organizationKeys);
+    }, prefs);
+    if ('joinManaged' in command && !data.teams.some(team => team.id === joining && team.myItemsId)) {
+      this.invalidMembership = true;
+      throw Error('Missing managed membership');
+    }
+    return data;
   }
 
   assign(item: VaultItem, destination: Assignment, prefs: Preferences) {
-    checkAssignment(this.collections, destination.organizationId, destination.collectionIds);
+    checkAssignment(this.collections, destination.organizationId, destination.collectionIds, this.teams);
     const row = this.ciphers.records.get(item.id);
     if (!row?.id || row.deletedDate || row.archivedDate || this.sources.get(item) !== row ||
         (row.organizationId ? String(row.organizationId) : undefined) !== item.organizationId ||
@@ -436,6 +484,9 @@ export class ServerAccount {
       throw Error('Stale or unsupported assignment');
     }
     const id = row.id;
+    const mine = this.teams.find(team => team.id === destination.organizationId)?.myItemsId;
+    if (row.organizationId && mine && destination.collectionIds.includes(mine) &&
+        !row.collectionIds.some(id => String(id) === mine)) throw Error('Cannot reassign to My items');
     const ids = destination.collectionIds.slice() as unknown as CollectionId[];
     return this.write(async () => {
       const vault = this.client.vault();

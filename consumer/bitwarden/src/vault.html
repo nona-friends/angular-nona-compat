@@ -144,7 +144,8 @@
                   @if (server()) { <button (click)="screen.set('send')">{{ label('send') }}</button> }
                   <button (click)="screen.set('generator')">{{ label('generator') }}</button>
                   @if (alias() && storage?.persistent) {
-                    <button (click)="openImport()">{{ label('importData') }}</button>
+                    <button [disabled]="!canImport()" (click)="openImport()">{{ label('importData') }}</button>
+                    @if (!canImport()) { <p>Manage a shared folder to import.</p> }
                     <button (click)="openExport()">{{ label('Export vault') }}</button>
                   }
                   <button (click)="screen.set('folders')">{{ label('folders') }}</button>
@@ -162,17 +163,27 @@
                     <option [value]="personal">{{ label('myVault') }}</option>
                     @for (team of teams(); track team.id) { <option [value]="team.id">{{ team.name }}</option> }
                   </select>
-                  @if (owner() && owner() !== personal) {
+                  @if (selectedTeam() && !myItemsId()) {
                     <label for="shared-filter">{{ label('sharedFolder') }}</label>
                     <select id="shared-filter" [value]="sharedId()" (change)="filterShared($any($event.target).value)">
-                      <option value="">{{ label('All shared folders') }}</option>
+                      <option value="">{{ label(selectedTeam()?.myItemsId ? 'allVaultItems' : 'All shared folders') }}</option>
                       @for (folder of teamFolders(); track folder.id) {
                         <option [value]="folder.id">Folder · {{ folder.name }}</option>
                       }
                     </select>
                   }
                 </n-row>
-                @if (!canCreate()) { <p>Choose a shared folder before adding an organization item.</p> }
+                @if (selectedTeam()?.myItemsId; as mine) {
+                  <n-row [gap]="8">
+                    @if (myItemsId()) {
+                      <span>{{ language.t('myItemsV2') }} · {{ selectedTeam()?.name }}</span>
+                      <button (click)="filterShared('')">{{ language.t('allVaultItems') }}</button>
+                    } @else {
+                      <button (click)="openShared({organizationId: owner(), collectionId: mine})">{{ language.t('myItemsV2') }}</button>
+                    }
+                  </n-row>
+                }
+                @if (!canCreate()) { <p>{{ chooseOwner() }}</p> }
               }
               <n-row [gap]="8">
                 <n-column [width]="language.locale() === 'ru' ? 162 : 120"><label for="search">{{ label('searchVault') }}</label></n-column>
@@ -219,7 +230,7 @@
                       @if (!item.organizationId) {
                         <button (click)="move(item, {archived: !item.archived})">{{ label(item.archived ? 'Unarchive' : 'Archive item') }}</button>
                       }
-                      @if (server() && collections().length && !item.archived) {
+                      @if (server() && (collections().length || managed()) && !item.archived) {
                         <button (click)="membership(item)">{{ item.organizationId ? 'Assign collections' : 'Share item' }}</button>
                       }
                       <button (click)="remove(item)">{{ label('Move to trash') }}</button>
@@ -360,8 +371,15 @@
         @case ('edit') {
           @if (selected(); as item) {
             @if (teams().length) { <p>Owned by {{ ownerName(item) }}</p> }
+            @if (managed() && !item.organizationId) {
+              <p>Transfer this item to an organization before editing.</p>
+              <n-row [gap]="8">
+                @if (!item.archived) { <button (click)="membership(item)">Share item</button> }
+                <button (click)="back()">Back to vault</button>
+              </n-row>
+            }
             <vault-editor [hidden]="!!copyRequest()" [item]="item" [folders]="folders()" [canReprompt]="!!alias()"
-              (saved)="save($event)" (cancelled)="back()" />
+              [readOnly]="managed() && !item.organizationId" (saved)="save($event)" (cancelled)="back()" />
             @if (copyRequest()) { <ng-container [ngTemplateOutlet]="copyPicker" /> }
           }
         }

@@ -15,6 +15,7 @@ on:
       - 'ci/bitwarden-device.test.py'
       - 'ci/bitwarden-transport.*'
       - 'ci/bitwarden-revision.test.py'
+      - 'ci/bitwarden-my-items.test.py'
       - 'ci/bitwarden-send.test.py'
       - 'ci/bitwarden_send_access.py'
       - 'ci/bitwarden_desktop_remote.py'
@@ -173,6 +174,7 @@ jobs:
           python3 ci/bitwarden-authenticator.test.py 2>&1 | tee out/bitwarden/receipts/authenticator-fixture.log
           python3 ci/bitwarden-device.test.py 2>&1 | tee out/bitwarden/receipts/device-fixture.log
           python3 ci/bitwarden-revision.test.py 2>&1 | tee out/bitwarden/receipts/revision.log
+          python3 -B ci/bitwarden-my-items.test.py 2>&1 | tee out/bitwarden/receipts/my-items-fixture.log
           python3 ci/bitwarden-send.test.py 2>&1 | tee out/bitwarden/receipts/send-access.log
           node consumer/bitwarden/environment.test.mjs | tee out/bitwarden/receipts/environments.log
           npm run test:server -- --registration-recovery | tee out/bitwarden/receipts/registration-recovery.log
@@ -184,6 +186,7 @@ jobs:
           npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
           npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log
+          npm run test:server -- --my-items | tee out/bitwarden/receipts/my-items.log
           npm run test:server -- --send-link | tee out/bitwarden/receipts/send-link.log
           npm run test:server | tee out/bitwarden/receipts/server.log
       - uses: actions/checkout@v4

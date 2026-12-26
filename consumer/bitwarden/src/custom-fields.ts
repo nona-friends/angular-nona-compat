@@ -44,6 +44,7 @@ export function customFieldError(fields: CustomField[], type: CipherType) {
 })
 export class CustomFieldsComponent {
   readonly cipherType = input.required<CipherType>();
+  readonly readOnly = input(false);
   readonly fields = input.required<CustomField[]>();
   readonly changed = output<CustomField[]>();
   readonly types = FieldType;

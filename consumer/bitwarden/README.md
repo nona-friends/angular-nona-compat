@@ -34,6 +34,7 @@ python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
 python3 ci/bitwarden-revision.test.py
+python3 -B ci/bitwarden-my-items.test.py
 python3 ci/bitwarden-send.test.py
 npm run test:server
 node consumer/bitwarden/sdk/http.test.mjs
@@ -44,6 +45,7 @@ npm run test:server -- --new-device --authenticator
 npm run test:server -- --new-device --close-after-submit
 npm run test:server -- --background
 npm run test:server -- --team-code
+npm run test:server -- --my-items
 npm run test:server -- --send-link
 ```
 
@@ -315,8 +317,8 @@ The record can no longer be moved back. Changing the destination clears
 both the selection and the confirmation. The vault and folder filters use
 the upstream `matchesVault` and `matchesSharedFolder` predicates.
 
-Only confirmed owners are supported. The fixture creates up to three
-single-member teams through a local provisioning endpoint. It does not
+The fixture creates up to three single-member teams through a local
+provisioning endpoint. **Create test team** grants owner access. It does not
 invite people, create subscriptions or contact an external service.
 The SDK generates the organization keys, opens the wrapped member keys
 on sync, encrypts collection names and performs team item creation,
@@ -329,9 +331,38 @@ counts an active item once even when it belongs to multiple descendants.
 Opening a folder filters on its own ID. Only empty leaves can be removed.
 The folder label prefix leaves 1,014 UTF-8 bytes for the name. The trash
 and confirmation screens identify the owner. Failed writes or refreshes
-while shared data is open lock the vault. Limited roles,
-hidden passwords, policy restrictions, default user collections, changes
-to wrapped keys within a session and organization archives are unsupported.
+while shared data is open lock the vault.
+
+### My items in a managed test team
+
+Choose **Shared folders** and **Join managed test team** once to add a
+confirmed user membership. Open **My items** and create a secure note.
+The team owns the note. **All vault items** shows the rest of that
+organization. **Folder · Team workspace** opens the ordinary shared
+collection. The member may use it but cannot administer collections.
+
+The SDK evaluates the organization data ownership policy. While it
+applies, choose an organization destination before creating or importing
+items. Existing personal records stay personal. You can view them and use
+list actions. To edit the contents, first confirm **Share item**. The
+fixture cannot inspect the encrypted contents to enforce the edit form's
+restrictions. No automatic transfer runs.
+
+The client binds each **My items** view to the member's default collection
+ID before using the pinned [filter](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/vault/src/utils/vault-filter-predicates.ts).
+For this fixture the encrypted names include the organization ID and
+collection ID. The client checks both and the expected name for the
+collection type, even on the first sync.
+**Assign collections** can keep both memberships. Removing the last
+assignment to **My items** requires confirmation. Once an item is only
+in shared folders, it cannot be reassigned to **My items**. An unexpected
+change of member or default collection ID, a missing policy or loss of
+the managed membership locks the open session.
+
+Only one such membership and one specific policy configuration are
+supported. Additional policies and roles, hidden passwords, delegated
+access, offboarding, changes to wrapped keys within a session and
+organization archives remain outside this test scenario.
 
 ### Text Send on the isolated server
 
@@ -522,8 +553,14 @@ the results only. The records use the folder paths in the file.
 ### Import to a test account or team
 
 Enable both the isolated server and the private test directory. After
-previewing a personal file, choose **My vault** or a test team and one
+previewing a personal file, choose **My vault** or an owned team and one
 managed shared folder. An open team folder supplies the initial choice.
+With a managed membership, **My vault** is unavailable. Choosing that
+team imports into **My items**. Owner teams keep their folder selector.
+As in the pinned [import service](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/importer/src/services/default-import-destination.service.ts),
+this policy also requires at least one collection the user manages in any
+organization. Create a test team as owner and add a shared folder first.
+An empty owner team alone does not enable import.
 Review the destination and check **Confirm sharing imported items** to
 transfer ownership to the team. Changing either choice clears consent.
 **Back to file** discards the staged items and preserves the filename.
@@ -841,7 +878,7 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 37 | 42 |
+| Route entries | 38 | 41 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 34 | 13 |
 | External route components | 12 | 7 |
@@ -866,7 +903,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic device verification, code replacement, Authenticator, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email delivery, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |
-| Test teams | Encrypted shared folders, team notes, multiple assignments, transfer of a login with history, vault filters and loss of access | Default user collections, other members, invitations, delegated access and policies |
+| Test teams | Encrypted shared folders, multiple assignments, confirmed transfer, My items, ownership policy, vault filters and loss of access | Other members, invitations, delegated access, organization archives and other policies |
 | Text Send | Create, hide, search, edit, disable, delete, limits, expiry, local link and anonymous SDK recipient | Authenticated recipients, files, external links and delivery |
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation, lock and saved login copy actions including a synthetic team code | GTK focus and shortcut verification, system-wide shortcuts |
@@ -880,6 +917,8 @@ The remote job tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It locks and
 signs in again to check both notes and the Send. It also imports a CSV
 note to the team and checks the owner and text across another login.
+It also joins a second team as a member, adds a note to **My items**,
+locks and checks the same filtered view after signing in again.
 The X11 driver then copies a synthetic link inside Xvfb, locks the owner,
 pastes it into the masked recipient form and clears the private clipboard.
 It checks the hidden state and revealed fixture text. Each launch requires

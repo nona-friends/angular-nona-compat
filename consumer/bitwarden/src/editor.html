@@ -3,7 +3,7 @@
     (usernameGenerated)="draft.fields['username'] = $event; generating.set(false)" (cancelled)="generating.set(false)" />
 } @else {
   <form (submit)="save()">
-    <h2>{{ draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
+    <h2>{{ readOnly() ? 'View' : draft.id ? 'Edit' : 'New' }} {{ typeName }}</h2>
     <n-row [gap]="8">
       <button type="button" [disabled]="tab === 'details'" (click)="showTab('details')">Details</button>
       @if (draft.type === types.Login) {
@@ -20,9 +20,9 @@
     @if (tab === 'websites') {
       <h3>Website {{ position + 1 }} of {{ addresses.length }}</h3>
       <p>Matching rules are saved with the item. This preview does not autofill websites.</p>
-      <input aria-label="Website address" [value]="addresses[position].uri"
+      <input [readOnly]="readOnly()" aria-label="Website address" [value]="addresses[position].uri"
         (input)="addresses[position].uri = $any($event.target).value" />
-      <select aria-label="Match detection" (change)="setMatch($any($event.target).value)">
+      <select [disabled]="readOnly()" aria-label="Match detection" (change)="setMatch($any($event.target).value)">
         <option value="" [selected]="addresses[position].match === undefined">Default</option>
         @for (match of matches; track match.id) {
           <option [value]="match.id" [selected]="match.id === addresses[position].match">{{ match.label }}</option>
@@ -31,9 +31,9 @@
       <n-row [gap]="8">
         <button type="button" [disabled]="position === 0" (click)="position = position - 1">Previous website</button>
         <button type="button" [disabled]="position + 1 >= addresses.length" (click)="position = position + 1">Next website</button>
-        <button type="button" [disabled]="!addresses[position].uri.trim()" (click)="addAddress()">Add website</button>
-        <button type="button" [disabled]="!position" (click)="promoteAddress()">Make primary</button>
-        <button type="button" (click)="removeAddress()">Remove website</button>
+        <button type="button" [disabled]="readOnly() || !addresses[position].uri.trim()" (click)="addAddress()">Add website</button>
+        <button type="button" [disabled]="readOnly() || !position" (click)="promoteAddress()">Make primary</button>
+        <button type="button" [disabled]="readOnly()" (click)="removeAddress()">Remove website</button>
       </n-row>
     } @else if (tab === 'history') {
       @for (entry of draft.passwordHistory; track $index) {
@@ -49,28 +49,28 @@
         </n-row>
       }
     } @else if (tab === 'custom') {
-      <vault-custom-fields [cipherType]="draft.type" [fields]="customFields" (changed)="customFields = $event" />
+      <vault-custom-fields [readOnly]="readOnly()" [cipherType]="draft.type" [fields]="customFields" (changed)="customFields = $event" />
     } @else if (tab === 'organize') {
       <n-row [gap]="8">
         <label for="item-folder">Folder</label>
-        <select id="item-folder" aria-label="Folder" (change)="draft.folderId = $any($event.target).value || null">
+        <select [disabled]="readOnly()" id="item-folder" aria-label="Folder" (change)="draft.folderId = $any($event.target).value || null">
           <option value="" [selected]="!draft.folderId">No folder</option>
           @for (folder of folders(); track folder.id) {
             <option [value]="folder.id" [selected]="folder.id === draft.folderId">{{ folder.name }}</option>
           }
         </select>
       </n-row>
-      <input type="checkbox" aria-label="Favorite" [checked]="draft.favorite"
+      <input type="checkbox" [disabled]="readOnly()" aria-label="Favorite" [checked]="draft.favorite"
         (change)="draft.favorite = $any($event.target).checked" />
       @if (canReprompt()) {
-        <input type="checkbox" aria-label="Require profile password" [checked]="!!draft.reprompt"
+        <input type="checkbox" [disabled]="readOnly()" aria-label="Require profile password" [checked]="!!draft.reprompt"
           (change)="draft.reprompt = $any($event.target).checked" />
         <p>Ask for the profile password before opening or changing this item.</p>
       }
     } @else {
       <n-row [gap]="8">
         <label for="item-name">Name</label>
-        <input type="text" id="item-name" aria-label="Name" [value]="draft.name"
+        <input type="text" [readOnly]="readOnly()" id="item-name" aria-label="Name" [value]="draft.name"
           (input)="draft.name = $any($event.target).value" />
       </n-row>
       @for (field of fields.slice(page * pageSize, (page + 1) * pageSize); track field.key) {
@@ -78,14 +78,14 @@
           <label [attr.for]="field.key">{{ field.label }}</label>
           @if (field.key === 'privateKey') {
             @if (revealed === field.key) {
-              <textarea [id]="field.key" [attr.aria-label]="field.label" [value]="draft.fields[field.key] || ''"
+              <textarea [readOnly]="readOnly()" [id]="field.key" [attr.aria-label]="field.label" [value]="draft.fields[field.key] || ''"
                 (input)="draft.fields[field.key] = $any($event.target).value"></textarea>
             }
           } @else if (field.sensitive && revealed !== field.key) {
-            <input type="password" [id]="field.key" [attr.aria-label]="field.label"
+            <input type="password" [id]="field.key" [attr.aria-label]="field.label" [readOnly]="readOnly()"
               [value]="draft.fields[field.key] || ''" (input)="draft.fields[field.key] = $any($event.target).value" />
           } @else {
-            <input type="text" [id]="field.key" [attr.aria-label]="field.label"
+            <input type="text" [id]="field.key" [attr.aria-label]="field.label" [readOnly]="readOnly()"
               [value]="field.key === 'uri' ? addresses[0].uri : draft.fields[field.key] || ''"
               (input)="changeField(field.key, $any($event.target).value)" />
           }
@@ -94,7 +94,7 @@
               {{ revealed === field.key ? 'Hide' : 'Show' }} {{ field.label.toLowerCase() }}
             </button>
           }
-          @if (field.key === 'password') {
+          @if (!readOnly() && field.key === 'password') {
             <button type="button" (click)="revealed = ''; generating.set(true)">Generate password</button>
           }
         </n-row>
@@ -116,14 +116,14 @@
     @if (tab === 'organize' || (tab === 'details' && draft.type === types.SecureNote)) {
       <button type="button" (click)="toggleReveal('notes')">{{ revealed === 'notes' ? 'Hide notes' : 'Show notes' }}</button>
       @if (revealed === 'notes') {
-        <textarea aria-label="Notes" [value]="draft.notes" (input)="draft.notes = $any($event.target).value"></textarea>
+        <textarea [readOnly]="readOnly()" aria-label="Notes" [value]="draft.notes" (input)="draft.notes = $any($event.target).value"></textarea>
       }
     }
     @if (error) {
       <p>{{ error }}</p>
     }
     <n-row [gap]="8">
-      <button type="submit" [disabled]="!!error">Save</button>
+      <button type="submit" [disabled]="readOnly() || !!error">Save</button>
       <button type="button" (click)="cancelled.emit()">Cancel</button>
     </n-row>
   </form>

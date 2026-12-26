@@ -3,7 +3,7 @@ import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
 import { NgTemplateOutlet } from '@angular/common';
 import { CopyButtons, copyOptions, copyValue, expandedCopy, needsConfirmation, type CopyField } from './copy.js';
 import { CipherType } from '@bitwarden/common/vault/enums';
-import { matchesFavorite, matchesFolder, matchesType, matchesVault, matchesSharedFolder,
+import { matchesFavorite, matchesFolder, matchesType, matchesVault, matchesSharedFolder, matchesMyItems,
   NO_FOLDER, MY_VAULT } from '@bitwarden/vault/utils/vault-filter-predicates';
 import { VaultRemountOnDirective } from '@bitwarden/vault/directives/remount-on.directive';
 import { PageComponent } from '@bitwarden/components/layout/page.component';
@@ -44,7 +44,7 @@ import { receiveSend } from './send-link.js';
 import { ReceiveSendComponent } from './receive-send.js';
 import { MembershipComponent } from './membership.js';
 import { SharedFoldersComponent } from './shared-folders.js';
-import type { Assignment, SharedFolder, SharedCommand, Team } from './sharing.js';
+import { allowsImport, type Assignment, type SharedFolder, type SharedCommand, type Team } from './sharing.js';
 import { ImportShellComponent, type ImportFormat } from './import-shell.js';
 import { ImportDestinationComponent } from './import-destination.js';
 import type { ImportTarget } from './server-import.js';
@@ -168,10 +168,21 @@ export class VaultDesktop {
   readonly collections = signal<SharedFolder[]>([]);
   readonly owner = signal('');
   readonly sharedId = signal('');
+  readonly myItemsId = signal('');
+  readonly managed = computed(() => this.teams().some(team => team.myItemsId));
+  readonly canImport = computed(() => allowsImport(this.teams(), this.collections()));
+  readonly selectedTeam = computed(() => this.teams().find(team => team.id === this.owner()));
   readonly personal = MY_VAULT;
   readonly teamFolders = computed(() => this.collections().filter(row => row.organizationId === this.owner()));
-  readonly canCreate = computed(() => !this.owner() || this.owner() === MY_VAULT ||
-    !!this.sharedId() || this.teamFolders().length === 1);
+  readonly canCreate = computed(() => {
+    const team = this.selectedTeam();
+    if (!team) return !this.managed() && (!this.owner() || this.owner() === MY_VAULT);
+    if (this.myItemsId()) return this.myItemsId() === team.myItemsId;
+    return !!this.sharedId() || (!team.myItemsId && this.teamFolders().length === 1);
+  });
+  readonly chooseOwner = computed(() => this.managed() ?
+    'Choose My items or a shared folder in an organization to add an item.' :
+    'Choose a shared folder before adding an organization item.');
   private destroyed = false;
   storage?: ProfileStorage;
   readonly selected = signal<VaultItem | null>(null);
@@ -247,10 +258,13 @@ export class VaultDesktop {
     const folder = this.folderId() ? [this.folderId()] : undefined;
     const owner = this.owner() ? [this.owner()] : undefined;
     const shared = this.sharedId() ? [this.sharedId()] : undefined;
+    const mine = this.myItemsId();
+    if (mine && this.selectedTeam()?.myItemsId !== mine) return [];
     const direction = this.descending() ? -1 : 1;
     return this.items().filter(item => {
       if (scope === 'Trash' ? !item.deleted : item.deleted || item.archived !== (scope === 'Archive')) return false;
       if (!matchesVault(item, owner) || !matchesSharedFolder(item, shared) ||
+          (mine && !matchesMyItems(item, true, mine)) ||
           !matchesFavorite(item, scope === 'Favorites') || !matchesFolder(item, folder) ||
           !matchesType(item, this.type())) return false;
       return search.matches(item);
@@ -686,14 +700,21 @@ export class VaultDesktop {
 
   filterShared(id: string) {
     if (id && !this.teamFolders().some(row => row.id === id)) return;
+    this.myItemsId.set('');
     this.sharedId.set(id);
     this.page.set(0);
   }
 
   openShared({organizationId, collectionId}: {organizationId: string; collectionId: string}) {
+    const team = this.teams().find(row => row.id === organizationId);
+    if (organizationId && organizationId !== MY_VAULT && !team) return;
+    const mine = !!collectionId && collectionId === team?.myItemsId;
+    if (team ? !mine && !this.collections().some(row => row.id === collectionId &&
+        row.organizationId === team.id) : !!collectionId) return;
     this.show('All items');
     this.filterOwner(organizationId);
-    this.filterShared(collectionId);
+    if (mine) this.myItemsId.set(collectionId);
+    else this.filterShared(collectionId);
   }
 
   manageShared(command: SharedCommand) {
@@ -987,7 +1008,7 @@ export class VaultDesktop {
   }
 
   openImport() {
-    if (this.busy() || !this.profile || !this.storage?.persistent) return;
+    if (this.busy() || !this.profile || !this.storage?.persistent || !this.canImport()) return;
     this.clearTask();
     this.screen.set('import');
   }
@@ -1256,13 +1277,13 @@ export class VaultDesktop {
 
   create(type: CipherType, fields: Record<string, string> = {}) {
     if (!this.canCreate()) {
-      this.alert.set('Choose a shared folder before adding an organization item.');
+      this.alert.set(this.chooseOwner());
       return;
     }
     const item = newItem(type);
     if (this.owner() && this.owner() !== MY_VAULT) {
       item.organizationId = this.owner();
-      item.collectionIds = [this.sharedId() || this.teamFolders()[0].id];
+      item.collectionIds = [this.myItemsId() || this.sharedId() || this.teamFolders()[0].id];
     }
     item.fields = fields;
     if (this.folderId() && this.folderId() !== NO_FOLDER) item.folderId = this.folderId();
@@ -1271,6 +1292,7 @@ export class VaultDesktop {
   }
 
   save(item: VaultItem) {
+    if (!item.organizationId && this.managed()) return;
     if (item.id) {
       const items = this.items().map(current => current.id === item.id ? recordChanges(current, item) : current);
       this.change({ items }, () => this.back());
@@ -1284,6 +1306,11 @@ export class VaultDesktop {
   }
 
   move(item: VaultItem, changes: Partial<Pick<VaultItem, 'deleted' | 'archived' | 'favorite'>>) {
+    if (!item.organizationId && this.managed()) {
+      this.change({ items: this.items().map(current => current === item ? { ...current, ...changes } : current) },
+        () => this.back());
+      return;
+    }
     this.save({ ...item, ...changes });
   }
 

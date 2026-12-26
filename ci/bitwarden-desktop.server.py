@@ -160,12 +160,24 @@ def issue_session(account):
     }
 
 
+class ManagedMembership(NamedTuple):
+    # Issued only by the private fixture route. A collection type or a feature
+    # flag in a sync record is not evidence of a grant to this particular user.
+    organization: str
+    user: str
+    member: str
+    my_items: str
+    shared: str
+    policy_id: str
+    revision: str
+
+
 def create_team(account, body):
     # This private fixture route deliberately has no billing or membership API.
     teams = account["profile"]["organizations"]
     if len(teams) >= 3:
         return 409, {}
-    require(set(body) == {"key", "keys"})
+    require(set(body) in ({"key", "keys"}, {"key", "keys", "managed"}))
     pair = body["keys"]
     require(isinstance(pair, dict) and set(pair) == {"publicKey", "encryptedPrivateKey"})
     # The SDK supplies opaque values. Only the member's wrapped key is needed for sync.
@@ -179,11 +191,43 @@ def create_team(account, body):
         "limitCollectionCreation": False, "limitCollectionDeletion": False,
         "limitItemDeletion": False, "useMyItems": False,
     }
+    if "managed" in body:
+        request = body["managed"]
+        require(isinstance(request, dict) and set(request) == {"id", "myItemsId", "sharedId", "myItems", "shared"})
+        org_id = request["id"]
+        # The SDK client binds the encrypted names to these three IDs. Keep
+        # them unchanged and reject any collision before publishing the grant.
+        supplied = (org_id, request["myItemsId"], request["sharedId"])
+        for value in supplied:
+            require(isinstance(value, str))
+            identifier = uuid.UUID(value)
+            require(str(identifier) == value and identifier.version == 4)
+        policy_id = str(uuid.uuid4())
+        issued = {*supplied, team["organizationUserId"], policy_id}
+        if ("managed" in account or len(issued) != 5 or team["userId"] in issued or
+                any(other["id"] in issued or other["organizationUserId"] in issued for other in teams) or
+                any(not issued.isdisjoint(account[table]) for table in ("ciphers", "sends", "folders", "collections"))):
+            return 409, {}
+        team.update(id=org_id, type=2, useMyItems=True, usePolicies=True, isProviderUser=False,
+                    limitCollectionCreation=True, limitCollectionDeletion=True)
+        grant = ManagedMembership(org_id, team["userId"], team["organizationUserId"],
+                                  request["myItemsId"], request["sharedId"], policy_id, timestamp())
+        # Validate both opaque names before adding either collection.
+        rows = {
+            key: {"object": "collectionDetails", "id": key, "organizationId": org_id,
+                  "type": kind, "name": sealed(request[field]), "manage": False,
+                  "readOnly": False, "hidePasswords": False, "hasEnabledAccessRule": False}
+            for key, kind, field in ((grant.my_items, 1, "myItems"), (grant.shared, 0, "shared"))
+        }
+        account["collections"].update(rows)
+        account["managed"] = grant
     teams.append(team)
     return 200, {field: team[field] for field in ("id", "name", "organizationUserId")}
 
 
 def owner_team(account, org_id):
+    if "managed" in account and account["managed"].organization == org_id:
+        return None
     profile = account["profile"]
     return next((team for team in profile["organizations"]
                  if team["id"] == org_id and team["userId"] == profile["id"]
@@ -223,6 +267,26 @@ def write_collection(account, method, org_id, collection_id, body):
 def assigned_collections(account, org_id, ids):
     require(isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids))
     require(len(set(ids)) == len(ids))
+    grant = account.get("managed")
+    if grant and org_id == grant.organization:
+        profile = account["profile"]
+        team = next((row for row in profile["organizations"] if row["id"] == org_id), None)
+        if not (team and team["userId"] == profile["id"] == grant.user and
+                team["organizationUserId"] == grant.member and team["status"] == 2 and team["type"] == 2 and
+                team["enabled"] is True and team["hasPublicAndPrivateKeys"] is True and team["usePasswordManager"] is True and
+                team["useMyItems"] is True and team["usePolicies"] is True and team["isProviderUser"] is False and
+                team["limitCollectionCreation"] is True and team["limitCollectionDeletion"] is True and
+                team["limitItemDeletion"] is False and team["permissions"] == {}):
+            return False
+        issued = {grant.my_items: 1, grant.shared: 0}
+        for key in ids:
+            row = account["collections"].get(key)
+            if not (row and key in issued and row["id"] == key and row["organizationId"] == org_id and
+                    row["object"] == "collectionDetails" and row.get("defaultUserCollectionEmail") is None and
+                    type(row["type"]) is int and row["type"] == issued[key] and row["manage"] is False and
+                    row["readOnly"] is False and row["hidePasswords"] is False and row["hasEnabledAccessRule"] is False):
+                return False
+        return True
     return owner_team(account, org_id) is not None and all(
         account["collections"].get(i, {}).get("organizationId") == org_id for i in ids
     )
@@ -305,6 +369,10 @@ def write_cipher(account, body, item_id, action):
     old = rows.get(item_id, {})
     org_id = old.get("organizationId")
     ids = old.get("collectionIds", [])
+    grant = account.get("managed")
+    if grant and not item_id and action != "create":
+        # Existing personal items remain editable, including explicit share.
+        return 403, {}
     if action in ("create", "share"):
         require(set(body) == {"cipher", "collectionIds"} and isinstance(body["cipher"], dict))
         if action == "share" and (org_id or old.get("deletedDate") or old.get("archivedDate")):
@@ -323,6 +391,9 @@ def write_cipher(account, body, item_id, action):
         return 403, {}
 
     if org_id is not None and not assigned_collections(account, org_id, ids):
+        return 403, {}
+    if (action == "shared-folders_v2" and grant and org_id == grant.organization and
+            grant.my_items not in old["collectionIds"] and grant.my_items in ids):
         return 403, {}
     error = write_error(account, body, old)
     if error:
@@ -348,8 +419,15 @@ def write_cipher(account, body, item_id, action):
 
 
 def snapshot(account):
-    return {"object": "sync", "profile": account["profile"],
-            **{name: list(account[name].values()) for name in ("sends", "ciphers", "folders", "collections")}}
+    result = {"object": "sync", "profile": account["profile"],
+              **{name: list(account[name].values()) for name in ("sends", "ciphers", "folders", "collections")}}
+    grant = account.get("managed")
+    if grant:
+        result["policies"] = [{
+            "id": grant.policy_id, "organizationId": grant.organization, "type": 5, "enabled": True,
+            "data": {"enableIndividualItemsTransfer": False}, "revisionDate": grant.revision,
+        }]
+    return result
 
 
 def relationships(pairs, count, destinations):
@@ -441,9 +519,21 @@ def import_item(item, org_id, collections):
 
 def import_ciphers(account, body, org_id=None):
     expected = {"ciphers", "folders", "folderRelationships"}
+    grant = account.get("managed")
+    managed = grant and grant.organization == org_id
+    if grant and org_id is None:
+        return 403, {}
+    # The importer requires an accessible, manageable collection somewhere
+    # else in the vault before offering My items as a destination.
+    if managed and not any(
+        row["manage"] is True and row["readOnly"] is False and row["hidePasswords"] is False and
+        row["hasEnabledAccessRule"] is False and row["type"] == 0 and owner_team(account, row["organizationId"])
+        for row in account["collections"].values()
+    ):
+        return 403, {}
     if org_id is not None:
         expected.update(("collections", "collectionRelationships"))
-        if not owner_team(account, org_id):
+        if not managed and not owner_team(account, org_id):
             return 403, {}
     require(set(body) == expected)
     items, folders = body["ciphers"], body["folders"]
@@ -480,9 +570,13 @@ def import_ciphers(account, body, org_id=None):
         require(collection.get("groups", []) == [] and collection.get("users", []) == [])
         sealed(collection["name"])
         target = account["collections"].get(collection["id"])
-        if not (target and target["organizationId"] == org_id and target["manage"] is True
-                and target["readOnly"] is False and target["hidePasswords"] is False
-                and target["hasEnabledAccessRule"] is False):
+        if managed:
+            if not (target and collection["id"] == grant.my_items and target["name"] == collection["name"]
+                    and assigned_collections(account, org_id, [grant.my_items])):
+                return 403, {}
+        elif not (target and target["organizationId"] == org_id and target["manage"] is True
+                  and target["readOnly"] is False and target["hidePasswords"] is False
+                  and target["hasEnabledAccessRule"] is False):
             return 403, {}
         shared = relationships(body["collectionRelationships"], len(items), [target["id"]])
         require(len(shared) == len(items))
@@ -821,6 +915,10 @@ class Handler(BaseHTTPRequestHandler):
         rows = account[kind]
         if item_id and item_id not in rows:
             return 404, {}
+        if item_id and kind == "ciphers" and rows[item_id].get("organizationId"):
+            item = rows[item_id]
+            if not assigned_collections(account, item["organizationId"], item["collectionIds"]):
+                return 403, {}
         if method == "GET" and item_id and kind in ("ciphers", "sends"):
             return 200, rows[item_id]
         if method == "DELETE" and item_id:

@@ -1,4 +1,7 @@
-<n-column [gap]="6">
+<n-column *vaultRemountOn="choices()" [gap]="6">
+  @let rows = choices();
+  @let selection = selected();
+  @let currentPage = page();
   <h2>{{ item().name }}</h2>
   @if (item().organizationId) {
     <span>Organization · {{ organization()?.name || 'Unavailable' }}</span>
@@ -7,7 +10,7 @@
       <n-row [gap]="8">
         <label for="destination">Destination organization</label>
         <select id="destination" aria-label="Destination organization" [disabled]="busy()"
-          (change)="choose($any($event.target).value)">
+          (change)="choose(rows, $any($event.target).value)">
           @for (team of destinations(); track team.id) {
             <option [value]="team.id" [selected]="team.id === destination()">{{ team.name }}</option>
           }
@@ -16,30 +19,37 @@
     }
     <p>The organization will permanently own this item. You cannot move it back to your personal vault.</p>
   }
-  @if (choices().length) {
-    <span>Choose at least one collection · {{ selected().size }} selected</span>
-    @for (folder of visible(); track folder.id) {
-      <input type="checkbox" [attr.aria-label]="'Folder · ' + folder.name" [disabled]="busy()"
-        [checked]="selected().has(folder.id)" (change)="toggle(folder.id, $any($event.target).checked)" />
+  @if (rows.length) {
+    <span>Choose at least one collection · {{ selection.size }} selected</span>
+    @for (row of visible(); track row.id) {
+      <input type="checkbox" [attr.aria-label]="row.label" [disabled]="busy()"
+        [checked]="selection.has(row.id)" (change)="toggle(row, $any($event.target).checked)" />
     }
     @if (pages() > 1) {
       <n-row [gap]="8">
-        <button type="button" [disabled]="busy() || page() === 0" (click)="page.set(page() - 1)">Previous collections</button>
-        <span>Page {{ page() + 1 }} of {{ pages() }}</span>
-        <button type="button" [disabled]="busy() || page() + 1 >= pages()" (click)="page.set(page() + 1)">Next collections</button>
+        <button type="button" [disabled]="busy() || currentPage === 0" (click)="turnPage(rows, currentPage, -1)">Previous collections</button>
+        <span>Page {{ currentPage + 1 }} of {{ pages() }}</span>
+        <button type="button" [disabled]="busy() || currentPage + 1 >= pages()" (click)="turnPage(rows, currentPage, 1)">Next collections</button>
       </n-row>
     }
     @if (!item().organizationId) {
       <input type="checkbox" aria-label="Confirm ownership transfer" [disabled]="busy()"
-        [checked]="confirmed()" (change)="confirmed.set($any($event.target).checked)" />
+        [checked]="confirmed()" (change)="confirmTransfer(rows, $any($event.target).checked)" />
+    } @else if (removingMyItems()) {
+      <p>Once this item is only in shared folders, you cannot move it back to My items.</p>
+      <ng-container *vaultRemountOn="selection">
+        @let removingFrom = selected();
+        <input type="checkbox" aria-label="Confirm removal from My items" [disabled]="busy()"
+          [checked]="removalConfirmed()" (change)="confirmRemoval(removingFrom, $any($event.target).checked)" />
+      </ng-container>
     }
   } @else {
     <p>No collections are available for this item.</p>
   }
   <n-row [gap]="8">
-    <button type="button" [disabled]="!canSave()" (click)="save()">
+    <button type="button" [disabled]="!canSave()" (click)="save(rows, selection)">
       {{ item().organizationId ? 'Save assignments' : 'Move to organization' }}
     </button>
-    <button type="button" [disabled]="busy()" (click)="cancelled.emit()">Cancel</button>
+    <button type="button" [disabled]="busy()" (click)="!busy() && rows === choices() && cancelled.emit()">Cancel</button>
   </n-row>
 </n-column>

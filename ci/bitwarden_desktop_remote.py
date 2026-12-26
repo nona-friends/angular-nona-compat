@@ -1,6 +1,7 @@
 """GTK/X11 acceptance flow against two disposable Bitwarden test servers."""
 import os
 import subprocess
+import time
 
 import pyatspi
 
@@ -18,6 +19,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     folder_name = "GTK projects"
     team_note = "GTK team note"
     imported_note = "Imported test note"
+    managed_note = "GTK managed note"
     send_name = "GTK test Send"
     # Keep the fixture off the call site so even a traceback omits the input.
     device_code = b"369258"
@@ -216,7 +218,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         find("Sign in", sensitive=False, timeout=timeout)
         wait_for("locked vault controls", lambda: all(
             next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None) is None
-            for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
+            for name in ("Send", "Lock vault", "Sync now", "Shared folders", "All vault items",
+                         team_note, note_name, imported_note, managed_note)
         ))
 
     def check_vault_hidden():
@@ -224,7 +227,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         # underlying vault while showing a challenge would expose its contents.
         protected = [("Search vault", pyatspi.ROLE_TEXT)] + [
             (name, pyatspi.ROLE_PUSH_BUTTON)
-            for name in ("Send", "Lock vault", "Sync now", "Shared folders", team_note, note_name, imported_note)
+            for name in ("Send", "Lock vault", "Sync now", "Shared folders", "All vault items",
+                         team_note, note_name, imported_note, managed_note)
         ]
         if any(next(visible(name, role, sensitive=False, include_clipped=True), None) is not None
                for name, role in protected):
@@ -326,6 +330,66 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         check_text("Notes", "CSV notes")
         click("Cancel")
         ready("Sync now")
+
+    def check_my_items():
+        started = time.monotonic()
+
+        def open_my_items():
+            find("Folder · Team workspace", sensitive=False, timeout=timeout)
+            ready("My items")
+            if next(visible("Folder · My items", pyatspi.ROLE_PUSH_BUTTON,
+                            sensitive=False, include_clipped=True), None) is not None:
+                raise AssertionError("The default collection appeared as a shared folder")
+            click("My items")
+
+        def check_page(*, empty=False):
+            find("My items · Test team 2", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
+            ready("All vault items")
+            wait_text("Search vault", "")
+            if empty:
+                find("No matching items.", pyatspi.ROLE_LABEL, sensitive=False)
+            else:
+                ready(managed_note)
+            # A search, disabled rows or viewport clipping must not explain
+            # the absence of the other team's records and the personal note.
+            wait_for("My items excludes other vaults", lambda: all(
+                next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None) is None
+                for name in (note_name, team_note, imported_note)
+            ))
+
+        click("Shared folders")
+        click("Join managed test team")
+        open_my_items()
+        check_page(empty=True)
+        click("New item")
+        click("Secure note")
+        find("Owned by Test team 2", pyatspi.ROLE_LABEL, sensitive=False)
+        paste("Name", managed_note)
+        click("Save")
+        check_page()
+        lock()
+        sign_in()
+
+        # A new session starts on the first team. Wait for the second option
+        # in the real GTK popup before moving the selection with X11 keys.
+        click("Shared folders")
+        ready("Folder · " + folder_name)
+        click("Organization", pyatspi.ROLE_COMBO_BOX)
+        find("Test team 2", pyatspi.ROLE_LABEL, sensitive=False)
+        xdo("key", "Down", "Return")
+        open_my_items()
+        check_page()
+        click(managed_note)
+        find("Owned by Test team 2", pyatspi.ROLE_LABEL, sensitive=False)
+        wait_text("Name", managed_note)
+        click("Cancel")
+        ready("All vault items")
+        click("All vault items")
+        wait_for("return from My items", lambda: next(
+            visible("My items · Test team 2", pyatspi.ROLE_LABEL, sensitive=False, include_clipped=True), None
+        ) is None)
+        ready("Send")
+        print("Verified organization My items after sign-in", round(time.monotonic() - started), "seconds")
 
     fixed_environment("Test server · ", "A")
     click("Register on test server")
@@ -441,6 +505,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     open_team_folder(imported=True)
     check_imported_note()
     print("Verified shared CSV import, folder count, owner and note body after sign-in")
+    check_my_items()
     receive_after_lock()
     print("Verified secure note, hidden Send and final lock after signing in again")
     check_registration_destination()

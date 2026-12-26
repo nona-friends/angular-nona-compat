@@ -9,6 +9,7 @@ import { exerciseTeamCode } from './copy.test.mjs'
 import { exerciseSends } from './send.test.mjs'
 import { exerciseSendLink } from './send-link.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
+import { exerciseMyItems } from './my-items.test.mjs'
 import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { exerciseBackgroundSync } from './background-sync.test.mjs'
@@ -255,6 +256,7 @@ async function exercise(port) {
     assert.ok(!find('password', 'Test password').props.text)
     assert.ok(!vault.items().length && !vault.folders().length && !vault.sends().length)
     assert.ok(!vault.teams().length && !vault.collections().length && !vault.owner() && !vault.sharedId())
+    assert.ok(!vault.myItemsId() && !vault.managed())
     assert.equal(deadlines.size, 0)
     assert.ok(!vault.profile && !vault.selected() && !vault.visible().length && !all('textview').length)
   }
@@ -479,6 +481,11 @@ async function exercise(port) {
     await click('Show navigation')
     assert.ok(find('button', 'Shared folders') && find('button', 'Send') && !find('button', 'Switch account'))
     console.log('PASS server list keeps sync and lock outside the collapsible navigation')
+    if (process.argv[2] === '--my-items') {
+      await exerciseMyItems({ vault, all, find, click, enter, select, change, item, count, signIn, password, locked,
+        setFault: modify => { fault = modify } })
+      return
+    }
     if (process.argv[2] === '--team-code') {
       await exerciseTeamCode({vault, client, click, enter, find, item, clipboard, shortcut, locked,
         nextSnapshot: configure => { fault = configure }})

@@ -225,6 +225,33 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Desktop My items
+
+On Windows, the installed consumer compiled with Angular 21.2.27 and no
+`platform-browser` in either bundle. The [AOT account test](consumer/bitwarden/my-items.test.mjs)
+ran in Node with a disposable loopback server. The SDK opened both an
+owner team and a confirmed user membership, evaluated the ownership
+policy and decrypted the default and ordinary collections. A Cyrillic
+query selected the new note. Assigning it to both collections, removing
+the default assignment with consent and rejecting a return to that
+collection passed. A separate personal note retained its ID through
+confirmed transfer, trash and restore. Review found that the first
+version blocked reading the note and rejected list actions because
+their timestamps changed. The corrected test read the protected text,
+updated the favorite, archived, trashed and restored the item and
+removed its folder before transferring ownership.
+
+The CSV test selected **My items** with explicit consent and verified
+the private folder after a full sync. Replacing the default ID, dropping
+the policy and removing the membership each locked the session. A fresh
+login recovered both expected records after each synthetic fault.
+The first login also rejected swapped collection types or IDs. Import
+was disabled without an owner-managed folder. All five
+[HTTP fixture tests](ci/bitwarden-my-items.test.py) passed. The
+[X11 scenario](ci/bitwarden_desktop_remote.py) awaits hosted execution.
+The static inventory now records partial equivalents for 38 of 79 routes,
+34 of 47 Desktop components and 12 of 19 external targets.
+
 ## Desktop language
 
 Angular 21.2.27 compiled the installed package with selected messages

@@ -1,4 +1,5 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, input, output, signal, type SimpleChanges } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, input, output, signal, type SimpleChanges } from '@angular/core';
+import { DesktopLanguage } from './language.js';
 import { EllipsisPipe } from '@bitwarden/angular/ellipsis.pipe';
 import type { VaultItem } from './model.js';
 import type { SharedCommand, SharedFolder, Team } from './sharing.js';
@@ -22,6 +23,9 @@ export class SharedFoldersComponent {
   readonly cancelled = output<void>();
 
   readonly organizationId = signal('');
+  readonly language = inject(DesktopLanguage);
+  readonly selected = computed(() => this.teams().find(team => team.id === this.organizationId()));
+  readonly canJoin = computed(() => this.teams().length < 3 && !this.teams().some(team => team.myItemsId));
   readonly name = signal('');
   readonly editing = signal('');
   readonly removing = signal('');
@@ -63,7 +67,10 @@ export class SharedFoldersComponent {
 
   ngOnChanges(changes: SimpleChanges) {
     const teams = this.teams();
-    if (changes['selectedTeam'] || !teams.some(team => team.id === this.organizationId())) {
+    const previousTeams = changes['teams']?.previousValue as Team[] | undefined;
+    const joined = previousTeams && teams.find(team => team.myItemsId && !previousTeams.some(t => t.id === team.id));
+    if (joined) this.select(joined.id);
+    else if (changes['selectedTeam'] || !teams.some(team => team.id === this.organizationId())) {
       this.select(teams.find(team => team.id === this.selectedTeam())?.id ?? teams[0]?.id ?? '');
     }
     if (changes['items'] || changes['collections']) this.removing.set('');
@@ -99,7 +106,12 @@ export class SharedFoldersComponent {
     if (!this.busy() && this.teams().length < 3) this.command.emit({ createTeam: true });
   }
 
+  joinManaged() {
+    if (!this.busy() && this.canJoin()) this.command.emit({ joinManaged: true });
+  }
+
   rename(folder: SharedFolder) {
+    if (this.selected()?.myItemsId || !this.folders().includes(folder)) return;
     this.editing.set(folder.id);
     this.name.set(folder.name);
   }
@@ -108,13 +120,14 @@ export class SharedFoldersComponent {
     const organizationId = this.organizationId();
     const name = this.name().trim();
     const id = this.editing();
-    if (this.busy() || this.removing() || this.problem() || !this.teams().some(team => team.id === organizationId)) return;
+    if (this.busy() || this.removing() || this.problem() || !this.selected() || this.selected()?.myItemsId) return;
     if (id && !this.folders().some(folder => folder.id === id)) return;
     this.command.emit(id ? { organizationId, name, id } : { organizationId, name });
   }
 
   remove(id: string) {
-    if (this.busy() || this.removing() !== id || !this.rows().some(row => row.folder.id === id && row.empty)) return;
+    if (this.busy() || this.selected()?.myItemsId || this.removing() !== id ||
+        !this.rows().some(row => row.folder.id === id && row.empty)) return;
     this.removing.set('');
     this.command.emit({ remove: id });
   }

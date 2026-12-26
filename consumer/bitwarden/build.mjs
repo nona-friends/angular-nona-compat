@@ -237,6 +237,7 @@ async function compile() {
       const keys = [
         'default', 'language', 'general', 'security', 'settings', 'clearSearch', 'searchVault', 'cancel',
         'vault', 'allItems', 'favorites', 'archiveNoun', 'trash', 'generator', 'folders', 'lockVault',
+        'myItemsV2', 'allVaultItems',
         'yourVaultIsLockedV2', 'switchAccount', 'importData', 'syncNow', 'sharedFolders', 'unlockWithPin',
         'required', 'inputRequired', 'next', 'send', 'oneMinute', 'fiveMinutes', 'fifteenMinutes',
         'thirtyMinutes', 'oneHour', 'fourHours', 'custom', 'allVaults', 'myVault', 'sharedFolder',
