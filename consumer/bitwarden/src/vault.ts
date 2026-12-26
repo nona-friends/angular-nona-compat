@@ -33,7 +33,8 @@ import { newId } from './sdk.js';
 import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
 import { GeneratorComponent } from './generator.js';
-import { cancelRequests, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import { cancelRequests, selectTestOrigin, testOrigin, testOrigins } from '@bitwarden/sdk-internal/nona-http.js';
+import { EnvironmentSelectorComponent } from './environment.js';
 import type { SendId, SendView } from '@bitwarden/sdk-internal';
 import { RegisteredWithoutSession, ServerAccount, type ServerData } from './server.js';
 import { RegistrationStart, registrationAllowed, startRegistration, type RegistrationTicket } from './registration.js';
@@ -68,7 +69,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
     NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
-    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport],
+    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, EnvironmentSelectorComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -125,16 +126,20 @@ export class VaultDesktop {
   private resendRequest?: AbortController;
   private pendingResend: Promise<void> = Promise.resolve();
   readonly available = !!testOrigin();
+  readonly environments = testOrigins();
+  readonly environment = signal(testOrigin());
+  readonly hostname = computed(() => this.environments.length > 1
+    ? this.environment()?.slice('http://'.length) ?? '' : '127.0.0.1');
   readonly server = signal<'register' | 'login' | null>(null);
   private readonly accountForm = viewChild(AccountGate);
   readonly routes = AuthRoute;
   // Derive the visible page from the existing session state. A route name
   // cannot initiate a login, enter the vault or unlock an account.
-  readonly authPage = computed<(AuthPage & { route: AuthRoute | 'lock' | 'local' }) | null>(() => {
+  readonly authPage = computed<(AuthPage & { route: AuthRoute | 'lock' | 'local'; origin: string | null }) | null>(() => {
     const alias = this.alias();
     const server = this.server();
     const page = (route: AuthRoute | 'lock' | 'local', title: string, subtitle = '', hostname = '') =>
-      ({ route, title, subtitle, hostname });
+      ({ route, title, subtitle, hostname, origin: this.environment() });
     switch (this.screen()) {
       case 'signup': return page(AuthRoute.SignUp, 'Create account');
       case 'hint': return page(AuthRoute.PasswordHint, 'Request password hint');
@@ -146,7 +151,7 @@ export class VaultDesktop {
         if (server === 'register') return page(AuthRoute.FinishSignUp, 'Set a strong password',
           'Finish creating your test account by setting a password.');
         if (alias) return page('lock', 'Your vault is locked', alias + '@example.invalid',
-          server ? '127.0.0.1' : 'offline.example.invalid');
+          server ? this.hostname() : 'offline.example.invalid');
         if (server) return page(AuthRoute.Login, 'Log in to Bitwarden', 'Isolated test server');
         return page('local', 'Create offline profile');
       default: return null;
@@ -260,6 +265,23 @@ export class VaultDesktop {
 
   refreshSignup() {
     if (!this.available || this.destroyed || this.screen() !== 'start' || this.configRequest) return;
+    this.loadConfig();
+  }
+
+  changeEnvironment(origin: string) {
+    if (this.destroyed || this.busy() || this.switchMenu() || this.profile || this.alias() ||
+        this.server() !== 'login' || (this.screen() !== 'account' && this.screen() !== 'hint') ||
+        this.environment() === origin || !this.environments.includes(origin) || !selectTestOrigin(origin)) return;
+    this.configRequest?.abort();
+    this.initialAlias.set('');
+    this.hintAlias.set('');
+    this.accountForm()?.clearEnvironment();
+    this.alert.set('');
+    this.environment.set(origin);
+    this.loadConfig();
+  }
+
+  private loadConfig() {
     const request = this.configRequest = new AbortController();
     this.signupState.set('checking');
     this.configReady = registrationAllowed(request.signal).then(allowed => {
@@ -387,7 +409,8 @@ export class VaultDesktop {
     this.openSwitcher();
   }
 
-  openHint(alias: string) {
+  openHint(alias: string, origin: string | null) {
+    if (!origin || origin !== testOrigin()) return;
     if (this.profile || this.busy() || this.screen() !== 'account' || this.server() !== 'login') return;
     this.alert.set('');
     this.hintAlias.set(this.alias() || alias);
@@ -403,7 +426,15 @@ export class VaultDesktop {
     this.screen.set('account');
   }
 
-  sendHint(alias: string) {
+  // A native input can arrive after the selection event but before Angular
+  // destroys the old view. Only the active service may update this draft.
+  editHint(alias: string, origin: string | null) {
+    if (!origin || origin !== testOrigin() || this.alias() || this.busy() || this.screen() !== 'hint') return;
+    this.hintAlias.set(alias);
+  }
+
+  sendHint(alias: string, origin: string | null) {
+    if (!origin || origin !== testOrigin()) return;
     if (this.profile || this.busy() || this.screen() !== 'hint' || this.server() !== 'login') return;
     if (alias !== (this.alias() || this.hintAlias())) return;
     const connection = this.connecting = new AbortController();
@@ -476,11 +507,11 @@ export class VaultDesktop {
     });
   }
 
-  authenticate(request: Credentials) {
+  authenticate(request: Credentials, origin: string | null) {
     if (this.switchMenu() || this.screen() !== 'account' || this.busy()) return;
     const mode = this.server();
     if (mode) {
-      if (!this.available || this.busy()) return;
+      if (!this.available || !origin || origin !== testOrigin() || this.busy()) return;
       const ticket = mode === 'register' ? this.registration : undefined;
       if (mode === 'register' && (!ticket || ticket.alias !== request.alias || ticket.expiresAt <= Date.now())) {
         this.choose('', 'register');

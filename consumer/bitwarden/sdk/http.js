@@ -1,11 +1,36 @@
 // The SDK's generated fetch bindings require three constructors absent in
 // Nona 0.38. Use module-local values only. Do not install browser globals.
-// Only the isolated synthetic service is reachable through this adapter.
-export function testOrigin() {
-  const port = typeof process === 'undefined' ? undefined : process.env?.NONA_BITWARDEN_TEST_PORT
+// The UI selects only between fixture ports supplied at startup. A second
+// port cannot enable networking in an otherwise offline process.
+function loopback(port) {
   if (typeof port !== 'string' || !/^[1-9][0-9]{3,4}$/.test(port) ||
       Number(port) < 1024 || Number(port) > 65535) return null
   return 'http://127.0.0.1:' + port
+}
+
+export function testOrigins() {
+  const env = typeof process === 'undefined' ? undefined : process.env
+  const primary = loopback(env?.NONA_BITWARDEN_TEST_PORT)
+  if (!primary) return []
+  const alternate = loopback(env?.NONA_BITWARDEN_TEST_ALT_PORT)
+  return alternate && alternate !== primary ? [primary, alternate] : [primary]
+}
+
+// Each Desktop process has one active environment. Never redirect an SDK
+// request to a new host. Reject the old URL as soon as the choice changes.
+let selected = null
+export function testOrigin() {
+  const [primary, alternate] = testOrigins()
+  if (!selected) return primary ?? null
+  return selected.primary === primary && selected.alternate === alternate ? selected.origin : null
+}
+
+export function selectTestOrigin(origin) {
+  const [primary, alternate] = testOrigins()
+  if (!alternate || !testOrigin() || (origin !== primary && origin !== alternate) || challenges.size) return false
+  for (const path of requests.values()) if (path !== '/api/config') return false
+  selected = {primary, alternate, origin}
+  return true
 }
 
 const limit = 8 * 1024 * 1024

@@ -16,6 +16,7 @@ MARKERS = (
     "Transport Blob checked",
     "Transport random view checked",
     "Transport config checked",
+    "Transport environments checked",
     "Transport challenge checked",
     "Transport retry checked",
     "Transport device resend checked",
@@ -74,6 +75,14 @@ class ProbeHandler(fixture["Handler"]):
         super().reply(status, payload)
 
 
+class EmptyHandler(fixture["Handler"]):
+    def reply(self, status, payload):
+        self.server.seen.append((self.command, self.path, status))
+        if self.headers.get("Authorization") or self.headers.get("Cookie"):
+            self.server.failed = True
+        super().reply(status, payload)
+
+
 class ProbeServer(fixture["Fixture"]):
     authenticator = True
     active = 0
@@ -103,13 +112,17 @@ def report(output):
 def run(command):
     if not command:
         return False
-    with ProbeServer(("127.0.0.1", 0), ProbeHandler) as server:
+    with (ProbeServer(("127.0.0.1", 0), ProbeHandler) as server,
+          ProbeServer(("127.0.0.1", 0), EmptyHandler) as alternate):
         server.account = fixture["registration"](helpers["registration"]())
         server.seen = []
+        alternate.seen = []
         env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "TEMP", "TMP") if key in os.environ}
         env["NONA_BITWARDEN_TEST_PORT"] = str(server.server_port)
-        thread = Thread(target=server.serve_forever, args=(0.02,), daemon=True)
-        thread.start()
+        env["NONA_BITWARDEN_TEST_ALT_PORT"] = str(alternate.server_port)
+        threads = [Thread(target=service.serve_forever, args=(0.02,), daemon=True) for service in (server, alternate)]
+        for thread in threads:
+            thread.start()
         try:
             # A leaked 15-second HTTP deadline must not count as prompt teardown.
             result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
@@ -121,12 +134,16 @@ def run(command):
             return False
         finally:
             server.shutdown()
-            thread.join()
+            alternate.shutdown()
+            for thread in threads:
+                thread.join()
         valid = (report(result.stdout) and not result.stderr and result.returncode == 0
-                 and not thread.is_alive() and not server.failed and server.active == 0
+                 and all(not thread.is_alive() for thread in threads)
+                 and all(not service.failed and service.active == 0 for service in (server, alternate))
+                 and alternate.seen == [("GET", "/api/config", 200)] and alternate.account is None
                  and server.seen == EXPECTED and server._challenge is None and bool(server.account["token"]))
         server.account = None
-    return valid and server.socket.fileno() == -1
+    return valid and all(service.socket.fileno() == -1 for service in (server, alternate))
 
 
 if __name__ == "__main__":

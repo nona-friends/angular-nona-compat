@@ -31,6 +31,7 @@
         <button (click)="start()">Start sample session</button>
         @if (available) {
           <h2>Isolated server · Synthetic accounts only</h2>
+          @if (environments.length === 2) { <p>Test server · {{ hostname() }}</p> }
           @if (signupState() === 'unknown') { <p>Registration settings unavailable. You can still sign in.</p> }
           @if (signupState() === 'disabled') { <p>This test service does not allow another local registration.</p> }
           <n-row [gap]="8">
@@ -56,7 +57,7 @@
       <vault-receive-send [busy]="busy()" [received]="receivedSend()" [error]="alert()"
         (submitted)="receive($event)" (reset)="receivedSend.set(null)" (cancelled)="end()" />
     } @else if (authPage(); as page) {
-      <vault-auth-layout [page]="page">
+      <vault-auth-layout *vaultRemountOn="page.origin" [page]="page">
         <ng-container slot="header-actions">
           @if (recent().length && page.route !== routes.TwoFactor && page.route !== routes.NewDeviceVerification) {
             <button [disabled]="busy()" (click)="openSwitcher()">Switch account</button>
@@ -67,7 +68,8 @@
             <vault-registration-start [(alias)]="initialAlias" [busy]="busy()" (requested)="beginRegistration($event)" (cancelled)="end()" />
           }
           @case (routes.PasswordHint) {
-            <vault-hint [(alias)]="hintAlias" [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event)"
+            <vault-hint [alias]="hintAlias()" (aliasChange)="editHint($event, page.origin)"
+              [locked]="!!alias()" [busy]="busy()" (requested)="sendHint($event, page.origin)"
               (cancelled)="returnToLogin()" />
           }
           @case (routes.AuthenticationTimeout) {
@@ -89,7 +91,7 @@
               } @else {
                 <vault-account [alias]="alias()" [server]="server()" [busy]="busy()" [initialAlias]="initialAlias()"
                   (restarted)="choose('', 'register')"
-                  (hintRequested)="openHint($event)" (submitted)="authenticate($event)" (cancelled)="end()" />
+                  (hintRequested)="openHint($event, page.origin)" (submitted)="authenticate($event, page.origin)" (cancelled)="end()" />
                 @if (pinRemaining()) { <button (click)="usePin(true)">Use PIN</button> }
               }
             </fieldset>
@@ -103,8 +105,11 @@
           }
         </ng-container>
         <ng-container slot="environment-selector">
-          @if (page.route === routes.Login || page.route === routes.PasswordHint) {
-            <p>Fixed test environment · 127.0.0.1</p>
+          @if (environments.length === 2 && !alias() && (page.route === routes.Login || page.route === routes.PasswordHint)) {
+            <vault-environment [origins]="environments" [current]="page.origin" [busy]="busy()"
+              (selected)="changeEnvironment($event)" />
+          } @else if (page.route === routes.Login || page.route === routes.PasswordHint || (server() && environments.length === 2)) {
+            <p>Fixed test environment · {{ hostname() }}</p>
           }
         </ng-container>
       </vault-auth-layout>

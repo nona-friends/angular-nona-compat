@@ -47,6 +47,7 @@ esac
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 wm=$!
+fixtures=()
 cleanup() {
   local status=$? app_status=0
   if [[ -n ${pid:-} ]]; then
@@ -55,13 +56,16 @@ cleanup() {
     printf '%s interrupted_seconds=%s\n' "$phase" "$((SECONDS - phase_start))" >> /receipts/timing.log
     printf '%s interrupted test=%s ELF exit=%s\n' "$phase" "$status" "$app_status" >> /receipts/exit.txt
   fi
-  if [[ -n ${fixture:-} ]]; then kill "$fixture" 2>/dev/null || true; wait "$fixture" || true; fi
+  for fixture in "${fixtures[@]}"; do
+    kill "$fixture" 2>/dev/null || true
+    wait "$fixture" || true
+  done
   kill "$wm" 2>/dev/null || true
 }
 trap cleanup EXIT
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 
-unset NONA_BITWARDEN_TEST_PORT NONA_BITWARDEN_TEST_DIR
+unset NONA_BITWARDEN_TEST_PORT NONA_BITWARDEN_TEST_ALT_PORT NONA_BITWARDEN_TEST_DIR
 if [[ ${1:-} != --check-form && ${1:-} != --sample ]]; then
   export NONA_BITWARDEN_TEST_DIR
   NONA_BITWARDEN_TEST_DIR=$(mktemp -d)
@@ -76,13 +80,21 @@ for phase in "${phases[@]}"; do
 phase_start=$SECONDS
 printf '%s started\n' "$phase" | tee -a /receipts/timing.log
 if [[ $phase == remote ]]; then
-  # CI owns this isolated fixture. The application never spawns a server.
-  port_file=$(mktemp)
-  python3 -u /ci/bitwarden-desktop.server.py --authenticator --new-device > "$port_file" &
-  fixture=$!
-  timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"
-  export NONA_BITWARDEN_TEST_PORT
-  NONA_BITWARDEN_TEST_PORT=$(cat "$port_file")
+  # Both fixtures stay alive throughout this phase. Each binds its own
+  # ephemeral loopback port and has independent in-memory registration state.
+  ports=()
+  for environment in A B; do
+    port_file=$(mktemp)
+    python3 -u /ci/bitwarden-desktop.server.py --authenticator --new-device > "$port_file" &
+    fixture=$!
+    fixtures+=("$fixture")
+    timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"
+    port=$(cat "$port_file")
+    [[ $port =~ ^[1-9][0-9]{3,4}$ && $port -ge 1024 && $port -le 65535 ]]
+    ports+=("$port")
+  done
+  [[ ${ports[0]} != "${ports[1]}" ]]
+  export NONA_BITWARDEN_TEST_PORT="${ports[0]}" NONA_BITWARDEN_TEST_ALT_PORT="${ports[1]}"
 fi
 # Keep only lifecycle markers. Never capture the GUI, raw application output or field contents.
 events_dir=$(mktemp -d)
@@ -116,10 +128,14 @@ printf '%s total_seconds=%s\n' "$phase" "$((SECONDS - phase_start))" | tee -a /r
 test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
 if [[ $phase == remote ]]; then
-  kill "$fixture"
-  wait "$fixture" || [[ $? -eq 143 ]]
-  test ! -d "/proc/$fixture"
-  unset fixture
+  for index in "${!fixtures[@]}"; do
+    fixture=${fixtures[index]}
+    kill "$fixture"
+    wait "$fixture" || [[ $? -eq 143 ]]
+    test ! -d "/proc/$fixture"
+    unset 'fixtures[index]'
+  done
+  unset NONA_BITWARDEN_TEST_PORT NONA_BITWARDEN_TEST_ALT_PORT
 fi
 if [[ $phase != create && $phase != reopen ]]; then continue; fi
 test -s "$profile"

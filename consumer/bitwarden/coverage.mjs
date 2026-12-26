@@ -120,7 +120,7 @@ function scenarioMap() {
     'routing.guard': missing('Angular route guards, redirects and wrapper routes.'),
     'routing.layout': partial(
       'Use the pinned anonymous layout template for login, signup, hint, lock, new device, Authenticator and timeout.',
-      'Native slot projection with a fixed test service. Router, browser navigation, artwork and responsive CSS are absent.',
+      'Native slot projection with isolated test services. Router, browser navigation, artwork and responsive CSS are absent.',
       [source('auth-layout.ts', "templateUrl: './upstream/components/anon-layout/anon-layout.component.html'"),
         vault('  readonly authPage = computed<'), source('vault.html', 'slot="environment-selector"')],
       [link('consumer/bitwarden/auth-layout.test.mjs', 'export function authLayout('),
@@ -164,13 +164,21 @@ function scenarioMap() {
       [server("await click('Already registered? Sign in')")], [remoteGtk('click("Already registered? Sign in")')]),
     'auth.loginSecondary': partial(
       'Read anonymous server settings and offer signup from login only when local registration is allowed.',
-      'The isolated service uses one origin and excludes mail-based registration and cloud policies.',
+      'The isolated services exclude mail-based registration and cloud policies.',
       [source('registration.ts', 'new ConfigApiService('), source('registration.ts', 'new DefaultServerSettingsService('),
         source('vault.html', 'Create test account')],
       [server("await click('Create test account')"), link('ci/bitwarden-hint.test.py', 'def test_config_before_and_after_registration(')],
       [remoteGtk('click("Create test account")')]),
     'auth.options': missing('Decryption method selection after login.'),
-    'auth.environment': missing('Selection and configuration of server environments.'),
+    'auth.environment': partial(
+      'Choose between two loopback fixtures before login or requesting a password hint and reload signup policy.',
+      'No cloud region, arbitrary host, editing service URLs or persistent environment choice.',
+      [source('environment.ts', 'export class EnvironmentSelectorComponent'), vault('  changeEnvironment('),
+        link('consumer/bitwarden/sdk/http.js', 'export function selectTestOrigin(')],
+      [link('consumer/bitwarden/environment.test.mjs', 'async function exercise(first, second)'),
+        link('consumer/bitwarden/sdk/http.test.mjs', 'async function isolatedOrigins()')],
+      [remoteGtk('def check_environment_switching():'), remoteGtk('def check_registration_destination():')]),
+    'auth.otherEnvironments': missing('Environment selection for SSO and login with a device.'),
     'auth.sso': missing('Single sign-on.'),
     'auth.approval': missing('Login by device or administrator approval.'),
     'auth.hint': partial(
@@ -376,7 +384,8 @@ function routeRules(byComponent) {
     else add(path, null, 'routing.guard');
     add(path, name);
     if (secondary) add(path, secondary, undefined, 'secondary');
-    if (environment) add(path, 'EnvironmentSelector', undefined, 'environment-selector');
+    if (environment) add(path, 'EnvironmentSelector',
+      path === '/login' || path === '/hint' ? 'auth.environment' : 'auth.otherEnvironments', 'environment-selector');
     const projected = ['/signup', '/finish-signup', '/login', '/hint', '/authentication-timeout'].includes(path);
     add(path, 'AccountSwitcherV2', path === '/lock' ? 'auth.switch' :
       projected ? 'auth.projectedHeaders' : 'auth.otherHeaders', 'header-actions');

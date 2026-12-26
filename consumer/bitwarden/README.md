@@ -162,6 +162,23 @@ Treat all local processes as trusted. This fixture uses HTTP, has no TLS
 or server authentication and checks shapes and an opaque verifier only.
 It cannot establish interoperability with an actual Bitwarden deployment.
 
+To test server selection, run a second instance of the same Python command.
+Set `NONA_BITWARDEN_TEST_ALT_PORT` to its distinct port alongside
+`NONA_BITWARDEN_TEST_PORT` for the same Desktop launch. Select **Sign in
+to test server** and choose **Local A** or **Local B** under **Test
+environment**. The password hint screen offers the same choice before
+login. Both entries show the loopback address and port. Changing the
+selection clears the draft and refreshes registration availability.
+**Create test account** uses the selected service. The choice lasts until
+the process exits. An unlocked account, the lock screen and its password
+hint stay on the original service. Return to the profile list and open
+sign-in again to change services.
+
+The second port alone leaves the app offline. With only one valid port
+the address stays fixed. Neither cloud servers nor manually entered URLs
+are accepted. Run `node consumer/bitwarden/environment.test.mjs` after
+building the consumer to check both disposable services and the AOT UI.
+
 For a synthetic two-step login, start the fixture with
 `python3 -u ci/bitwarden-desktop.server.py --authenticator`. After entering
 the test password, type `246 810` in **Authenticator code** and press Enter
@@ -227,9 +244,10 @@ the challenge before changing accounts.
 
 The build uses `--no-platform-browser` for both the test and application
 entry points. The original `AuthRoute` constants identify the pages. The
-[native host](src/auth-layout.ts) supplies text headings and the fixed
-test environment. It does not load the web component class, Router,
-environment picker, browser shell, SVG or utility styles. Route names
+[native host](src/auth-layout.ts) supplies text headings. A
+[native selector](src/environment.ts) occupies the environment slot.
+It does not load the original web picker, Router, browser shell, SVG
+or utility styles. Route names
 are derived from the existing state and cannot authorize a session.
 
 ### Registration and hints
@@ -752,7 +770,7 @@ Node 22.22.3 to exercise the transport independently. The script compiles
 the original HTTP adapter with the published Nona 0.38.0 compiler and
 compares the Node control with a separate ELF in Ubuntu 24.04. Only the
 loopback interface is available during the ELF run. The external Python
-driver owns the synthetic service and validates the request sequence,
+driver owns two synthetic services and validates the request sequence,
 output markers and process exit. This probe has no Angular or SDK code.
 It cannot establish that the full Desktop application compiles or runs.
 
@@ -798,12 +816,14 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 35 | 44 |
+| Route entries | 37 | 42 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 33 | 14 |
-| External route components | 11 | 8 |
+| External route components | 12 | 7 |
 
-The map describes functional overlap. The account switcher appears in
+The map describes functional overlap. Only login and password hints have
+an environment selector. SSO and login with a device are still missing.
+The account switcher appears in
 sixteen original route declarations. Only lock, login, registration start
 and finish, hint and timeout count toward its header coverage. The new-device
 page uses the anonymous wrapper without the account menu. Even the original select card counts as partial

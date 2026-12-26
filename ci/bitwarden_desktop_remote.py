@@ -1,12 +1,19 @@
-"""GTK/X11 acceptance flow against the disposable Bitwarden test server."""
+"""GTK/X11 acceptance flow against two disposable Bitwarden test servers."""
+import os
 import subprocess
 
 import pyatspi
 
 
 def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked):
-    """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Leave the vault locked."""
+    """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Finish at the profile list."""
     timeout = 300
+    hosts = {
+        "A": "127.0.0.1:" + os.environ["NONA_BITWARDEN_TEST_PORT"],
+        "B": "127.0.0.1:" + os.environ["NONA_BITWARDEN_TEST_ALT_PORT"],
+    }
+    if hosts["A"] == hosts["B"]:
+        raise AssertionError("The GTK environment test requires two different fixtures")
     note_name = "GTK test note"
     folder_name = "GTK projects"
     team_note = "GTK team note"
@@ -56,6 +63,84 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
                        input=value.encode("ascii"), check=True, timeout=8,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check_text(name, fixture)
+
+    def fixed_environment(prefix, server):
+        wait_for("expected read-only test environment", lambda: next(
+            visible(prefix + hosts[server], pyatspi.ROLE_LABEL, sensitive=False), None
+        ) is not None and next(visible("Test environment", pyatspi.ROLE_COMBO_BOX,
+                                      sensitive=False, include_clipped=True), None) is None)
+
+    def switch_environment(server, field):
+        # The popup belongs to GTK. Wait for the other option, which cannot
+        # be the label of the closed dropdown, before sending native keys.
+        check_text(field)
+        click("Test environment", pyatspi.ROLE_COMBO_BOX)
+        option = f"Local {server} · {hosts[server]}"
+        wait_for("target in environment popup", lambda: next(
+            visible(option, pyatspi.ROLE_LABEL, sensitive=False), None
+        ) is not None)
+        xdo("key", "Down" if server == "B" else "Up", "Return")
+        # The projected form and dropdown are replaced as one unit. Never
+        # reuse pre-change AT-SPI objects or accept a disappearing field.
+        wait_for("empty alias on the new form", lambda: text_matches(field, ""))
+        find(field, pyatspi.ROLE_TEXT)
+        find("Test environment", pyatspi.ROLE_COMBO_BOX)
+
+    def check_environment_switching():
+        # A valid synthetic draft makes Sign in sensitive. Switch without
+        # submitting. No password value or length is read from the widget.
+        draft = b"unusedFixtureOnly"
+        type_masked("Test password", draft)
+        find("Sign in")
+        switch_environment("B", "Profile alias")
+        find("Test password", pyatspi.ROLE_PASSWORD_TEXT)
+        ready("Create test account")
+        fill("Profile alias")
+        # Entry text alone can precede Angular validation. Wait for the
+        # committed alias to be reflected in the separate native caption.
+        caption = fixtures["Profile alias"] + "@example.invalid · Isolated local service. Use a unique test password only."
+        wait_for("alias reflected by the login component", lambda: next(
+            visible(caption, pyatspi.ROLE_LABEL, sensitive=False), None
+        ) is not None)
+        if find("Sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+            raise AssertionError("The previous login draft survived changing the server")
+        click("Get password hint")
+        find("Request password hint", pyatspi.ROLE_HEADING, sensitive=False)
+        find("Request hint")
+        switch_environment("A", "Hint account alias")
+        if find("Request hint", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+            raise AssertionError("The previous hint alias survived changing the server")
+        fill("Hint account alias")
+        find("Request hint")
+        switch_environment("B", "Hint account alias")
+        click("Cancel")
+        wait_text("Profile alias", "")
+        ready("Create test account")
+        print("Verified native environment changes clear login and hint drafts")
+
+    def check_registration_destination():
+        # Refresh both configurations by switching again, after the owner
+        # has logged out. Only the server which received registration closes
+        # signup. This verifies actual routing independently of the UI label.
+        fixed_environment("Test server · ", "B")
+        click("Sign in to test server")
+        fill("Profile alias")
+        switch_environment("A", "Profile alias")
+        ready("Create test account")
+        click("Back to profiles")
+        fixed_environment("Test server · ", "A")
+        ready("Register on test server")
+        click("Sign in to test server")
+        fill("Profile alias")
+        switch_environment("B", "Profile alias")
+        click("Back to profiles")
+        fixed_environment("Test server · ", "B")
+        find("This test service does not allow another local registration.",
+             pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
+        if next(visible("Register on test server", pyatspi.ROLE_PUSH_BUTTON,
+                        sensitive=False, include_clipped=True), None) is not None:
+            raise AssertionError("Signup remained available on the registered server")
+        print("Verified registration only on the selected test server")
 
     def open_team_folder(*, create=False, imported=False):
         click("Shared folders")
@@ -126,7 +211,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         click("Lock vault")
         find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
         find("Your vault is locked", pyatspi.ROLE_HEADING, sensitive=False)
-        find("Accessing 127.0.0.1", pyatspi.ROLE_LABEL, sensitive=False)
+        fixed_environment("Accessing ", "B")
         find("Back to profiles", timeout=timeout)
         find("Sign in", sensitive=False, timeout=timeout)
         wait_for("locked vault controls", lambda: all(
@@ -242,17 +327,22 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         click("Cancel")
         ready("Sync now")
 
+    fixed_environment("Test server · ", "A")
     click("Register on test server")
     find("Create account", pyatspi.ROLE_HEADING, sensitive=False)
+    fixed_environment("Fixed test environment · ", "A")
     fill("Registration alias")
     click("Already registered? Sign in")
     find("Log in to Bitwarden", pyatspi.ROLE_HEADING, sensitive=False)
-    find("Fixed test environment · 127.0.0.1", pyatspi.ROLE_LABEL, sensitive=False)
+    find("Test environment", pyatspi.ROLE_COMBO_BOX)
     check_text("Profile alias")
+    check_environment_switching()
     click("Create test account")
+    fixed_environment("Fixed test environment · ", "B")
     fill("Registration alias")
     click("Continue registration")
     find("Set a strong password", pyatspi.ROLE_HEADING, sensitive=False)
+    fixed_environment("Fixed test environment · ", "B")
     check_text("Profile alias")
     click("Change registration alias")
     fill("Registration alias")
@@ -305,6 +395,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
 
     click("Get password hint")
     find("Request password hint", pyatspi.ROLE_HEADING, sensitive=False)
+    fixed_environment("Fixed test environment · ", "B")
     check_text("Hint account alias")
     click("Request hint")
     find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
@@ -352,3 +443,4 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     print("Verified shared CSV import, folder count, owner and note body after sign-in")
     receive_after_lock()
     print("Verified secure note, hidden Send and final lock after signing in again")
+    check_registration_destination()

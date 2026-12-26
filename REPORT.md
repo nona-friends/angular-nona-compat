@@ -225,6 +225,32 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Two isolated environments
+
+The Windows Angular 21.2.27 AOT [test](consumer/bitwarden/environment.test.mjs)
+used two separate Python fixtures. Only B received account requests.
+Registration, synchronization, locking and a request for a password hint
+stayed on B. Switching back to A revealed its unused registration slot.
+A late configuration reply from A could not replace B's signup policy.
+The single-service registration control and combined device verification
+and Authenticator test also passed. The picker is limited to login and
+password hints. The inventory lists 37 of 79 route entries, 33 of 47
+Desktop components and 12 of 19 external targets as partial.
+
+The [transport control](ci/bitwarden-transport.py) checked eleven ordered
+markers, seven requests to the primary service, one anonymous configuration
+read on the alternate and normal teardown of both. The Node control and the
+native Windows Nona 0.38.0 process exited successfully. This small probe
+excludes Angular, GTK and the SDK. Linux execution and GTK input for the
+new selector remain pending.
+
+| Transport build | SHA-256 | Check |
+| --- | --- | --- |
+| Entry module | `42c7ac0b72e2c3ebafbec72eedba7be58e037faa84adc9103a542b24dbdcdc07` | Node exit 0 |
+| HTTP module | `5d7dffc9c69e44bc57679a97078ed4f1796f64c185f1ee42291bd083f06e4d68` | Same source in both builds |
+| Windows x86-64 PE | `b272fced77f1824ace82165089ce73259e2e8df9f8549631303cdc17a31bdbe0` | Native exit 0 |
+| Linux x86-64 ELF | `371ae0f3234cb413a0bb55071d977d7d15110fdaf96b2120d07dba84bad58475` | Header only |
+
 ## Default settings page
 
 The original [page registry](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/settings-pages.ts)

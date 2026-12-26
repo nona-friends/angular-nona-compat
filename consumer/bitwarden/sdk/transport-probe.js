@@ -1,6 +1,6 @@
 // Same module entry for Node and Nona. The Python driver owns the disposable
 // loopback account. No Angular, SDK binary, browser globals or service process.
-import { passwordLogin, readServerConfig, sdkFetch, SdkHeaders, SdkRequest, testOrigin } from './http.js'
+import { passwordLogin, readServerConfig, sdkFetch, SdkHeaders, SdkRequest, selectTestOrigin, testOrigin, testOrigins } from './http.js'
 
 function check(condition) {
   if (!condition) throw Error('Transport contract failed')
@@ -72,6 +72,17 @@ async function run() {
   const config = await readServerConfig(origin, controller.signal)
   check(config.settings.disableUserRegistration && !config.settings.enableEmailVerification)
   console.log('Transport config checked')
+
+  const alternate = testOrigins()[1]
+  check(alternate && alternate !== origin && selectTestOrigin(alternate) && testOrigin() === alternate)
+  let stale = false
+  try { await sdkFetch(new SdkRequest(origin + '/api/config', { method: 'GET' })) }
+  catch { stale = true }
+  check(stale)
+  const empty = await readServerConfig(alternate, controller.signal)
+  check(!empty.settings.disableUserRegistration && !empty.settings.enableEmailVerification)
+  check(selectTestOrigin(origin) && testOrigin() === origin)
+  console.log('Transport environments checked')
 
   const device = '00000000-0000-4000-8000-000000000001'
   const headers = new SdkHeaders()

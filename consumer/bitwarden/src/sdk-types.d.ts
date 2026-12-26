@@ -5,6 +5,8 @@ declare module '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.wasm.js' {
 
 declare module '@bitwarden/sdk-internal/nona-http.js' {
   export function testOrigin(): string | null;
+  export function testOrigins(): readonly string[];
+  export function selectTestOrigin(origin: string): boolean;
   export function passwordLogin<T>(origin: string, device: string, signal: AbortSignal,
     challenge: (payload: unknown, resend?: (signal: AbortSignal) => Promise<void>) => Promise<string | null>,
     login: () => Promise<T>): Promise<T>;

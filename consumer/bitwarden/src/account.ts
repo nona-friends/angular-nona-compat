@@ -55,5 +55,6 @@ export class AccountGate {
   }
 
   private clear() { this.password.set(''); this.confirmation.set(''); this.includeHint.set(false); }
+  clearEnvironment() { this.clear(); this.name.set(''); }
   ngOnDestroy() { this.clear(); }
 }

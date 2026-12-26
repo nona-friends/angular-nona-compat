@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { SdkRequest, passwordLogin, sdkFetch, testOrigin } from './http.js'
+import { SdkRequest, passwordLogin, sdkFetch, selectTestOrigin, testOrigin, testOrigins } from './http.js'
 
 // Hold a response across two consecutive attempts with the same device.
 // No socket, external service or credential is needed for this test.
@@ -47,11 +47,58 @@ try {
   assert.equal(repeats, 1)
   assert.equal(posts, 7)
   await deviceVerification()
+  await isolatedOrigins()
 } finally {
   globalThis.fetch = originalFetch
   delete process.env.NONA_BITWARDEN_TEST_PORT
+  delete process.env.NONA_BITWARDEN_TEST_ALT_PORT
 }
 console.log('PASS delayed response isolation, duplicate device refusal, one retry and cleanup after failure')
+
+async function isolatedOrigins() {
+  const env = process.env
+  const alternate = 'http://127.0.0.1:49872'
+  for (const port of ['49871', '00080', '1023', '65536', '49872/', '49872\n', ' 49872', alternate]) {
+    env.NONA_BITWARDEN_TEST_ALT_PORT = port
+    assert.deepEqual(testOrigins(), [origin])
+    assert.equal(selectTestOrigin(alternate), false)
+  }
+  env.NONA_BITWARDEN_TEST_ALT_PORT = '49872'
+  delete env.NONA_BITWARDEN_TEST_PORT
+  assert.deepEqual(testOrigins(), [])
+  assert.equal(testOrigin(), null)
+  assert.equal(selectTestOrigin(alternate), false)
+  env.NONA_BITWARDEN_TEST_PORT = '49871'
+  assert.deepEqual(testOrigins(), [origin, alternate])
+  for (const invalid of ['http://localhost:49872', alternate + '/api', 'http://127.0.0.1:49873', null]) {
+    assert.equal(selectTestOrigin(invalid), false)
+  }
+  await passwordLogin(origin, device, signal, challenge, async () => {
+    assert.equal(selectTestOrigin(alternate), false)
+  })
+  const pending = Promise.withResolvers()
+  let requests = 0
+  globalThis.fetch = async url => {
+    requests++
+    assert.equal(url, origin + '/identity/connect/token')
+    return pending.promise
+  }
+  const tokenRequest = send()
+  assert.equal(selectTestOrigin(alternate), false)
+  pending.resolve(response())
+  await tokenRequest
+  assert.equal(selectTestOrigin(alternate), true)
+  assert.equal(testOrigin(), alternate)
+  await assert.rejects(send(), /isolated test endpoint/)
+  assert.equal(requests, 1)
+  env.NONA_BITWARDEN_TEST_ALT_PORT = '49873'
+  assert.equal(testOrigin(), null)
+  assert.equal(selectTestOrigin(origin), false)
+  env.NONA_BITWARDEN_TEST_ALT_PORT = '49872'
+  assert.equal(selectTestOrigin(origin), true)
+  assert.equal(testOrigin(), origin)
+  console.log('PASS loopback selection, port bounds, device and request lockout, retired origins and changed configuration')
+}
 
 async function deviceVerification() {
   const resendUrl = origin + '/api/accounts/resend-new-device-otp'
