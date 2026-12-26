@@ -184,6 +184,7 @@ jobs:
           npm run test:server -- --authenticator --close-after-submit | tee out/bitwarden/receipts/authenticator-close.log
           npm run test:server -- --new-device | tee out/bitwarden/receipts/device.log
           npm run test:server -- --new-device --authenticator | tee out/bitwarden/receipts/device-authenticator.log
+          npm run test:server -- --new-device --authenticator --switch-challenge | tee out/bitwarden/receipts/switch-challenge.log
           npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
           npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log

@@ -43,6 +43,7 @@ npm run test:server -- --authenticator
 npm run test:server -- --authenticator --close-after-submit
 npm run test:server -- --new-device
 npm run test:server -- --new-device --authenticator
+npm run test:server -- --new-device --authenticator --switch-challenge
 npm run test:server -- --new-device --close-after-submit
 npm run test:server -- --background
 npm run test:server -- --team-code
@@ -244,9 +245,12 @@ runs through Angular AOT with `NgTemplateOutlet` and the pinned i18n pipe.
 It projects the primary form, account menu, secondary actions and footer.
 The title, actions and read-only hostname follow the active screen. A
 local account menu is available on login, signup, password setup, hint,
-lock and timeout when a recent offline alias exists. Returning from the
-menu keeps the current valid alias and clears password drafts. While a device or Authenticator challenge is pending, cancel
-the challenge before changing accounts.
+lock, timeout, device verification and Authenticator when a recent offline
+alias exists. Returning from the menu keeps the valid alias and clears
+password drafts. **Switch account** during either challenge cancels the
+sign-in and any pending resend. Profile selection waits for the SDK client
+to close. **Cancel** returns to password entry. A new sign-in requires a
+fresh challenge. A completed registration stays on the test service.
 
 The build uses `--no-platform-browser` for both the test and application
 entry points. The original `AuthRoute` constants identify the pages. The
@@ -906,17 +910,16 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 39 | 40 |
+| Route entries | 41 | 38 |
 | Lazy routes within those entries | 3 | 0 |
 | Desktop components | 35 | 12 |
 | External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
 an environment selector. SSO and login with a device are still missing.
-The account switcher appears in
-sixteen original route declarations. Only lock, login, registration start
-and finish, hint and timeout count toward its header coverage. The new-device
-page uses the anonymous wrapper without the account menu. Even the original select card counts as partial
+The account switcher appears in sixteen original route declarations.
+Eight have partial equivalents here, including both verification steps.
+Even the original select card counts as partial
 because its host controls differ. The map alone establishes no passing
 tests or complete routes. For the first native sample
 session and its limitations see the [verification report](../../REPORT.md).
@@ -949,6 +952,8 @@ signs in again to check both notes and the Send. It also imports a CSV
 note to the team and checks the owner and text across another login.
 It also joins a second team as a member, adds a note to **My items**,
 locks and checks the same filtered view after signing in again.
+After checking the registration destination it switches away from
+device verification and Authenticator to a local profile.
 The X11 driver then copies a synthetic link inside Xvfb, locks the owner,
 pastes it into the masked recipient form and clears the private clipboard.
 It checks the hidden state and revealed fixture text. Each launch requires

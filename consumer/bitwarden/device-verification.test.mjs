@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 // synthetic inputs. Never retain a request, a password hash or an entered code.
 export function deviceVerificationTest() {
   const chained = process.argv.includes('--authenticator')
+  const switchChallenge = chained && process.argv.includes('--switch-challenge')
   const field = 'Verification code'
   const submit = 'Continue logging in'
   const resend = 'Resend code'
@@ -67,7 +68,7 @@ export function deviceVerificationTest() {
       intercept = undefined
       return handle?.(init.signal)
     },
-    async exercise({ activate, all, client, vault, close, locked, find, count, enter,
+    async exercise({ activate, all, client, vault, close, locked, find, count, click, enter,
       password, alias, finishPath, deadlines, layout }) {
       matchesUser = email => email === alias + '@example.invalid'
       const press = label => activate('button', label, 'activate', {})
@@ -101,7 +102,8 @@ export function deviceVerificationTest() {
         waiting = undefined
         await client.applied()
         noSession()
-        assert.ok(!expected && alarm && vault.busy() && !find('button', 'Switch account'))
+        assert.ok(!expected && alarm && vault.busy())
+        assert.equal(!!find('button', 'Switch account'), switchChallenge)
         assert.equal(vault.screen(), factor ? 'authenticator' : 'device')
         layout.check(factor ? '2fa' : 'device-verification', 'Verify your identity')
         assert.equal(all('password').length, 1)
@@ -125,6 +127,46 @@ export function deviceVerificationTest() {
       }
 
       if (chained) {
+        const destination = 'Switch to switch-fixture'
+        const rememberPrompt = (name, action, expire) => {
+          const control = find('password', name)
+          const buttons = [find('button', action)]
+          if (name === field) buttons.push(find('button', resend))
+          const input = control.events.get('input')
+          const enterKey = control.events.get('activate')
+          const clicks = buttons.map(button => button.events.get('activate'))
+          return () => {
+            assert.ok([control, ...buttons].every(node => node.disposed && !node.events.size))
+            assert.ok(!control.props.text)
+            // Replay callbacks already queued before disposal, including the
+            // deadline. They must not target the next challenge or profile.
+            expire()
+            input({text: '000000'})
+            enterKey({})
+            for (const callback of clicks) callback({})
+          }
+        }
+        const openMenu = () => {
+          const login = vault.connecting.signal
+          assert.ok(!login.aborted)
+          press('Switch account')
+          assert.ok(login.aborted && vault.busy() && !alarm && !vault.answer && !vault.resendAction)
+          assert.ok(!vault.deviceSending() && !vault.deviceSent() && !vault.resendRequest)
+          // A queued selection must not bypass the SDK teardown.
+          const menu = vault.switchMenu()
+          vault.switchProfile('switch-fixture')
+          vault.forgetProfile('switch-fixture')
+          vault.escape()
+          assert.ok(menu && vault.switchMenu() === menu && vault.server() === 'login' && !vault.alias() &&
+            vault.recent().length === 1 && vault.recent()[0] === 'switch-fixture')
+          noSession()
+        }
+        const checkMenu = () => {
+          noSession()
+          assert.ok(vault.switchMenu() && !vault.busy() && !vault.connecting && !alarm && !all('password').length)
+          assert.ok(!vault.deviceSent() && !vault.deviceSending() && !find('button', 'Switch account'))
+          for (const label of [destination, 'Cancel']) assert.ok(find('button', label).props.enabled !== false)
+        }
         // Simulate a fetch that completes successfully despite cancellation.
         const started = Promise.withResolvers()
         const late = Promise.withResolvers()
@@ -136,6 +178,7 @@ export function deviceVerificationTest() {
         }
         await type('369258')
         assert.ok(find('button', submit).props.enabled !== false)
+        const staleDevice = switchChallenge && rememberPrompt(field, submit, first)
         press(resend)
         const pending = vault.resendSettled()
         try {
@@ -145,13 +188,78 @@ export function deviceVerificationTest() {
           await client.applied()
           assert.equal(find('button', resend).props.enabled, false)
           assert.equal(find('button', submit).props.enabled, false)
-          vault.escape()
+          if (switchChallenge) {
+            openMenu()
+            assert.ok(aborted)
+          } else vault.escape()
           await client.applied()
+          if (switchChallenge) {
+            staleDevice()
+            if (vault.busy()) {
+              const choice = find('button', destination)
+              assert.ok(!choice || choice.props.enabled === false)
+            }
+          }
         } finally {
           late.resolve(Response.json({}))
         }
         await pending
         await idle()
+        if (switchChallenge) {
+          checkMenu()
+          assert.ok(attempts === 1 && !replies && !factors && resends === 1)
+          assert.equal(count('POST /identity/connect/token'), 1)
+          await click('Cancel')
+          signedOut()
+          layout.check('login', 'Log in to Bitwarden', null, true)
+          assert.ok(!vault.switchMenu() && all('password').length === 1)
+          assert.equal(find('entry', 'Profile alias').props.text, alias)
+          assert.equal(find('button', 'Sign in').props.enabled, false)
+
+          const second = await prompt('Sign in')
+          staleDevice()
+          await client.applied()
+          assert.ok(alarm === second && !find('password', field).props.text && !vault.deviceSending())
+          assert.equal(resends, 1)
+          await type('369258')
+          const staleRetry = rememberPrompt(field, submit, second)
+          const factor = await prompt(submit, true)
+          staleRetry()
+          await client.applied()
+          assert.ok(alarm === factor && !find('password', 'Authenticator code').props.text)
+          await type('246810', 'Authenticator code')
+          assert.ok(find('button', 'Continue sign in').props.enabled !== false)
+          const staleFactor = rememberPrompt('Authenticator code', 'Continue sign in', factor)
+          openMenu()
+          await idle()
+          checkMenu()
+          staleFactor()
+          await client.applied()
+          checkMenu()
+          await click(destination)
+          noSession()
+          assert.ok(!vault.switchMenu() && !vault.server() && vault.alias() === 'switch-fixture')
+          assert.ok(!find('password', 'Test password').props.text && !find('button', 'Sign in'))
+          assert.equal(find('button', 'Unlock').props.enabled, false)
+          const localField = find('password', 'Test password')
+          await enter('Test password', 'ONLY_SYNTHETIC_local_switch', 'password')
+          await click('Unlock')
+          staleDevice()
+          staleRetry()
+          staleFactor()
+          await idle()
+          assert.ok(vault.screen() === 'list' && vault.profile?.alias === 'switch-fixture' && !vault.server())
+          assert.ok(localField.disposed && !localField.events.size && !localField.props.text)
+          assert.ok(!all('password').length && !find('button', 'Sync now') && find('button', 'Lock vault'))
+          assert.ok(!alarm && !deadlines.size && !vault.busy() && !vault.switchMenu() && !expected)
+          assert.ok(attempts === 2 && replies === 1 && !factors && resends === 1)
+          assert.equal(count('POST /identity/connect/token'), 3)
+          assert.equal(count('POST ' + finishPath), 1)
+          assert.equal(count('GET /api/accounts/profile'), 0)
+          assert.equal(count('GET /api/sync'), 0)
+          console.log('PASS switch account cancels device resend and Authenticator before offline unlock')
+          return
+        }
         signedOut()
         assert.ok(aborted && !vault.deviceSent() && vault.alert().includes('cancelled'))
 

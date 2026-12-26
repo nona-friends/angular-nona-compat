@@ -128,6 +128,7 @@ export class VaultDesktop {
   private answer?: (code: string | null) => void;
   readonly deviceSending = signal(false);
   readonly deviceSent = signal(false);
+  readonly challengeOpen = computed(() => this.screen() === 'device' || this.screen() === 'authenticator');
   private resendAction?: ResendCode;
   private resendRequest?: AbortController;
   private pendingResend: Promise<void> = Promise.resolve();
@@ -405,11 +406,21 @@ export class VaultDesktop {
   }
 
   openSwitcher() {
-    if (this.busy() || !this.storage || this.profile instanceof ServerAccount ||
+    if (this.destroyed || !this.storage || this.profile instanceof ServerAccount ||
         (!this.authPage() && !['start', 'list'].includes(this.screen()))) return;
+    const challenge = this.challengeOpen();
+    if (challenge) {
+      if (!this.busy() || !this.answer || !this.connecting || this.connecting.signal.aborted ||
+          this.profile || this.switchMenu() || !this.recent().length) return;
+      // Discard the code, any pending resend and the SDK sign-in. The
+      // transaction retains its busy flag until the SDK client is disposed.
+      this.completeChallenge(null);
+      this.connecting.abort();
+    } else if (this.busy()) return;
     // Opening the menu destroys the credential controls. Keep the current
-    // alias only, including the case where a prefilled alias was cleared.
-    if (this.screen() === 'account' && !this.alias() && this.server() !== 'register' && !this.switchMenu()) {
+    // alias only. Cancelling a challenge has already returned to 'account'
+    // but its form does not exist yet. Keep the pending login alias then.
+    if (!challenge && this.screen() === 'account' && !this.alias() && this.server() !== 'register' && !this.switchMenu()) {
       const name = this.accountForm()?.name() ?? '';
       this.initialAlias.set(validAlias(name) ? name : '');
     }
@@ -557,7 +568,10 @@ export class VaultDesktop {
               challenge = code === null ? 'cancelled' : 'answered';
               return connection.signal.aborted ? null : code;
             });
-          if (this.destroyed) { profile.dispose(); return; }
+          if (this.destroyed || this.connecting !== connection || connection.signal.aborted) {
+            profile.dispose();
+            return;
+          }
           this.configRequest?.abort();
           this.signupState.set('disabled');
           this.profile = profile;
@@ -574,6 +588,7 @@ export class VaultDesktop {
           this.show('All items');
           this.scheduleSync(profile);
         } catch (error) {
+          if (connection.signal.aborted || this.connecting !== connection) return;
           if (!this.destroyed && challenge && !this.profile) {
             if (this.screen() === 'expired') return;
             const registered = error instanceof RegisteredWithoutSession ? 'Account created. ' : '';

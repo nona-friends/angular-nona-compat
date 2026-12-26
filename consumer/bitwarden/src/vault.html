@@ -22,7 +22,7 @@
     }
     @if (switchMenu(); as menu) {
       <vault-switcher [entries]="menu" [busy]="busy()" (switched)="switchProfile($event)"
-        (forgotten)="forgetProfile($event)" (added)="switchProfile('')" (cancelled)="switchMenu.set(null)" />
+        (forgotten)="forgetProfile($event)" (added)="switchProfile('')" (cancelled)="!busy() && switchMenu.set(null)" />
     } @else if (screen() === 'start') {
       <bit-card-content>
         <h1>Vault workspace</h1>
@@ -59,8 +59,8 @@
     } @else if (authPage(); as page) {
       <vault-auth-layout *vaultRemountOn="page.origin" [page]="page">
         <ng-container slot="header-actions">
-          @if (recent().length && page.route !== routes.TwoFactor && page.route !== routes.NewDeviceVerification) {
-            <button [disabled]="busy()" (click)="openSwitcher()">{{ language.t('switchAccount') }}</button>
+          @if (recent().length) {
+            <button [disabled]="busy() && !challengeOpen()" (click)="openSwitcher()">{{ language.t('switchAccount') }}</button>
           }
         </ng-container>
         @switch (page.route) {

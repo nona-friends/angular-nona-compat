@@ -391,6 +391,63 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         ready("Send")
         print("Verified organization My items after sign-in", round(time.monotonic() - started), "seconds")
 
+    def check_challenge_switch():
+        started = time.monotonic()
+        local = "switch-fixture"
+        target = "Switch to " + local
+        click("Create test profile")
+        paste("Profile alias", local)
+        test_password("Test password", second=True)
+        test_password("Confirm test password", second=True)
+        click("Create profile")
+        ready("Lock vault")
+        click("Lock vault")
+        ready("Back to profiles")
+        click("Back to profiles")
+        fixed_environment("Test server · ", "B")
+        click("Sign in to test server")
+        fill("Profile alias")
+
+        def interrupt(field, code, submit):
+            find(field, pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+            type_masked(field, code)
+            ready(submit)
+            click("Switch account")
+            ready(target)
+            check_vault_hidden()
+            wait_for("no verification inputs in switcher", lambda: all(
+                next(visible(name, role, sensitive=False, include_clipped=True), None) is None
+                for name in ("Verification code", "Authenticator code", "Test password")
+                for role in (pyatspi.ROLE_PASSWORD_TEXT, pyatspi.ROLE_TEXT)
+            ))
+
+        test_password("Test password")
+        click("Sign in")
+        interrupt("Verification code", device_code, "Continue logging in")
+        click("Cancel")
+        check_text("Profile alias")
+        if find("Sign in", sensitive=False).getState().contains(pyatspi.STATE_SENSITIVE):
+            raise AssertionError("Cancelling the switch must require fresh credentials")
+        test_password("Test password")
+        click("Sign in")
+        find("Verification code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+        type_masked("Verification code", device_code, enter_after="Continue logging in")
+        interrupt("Authenticator code", authenticator_code, "Continue sign in")
+        click(target)
+        find("Accessing offline.example.invalid", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
+        check_vault_hidden()
+        test_password("Test password", second=True)
+        click("Unlock")
+        ready("Lock vault")
+        find(local + " · Offline vault · All items", pyatspi.ROLE_HEADING, sensitive=False, timeout=timeout)
+        if next(visible("Sync now", pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None) is not None:
+            raise AssertionError("Switch returned to a server session")
+        click("Lock vault")
+        ready("Back to profiles")
+        click("Back to profiles")
+        ready(local)
+        print("Verified switching during both login challenges", round(time.monotonic() - started), "seconds")
+
     fixed_environment("Test server · ", "A")
     click("Register on test server")
     find("Create account", pyatspi.ROLE_HEADING, sensitive=False)
@@ -509,3 +566,4 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     receive_after_lock()
     print("Verified secure note, hidden Send and final lock after signing in again")
     check_registration_destination()
+    check_challenge_switch()

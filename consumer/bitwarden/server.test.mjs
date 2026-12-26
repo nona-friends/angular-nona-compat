@@ -432,6 +432,23 @@ async function exercise(port) {
     await click('Change registration alias')
     assert.ok(!signupExpiry)
     assert.ok(find('entry', 'Registration alias') && !all('password').length && !vault.registration)
+    if (process.argv.includes('--switch-challenge')) {
+      assert.ok(withDevice && withAuthenticator)
+      // Create a real isolated profile through the app. Its lock timer is
+      // unrelated to the registration deadline captured by the fixture.
+      captureExpiry = false
+      await click('Back to profiles')
+      await click('Create test profile')
+      await enter('Profile alias', 'switch-fixture')
+      await enter('Test password', 'ONLY_SYNTHETIC_local_switch', 'password')
+      await enter('Confirm test password', 'ONLY_SYNTHETIC_local_switch', 'password')
+      await click('Create profile')
+      await click('Lock vault')
+      await click('Back to profiles')
+      assert.ok(!vault.profile && vault.recent().length === 1 && vault.recent()[0] === 'switch-fixture')
+      await openSignup()
+      captureExpiry = true
+    }
     signupAlias = alias
     await enter('Registration alias', signupAlias)
     await finishForm()

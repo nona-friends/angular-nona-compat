@@ -45,7 +45,7 @@ function scenarioMap() {
       'Offline server unlock, PIN before first unlock, biometrics and remote unlock methods.',
       [vault('  lock(expired = false)'), source('profile.ts', 'static async open(')],
       [profile('const unlock = async value'), pin("await ui.click('Use PIN')"), server('assert.ok(aborted)')],
-      [gtk('click("x11fixture")'), gtk('Verified local switch, lock and removal from the menu'), remoteGtk('click("Lock vault")')]),
+      [gtk('click("x11fixture")'), gtk('Verified local switch, lock and removal from the menu'), remoteGtk('def lock():')]),
     'vault.list': partial(
       'Browse, search, edit and copy fields with per-field reprompt. Offline bulk operations, manual V2 sync and revision polling on the test server.',
       'Conditional clipboard clearing, incremental updates, push notifications, reconnect and full Desktop scheduling, server bulk actions, policy, attachments and full table interaction.',
@@ -150,7 +150,7 @@ function scenarioMap() {
       'Password prelogin, SDK sign-in and unlock, explicit sync and sign-in after lock.',
       'Production providers, offline session, token refresh and additional decryption methods.',
       [source('server.ts', '() => login.login_via_password('), source('server.ts', 'await crypto.initialize_user_crypto(')],
-      [server('new Set(vault.items().map(row => row.type)).size')], [remoteGtk('click("Sign in")')]),
+      [server('new Set(vault.items().map(row => row.type)).size')], [remoteGtk('def sign_in():')]),
     'auth.start': partial(
       'Submit the upstream registration request and continue only on a local one-time ticket.',
       'Email delivery, full name, region selection, marketing preferences and organization invitations.',
@@ -215,11 +215,13 @@ function scenarioMap() {
       [link('consumer/bitwarden/switcher.test.mjs', 'export async function exerciseSwitcher(')],
       [gtk('click("Switch to x11fixture")'), gtk('click("Forget otherfixture")')]),
     'auth.projectedHeaders': partial(
-      'Open the local switcher from signup, finish, login, hint and timeout. Returning discards password drafts.',
+      'Open the local switcher from signup, finish, login, hint, timeout or a challenge. Cancel pending sign-in and clear drafts.',
       'Only in-process local aliases. No remote sessions, cross-device switch or simultaneous unlocked profiles.',
       [source('vault.html', 'slot="header-actions"'), vault('  openSwitcher()')],
       [server("assert.equal(find('entry', 'Profile alias').props.text, 'revised-alias')"), server("layout.header('hint'"), server("layout.header('signup'"),
-        server("layout.header('finish-signup'"), server("layout.header('authentication-timeout'")]),
+        server("layout.header('finish-signup'"), server("layout.header('authentication-timeout'"),
+        link('consumer/bitwarden/device-verification.test.mjs', 'PASS switch account cancels device resend')],
+      [remoteGtk('def check_challenge_switch():'), remoteGtk('interrupt("Authenticator code",')]),
     'auth.otherHeaders': missing('Other authentication routes and their account-switcher outlets.'),
     'auth.devices': missing('Manage authenticated devices.'),
     'auth.pin': partial(
@@ -411,7 +413,8 @@ function routeRules(byComponent) {
     if (secondary) add(path, secondary, undefined, 'secondary');
     if (environment) add(path, 'EnvironmentSelector',
       path === '/login' || path === '/hint' ? 'auth.environment' : 'auth.otherEnvironments', 'environment-selector');
-    const projected = ['/signup', '/finish-signup', '/login', '/hint', '/authentication-timeout'].includes(path);
+    const projected = ['/signup', '/finish-signup', '/login', '/hint', '/authentication-timeout',
+      '/device-verification', '/2fa'].includes(path);
     add(path, 'AccountSwitcherV2', path === '/lock' ? 'auth.switch' :
       projected ? 'auth.projectedHeaders' : 'auth.otherHeaders', 'header-actions');
   }

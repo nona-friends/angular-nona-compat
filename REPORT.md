@@ -225,6 +225,27 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Account switching during sign-in
+
+The [challenge test](consumer/bitwarden/device-verification.test.mjs)
+used the installed Angular 21.2.27 build in a Windows Node VM. It created
+a local profile, locked it and completed a synthetic server registration.
+Opening the account switcher cancelled the device resend and sign-in.
+The menu blocked profile changes until the SDK sign-in closed.
+Cancelling the switch retained the alias and required the password again.
+
+During the new sign-in the device reply reached Authenticator. Switching
+to the local profile discarded the entered code. The test observed two
+initial token requests, one device reply, no Authenticator reply and no
+requests for a server profile or sync. It replayed stale timers and
+callbacks after unlocking the local profile. Normal chained login and
+window close after submission passed separately. A separate locked
+account test cancelled the switcher at the Authenticator step and
+confirmed that the original alias stayed fixed and the password cleared.
+
+These two header outlets bring the partial route count to 41 of 79.
+The [X11 test](ci/bitwarden_desktop_remote.py) awaits hosted execution.
+
 ## Local change of master password
 
 The installed Angular 21.2.27 consumer compiled the original Desktop
