@@ -23,6 +23,10 @@ LIMIT = 8 * 1024 * 1024
 SESSION_SECONDS = 3600
 VERIFICATION_SECONDS = 300
 CHALLENGE_SECONDS = 120
+DEVICE_LIMIT = 32
+DEVICE_UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+DEVICE_LOOKUP = re.compile(r"/api/devices/identifier/(" + DEVICE_UUID.pattern + ")")
+DEVICE_DEACTIVATE = re.compile(r"/api/devices/(" + DEVICE_UUID.pattern + ")/deactivate")
 AUTHENTICATOR_FIELDS = {"twoFactorToken", "twoFactorProvider", "twoFactorRemember"}
 LOGIN_FIELDS = {"grant_type", "client_id", "scope", "username", "password",
                 "deviceIdentifier", "deviceName", "deviceType"}
@@ -130,6 +134,7 @@ def registration(body):
         "profile": {"id": str(uuid.uuid4()), "email": email, "organizations": [], "accountKeys": snapshot},
         "verifier": verifier, "keys": keys, "unlock": option, "token": None, "has_hint": hint is not None,
         "revision_ms": time.time_ns() // 1_000_000,
+        "devices": {}, "current_device": None,
         "sends": {}, "ciphers": {}, "folders": {}, "collections": {},
     }
 
@@ -145,11 +150,44 @@ def valid_login(account, form):
 def token(account, form):
     if not valid_login(account, form):
         return 400, INVALID_LOGIN
-    return issue_session(account)
+    return issue_session(account, form.get("deviceIdentifier"))
 
 
-def issue_session(account):
+def remember_device(account, identifier):
+    # A successful legacy fixture login can lack a device. Never associate
+    # its new bearer with the previous login's identifier.
+    account["current_device"] = None
+    if not (isinstance(identifier, str) and DEVICE_UUID.fullmatch(identifier)
+            and uuid.UUID(identifier).version in range(1, 9)):
+        return
+    devices = account["devices"]
+    # Keep client identifiers and server-issued database IDs distinct.
+    if any(row["id"] == identifier for row in devices.values()):
+        return
+    now = datetime.now(UTC)
+    if devices:
+        latest = next(reversed(devices.values()))["lastActivityDate"]
+        now = max(now, datetime.fromisoformat(latest) + timedelta(milliseconds=1))
+    activity = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    previous = devices.pop(identifier, None)
+    # Mirror DeviceResponse without trusting client names, platform hints or
+    # credentials. This bounded history grants no additional live sessions.
+    devices[identifier] = {
+        "id": previous["id"] if previous else str(uuid.uuid4()),
+        "userId": account["profile"]["id"], "identifier": identifier,
+        "name": "LinuxDesktop", "type": 8, "isTrusted": False,
+        "creationDate": previous["creationDate"] if previous else activity,
+        "revisionDate": activity, "lastActivityDate": activity,
+        "encryptedUserKey": None, "encryptedPublicKey": None, "devicePendingAuthRequest": None,
+    }
+    account["current_device"] = identifier
+    if len(devices) > DEVICE_LIMIT:
+        del devices[next(iter(devices))]
+
+
+def issue_session(account, identifier=None):
     # One opaque session per login. A new login invalidates the previous session.
+    remember_device(account, identifier)
     account["token"] = secrets.token_urlsafe(32)
     account["expires_at"] = time.monotonic() + SESSION_SECONDS
     return 200, {
@@ -692,7 +730,7 @@ class Fixture(HTTPServer):
                 or len(headers.get_all("Content-Type", [])) != 1
                 or headers.get_content_type() != "application/x-www-form-urlencoded"
                 or not set(form) <= allowed
-                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", device)):
+                or not DEVICE_UUID.fullmatch(device)):
             return 400, INVALID_LOGIN
         binding = account["profile"]["id"], device
         has_factor = not AUTHENTICATOR_FIELDS.isdisjoint(form)
@@ -718,7 +756,7 @@ class Fixture(HTTPServer):
             if form["newDeviceOtp"] != ("147258" if pending.resent else "369258"):
                 return 400, {"error": "invalid_grant", "error_description": "Invalid New Device OTP"}
             if not self.authenticator:
-                return issue_session(account)
+                return issue_session(account, device)
 
         if not has_factor:
             deadline = time.monotonic() + CHALLENGE_SECONDS
@@ -733,7 +771,7 @@ class Fixture(HTTPServer):
                 or form.get("twoFactorProvider") != "0" or form.get("twoFactorRemember") != "0"
                 or form.get("twoFactorToken") != "246810"):
             return 400, INVALID_LOGIN
-        return issue_session(account)
+        return issue_session(account, device)
 
     def registration_denial(self):
         if self.account is not None:
@@ -789,11 +827,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(code, {})
 
     def reply(self, status, payload):
-        raw = json.dumps(payload, separators=(",", ":")).encode()
+        raw = b"" if status == 204 else json.dumps(payload, separators=(",", ":")).encode()
         self.close_connection = True
         self.send_response_only(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
+        if status != 204:
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
@@ -873,8 +912,11 @@ class Handler(BaseHTTPRequestHandler):
 
         authorization = self.headers.get("Authorization", "")
         if not (account and account["token"] and time.monotonic() < account["expires_at"] and authorization.isascii()
+                and len(self.headers.get_all("Authorization", [])) == 1
                 and secrets.compare_digest(authorization, "Bearer " + account["token"])):
             return 401, {}
+        if path == "/api/devices" or path.startswith("/api/devices/"):
+            return self.device_route(account)
         if method == "GET" and path == "/api/accounts/profile":
             return 200, account["profile"]
         if method == "GET" and path == "/api/accounts/revision-date":
@@ -888,6 +930,27 @@ class Handler(BaseHTTPRequestHandler):
         if method in ("POST", "PUT", "DELETE") and status == 200:
             account["revision_ms"] = max(account["revision_ms"] + 1, time.time_ns() // 1_000_000)
         return status, payload
+
+    def device_route(self, account):
+        require("Transfer-Encoding" not in self.headers and self.headers.get_all("Content-Length", []) in ([], ["0"]))
+        devices = account["devices"]
+        current = account["current_device"]
+        if self.command == "GET":
+            if self.path == "/api/devices":
+                return 200, {"object": "list", "data": list(reversed(devices.values())), "continuationToken": None}
+            lookup = DEVICE_LOOKUP.fullmatch(self.path)
+            if lookup and lookup[1] == current and current in devices:
+                return 200, devices[current]
+        if self.command == "POST":
+            match = DEVICE_DEACTIVATE.fullmatch(self.path)
+            if match:
+                for identifier, row in devices.items():
+                    if row["id"] == match[1]:
+                        if current not in devices or identifier == current:
+                            return 403, {}
+                        del devices[identifier]
+                        return 204, None
+        return 404, {}
 
     def vault_route(self, account):
         method, path = self.command, self.path

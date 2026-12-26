@@ -34,6 +34,7 @@ npm run test:profiles -- --change-password
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
+python3 -B ci/bitwarden-sessions.test.py
 python3 ci/bitwarden-revision.test.py
 python3 -B ci/bitwarden-my-items.test.py
 python3 ci/bitwarden-send.test.py
@@ -45,6 +46,7 @@ npm run test:server -- --new-device
 npm run test:server -- --new-device --authenticator
 npm run test:server -- --new-device --authenticator --switch-challenge
 npm run test:server -- --new-device --close-after-submit
+npm run test:server -- --devices
 npm run test:server -- --background
 npm run test:server -- --team-code
 npm run test:server -- --my-items
@@ -201,7 +203,7 @@ enter the replacement `147258`. Press Enter or **Continue logging in**.
 The two-minute deadline stays in effect after a resend. Back, Escape,
 expiry or a wrong reply requires signing in again. With both flags, a
 separate Authenticator prompt follows device verification. The fixture
-sends no email and never remembers devices.
+sends no email and never skips challenges based on device history.
 
 The [device component](src/device-verification.ts) uses the original
 [verification HTML](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/auth/src/angular/new-device-verification/new-device-verification.component.html)
@@ -314,6 +316,29 @@ This schedule is specific to the one-hour fixture. The pinned Desktop
 `messaging.main.ts` uses a five-minute timer, but `app.component.ts` applies
 a six-hour threshold. Its notification service also handles push and
 reconnect. The port has neither a push connection nor incremental updates.
+
+### Devices on the isolated server
+
+After a successful server login open **Devices** from the vault sidebar.
+The [original Desktop dialog](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/auth/device-management/device-management-dialog.component.ts)
+contains the [shared compact list](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/angular/src/auth/device-management/device-management-item-group.component.html).
+Angular renders the first login, current session and recent activity using
+the selected window language. **Refresh devices** reads the list and the
+current device by its login identifier. The [adapter](src/device-data.ts)
+checks account ownership, unique IDs and the current session before display.
+
+Lock the vault, sign in again and reopen **Devices**. Each successful
+fixture sign-in has a fresh identifier. The service keeps up to 32 entries
+in memory for one test account. It allows only one active bearer. Earlier
+entries are history. **Remove device 2** and **Remove from history** drop
+one past test entry. The client checks the new list before confirming
+success. A failed request clears the list until a manual refresh. An
+authorization failure locks the account.
+
+These controls exercise the isolated device endpoints. No real device
+is signed out. There is no device enrollment, trust, login approval or
+persistent identity. The current session cannot be removed. The sample
+and offline profiles never request a device list.
 
 ### Organizations on the isolated server
 
@@ -912,7 +937,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 41 | 38 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 35 | 12 |
+| Desktop components | 36 | 11 |
 | External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
@@ -926,6 +951,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
+| Device history | Original dialog, compact device list, current device lookup, refresh and removal of past test entries | Device trust, approvals, persistent identity, real session revocation |
 | Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field | Routed navigation, breadcrumbs, avatar and product tour |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
@@ -947,8 +973,10 @@ then export, restore, switch profiles and change the second test
 profile's master password. The driver checks that the PIN is gone and
 only the new password unlocks the saved note.
 The remote job tests server registration, a personal note, a hidden
-Send, a team, a shared folder and an organization note. It locks and
-signs in again to check both notes and the Send. It also imports a CSV
+Send, a team, a shared folder and an organization note. It checks the
+current device, locks and signs in again. It then checks cancellation
+and confirmed removal of a past device entry, reopens the dialog and
+verifies both notes and the Send. It also imports a CSV
 note to the team and checks the owner and text across another login.
 It also joins a second team as a member, adds a note to **My items**,
 locks and checks the same filtered view after signing in again.

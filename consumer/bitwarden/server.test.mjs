@@ -10,6 +10,7 @@ import { exerciseSends } from './send.test.mjs'
 import { exerciseSendLink } from './send-link.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
 import { exerciseMyItems } from './my-items.test.mjs'
+import { sessionTest } from './sessions.test.mjs'
 import { exerciseServerImport } from './server-import.test.mjs'
 import { exerciseSync } from './sync.test.mjs'
 import { exerciseBackgroundSync } from './background-sync.test.mjs'
@@ -52,6 +53,7 @@ async function exercise(port) {
   const finishPath = '/identity/accounts/register/finish'
   const recovery = process.argv[2] === '--registration-recovery'
   const background = process.argv[2] === '--background'
+  const sessions = process.argv[2] === '--devices' ? sessionTest() : null
   const fiveMinutes = new Map()
   const secondFactor = withDevice ? deviceVerificationTest() : withAuthenticator ? authenticatorTest() : null
   let revisionHandler
@@ -119,6 +121,12 @@ async function exercise(port) {
       if (secondFactor && path === '/identity/connect/token') {
         const reply = secondFactor.inspect(body, headers, checkWire)
         if (reply) return reply
+      }
+      if (sessions && path === '/identity/connect/token') {
+        sessions.login(new URLSearchParams(body).get('deviceIdentifier'), checkWire)
+      }
+      if (sessions && path.startsWith('/api/devices')) {
+        return sessions.request(url, init, headers, body, checkWire)
       }
       const label = init.method + ' ' + path.replace(/[0-9a-f-]{36}/g, ':id')
       calls.push(label)
@@ -498,6 +506,10 @@ async function exercise(port) {
     await click('Show navigation')
     assert.ok(find('button', 'Shared folders') && find('button', 'Send') && !find('button', 'Switch account'))
     console.log('PASS server list keeps sync and lock outside the collapsible navigation')
+    if (sessions) {
+      await sessions.exercise({vault, client, all, find, click, activate, enter, select, signIn, password, locked})
+      return
+    }
     if (process.argv[2] === '--my-items') {
       await exerciseMyItems({ vault, all, find, click, enter, select, change, item, count, signIn, password, locked,
         setFault: modify => { fault = modify } })

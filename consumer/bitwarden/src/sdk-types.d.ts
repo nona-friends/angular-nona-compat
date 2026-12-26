@@ -18,6 +18,9 @@ declare module '@bitwarden/sdk-internal/nona-http.js' {
   export function postPasswordHint(origin: string, request: {email: string}, signal: AbortSignal): Promise<void>;
   export function postImport(origin: string, token: string, path: string, payload: unknown): Promise<void>;
   export function deleteFolder(origin: string, id: string, token: string): Promise<void>;
+  export function deviceRequest(origin: string, token: string, operation: 'list'): Promise<unknown>;
+  export function deviceRequest(origin: string, token: string, operation: 'current', id: string): Promise<unknown>;
+  export function deviceRequest(origin: string, token: string, operation: 'deactivate', id: string): Promise<void>;
   export function writeCollection(origin: string, token: string, method: 'POST' | 'PUT' | 'DELETE',
     path: string, payload?: unknown): Promise<void>;
   export function readAccount(origin: string, path: 'accounts/profile' | 'accounts/revision-date' | 'sync?excludeDomains=true',

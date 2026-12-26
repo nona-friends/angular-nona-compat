@@ -25,6 +25,10 @@ const modules = {
   'libs/common/src/platform/services/translation.service.ts': 'upstream/common/platform/services/translation.service.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.ts': 'upstream/export/export-desktop.component.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.html': 'upstream/export/export-desktop.component.html',
+  'apps/desktop/src/auth/device-management/device-management-dialog.component.ts':
+    'upstream/devices/device-management-dialog.component.ts',
+  'apps/desktop/src/auth/device-management/device-management-dialog.component.html':
+    'upstream/devices/device-management-dialog.component.html',
   'apps/desktop/src/auth/password-management/change-password-dialog.component.ts':
     'upstream/change-password/change-password-dialog.component.ts',
   'apps/desktop/src/auth/password-management/change-password-dialog.component.html':
@@ -58,7 +62,14 @@ const modules = {
   'libs/ui/common/src/i18n.pipe.ts': 'upstream/ui-common/i18n.pipe.ts',
   'libs/common/src/auth/models/request/password-hint.request.ts': 'upstream/common/password-hint.request.ts',
 }
-for (const file of ['models/response/base.response.ts', 'platform/services/config/config-api.service.ts',
+for (const file of ['device-management.component.ts', 'device-management-item-group.component.ts',
+  'device-management-item-group.component.html', 'utils/device-sort.utils.ts',
+  'utils/get-device-last-activity-date-i18n-key.func.ts']) {
+  modules['libs/angular/src/auth/device-management/' + file] = 'upstream/devices/' + file
+}
+for (const file of ['models/response/base.response.ts', 'models/response/list.response.ts',
+  'enums/device-type.enum.ts', 'auth/abstractions/devices/responses/device.response.ts',
+  'platform/services/config/config-api.service.ts',
   'platform/abstractions/i18n.service.ts', 'platform/abstractions/translation.service.ts',
   'platform/abstractions/config/config-api.service.abstraction.ts', 'platform/models/response/server-config.response.ts',
   'platform/models/domain/server-settings.ts', 'platform/services/default-server-settings.service.ts']) {
@@ -237,6 +248,19 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (target === 'upstream/devices/device-management.component.ts') {
+      // Keep the exact data contract for the shared item list and sorting
+      // functions. The message bus and login approval dialog are unavailable.
+      const text = source.toString('utf8')
+      const start = text.indexOf('export interface DeviceDisplayData {')
+      const end = text.indexOf('\n}', start)
+      if (start < 0 || end <= start || !text.slice(start, end).includes('recentlyActiveText: string;')) {
+        throw Error('Review device display fields')
+      }
+      source = '// Modified for Nona on 2026-12-26. Display interface only.\n' +
+        'import type { DevicePendingAuthRequest } from "@bitwarden/common/auth/abstractions/devices/responses/device.response";\n' +
+        text.slice(start, end + 2) + '\n'
+    }
     if (target === 'upstream/change-password/input-password-flow.ts') {
       const text = source.toString('utf8')
       const start = text.indexOf('export enum InputPasswordFlow {')
@@ -253,6 +277,9 @@ async function compile() {
         'default', 'language', 'general', 'security', 'settings', 'clearSearch', 'searchVault', 'cancel',
         'vault', 'allItems', 'favorites', 'archiveNoun', 'trash', 'generator', 'folders', 'lockVault',
         'myItemsV2', 'allVaultItems', 'changeMasterPassword',
+        'devices', 'desktop', 'firstLogin', 'currentSession', 'requestPending', 'trusted', 'recentlyActive',
+        'recentlyActiveToday', 'recentlyActivePast7Days', 'recentlyActivePast14Days',
+        'recentlyActivePast30Days', 'recentlyActiveOver30Days', 'close',
         'yourVaultIsLockedV2', 'switchAccount', 'importData', 'syncNow', 'sharedFolders', 'unlockWithPin',
         'required', 'inputRequired', 'next', 'send', 'oneMinute', 'fiveMinutes', 'fifteenMinutes',
         'thirtyMinutes', 'oneHour', 'fourHours', 'custom', 'allVaults', 'myVault', 'sharedFolder',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { SdkRequest, passwordLogin, sdkFetch, selectTestOrigin, testOrigin, testOrigins } from './http.js'
+import { SdkRequest, deviceRequest, passwordLogin, sdkFetch, selectTestOrigin, testOrigin, testOrigins } from './http.js'
 
 // Hold a response across two consecutive attempts with the same device.
 // No socket, external service or credential is needed for this test.
@@ -46,6 +46,18 @@ try {
   assert.equal(prompts, 1)
   assert.equal(repeats, 1)
   assert.equal(posts, 7)
+  const token = 'x'.repeat(43)
+  const before = posts
+  for (const args of [[origin, '', 'list'], [origin + '/other', token, 'list'],
+    [origin, token, 'list', device], [origin, token, 'current', device + '/other'],
+    [origin, token, 'deactivate', 'invalid'], [origin, token, 'login', device]]) {
+    await assert.rejects(deviceRequest(...args), /isolated device|Invalid device/)
+  }
+  for (const [method, path] of [['GET', '/devices'], ['GET', '/devices/identifier/' + device],
+    ['POST', '/devices/' + device + '/deactivate']]) {
+    await assert.rejects(sdkFetch(new SdkRequest(origin + '/api' + path, {method})), /isolated test endpoint/)
+  }
+  assert.equal(posts, before)
   await deviceVerification()
   await isolatedOrigins()
 } finally {

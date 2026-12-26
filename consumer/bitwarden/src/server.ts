@@ -5,7 +5,8 @@ import {
   type SendView, type UserId,
   type OrganizationId, type UnsignedSharedKey, type Collection, type CollectionId, PolicyType,
 } from '@bitwarden/sdk-internal';
-import { cancelRequests, deleteFolder, passwordLogin, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import { cancelRequests, deleteFolder, deviceRequest, passwordLogin, readAccount, testOrigin } from '@bitwarden/sdk-internal/nona-http.js';
+import { deviceHistory, type DeviceDisplayData } from './device-data.js';
 import { loginFields, type PromptCode } from './two-factor.js';
 import { toCipherView, fromCipherView } from './cipher-map.js';
 import type { Folder, VaultItem } from './model.js';
@@ -228,6 +229,29 @@ export class ServerAccount {
     if (typeof error === 'object' && error && 'status' in error &&
         (error.status === 401 || error.status === 403)) this.revoked = true;
     if (this.organizationKeys.size) this.invalidMembership = true;
+  }
+
+  async devices(label: (key: string) => string, remove?: DeviceDisplayData) {
+    const identifier = this.device.deviceIdentifier;
+    try {
+      if (remove) {
+        if (remove.isCurrentDevice || remove.identifier === identifier) throw Error('Cannot remove this session');
+        await deviceRequest(this.origin, this.access(), 'deactivate', remove.id);
+      }
+      const list = await deviceRequest(this.origin, this.access(), 'list');
+      const current = await deviceRequest(this.origin, this.access(), 'current', identifier);
+      this.access();
+      const rows = deviceHistory(list, current, this.accountId, identifier, label);
+      if (remove && rows.some(row => row.id === remove.id || row.identifier === remove.identifier)) {
+        throw Error('Device removal not confirmed');
+      }
+      return rows;
+    } catch (error) {
+      // Device metadata is independent of the vault snapshot and its membership keys.
+      if (typeof error === 'object' && error && 'status' in error &&
+          (error.status === 401 || error.status === 403)) this.revoked = true;
+      throw error;
+    }
   }
 
   private async revision() {

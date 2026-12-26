@@ -223,7 +223,15 @@ function scenarioMap() {
         link('consumer/bitwarden/device-verification.test.mjs', 'PASS switch account cancels device resend')],
       [remoteGtk('def check_challenge_switch():'), remoteGtk('interrupt("Authenticator code",')]),
     'auth.otherHeaders': missing('Other authentication routes and their account-switcher outlets.'),
-    'auth.devices': missing('Manage authenticated devices.'),
+    'auth.devices': partial(
+      'Open the Desktop device dialog, review successful test sign-ins and remove a confirmed past device from fixture history.',
+      'No trusted devices, login approvals, device keys, persistent identities, simultaneous sessions or real revocation.',
+      [source('device-dialog.ts', 'export class VaultDevices'), source('device-data.ts', 'export function deviceHistory('),
+        source('server.ts', '  async devices('), vault('  loadDevices(')],
+      [link('consumer/bitwarden/sessions.test.mjs', 'PASS device history loads on demand'),
+        link('consumer/bitwarden/sessions.test.mjs', 'PASS lock cancels a pending device'),
+        link('ci/bitwarden-sessions.test.py', 'def test_only_current_lookup_and_past_deactivation(')],
+      [remoteGtk('Verified GTK device history and confirmed removal')]),
     'auth.pin': partial(
       'Enroll a session PIN, open an offline profile, return to password and end a session after five failed attempts.',
       'Persistent PIN unlock, server accounts and policy integration.',

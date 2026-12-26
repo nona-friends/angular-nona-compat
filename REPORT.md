@@ -225,6 +225,32 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Device history on the isolated server
+
+The installed Angular 21.2.27 build linked six libraries for both entry
+points without a runtime platform-browser import. The build took the
+original Desktop dialog, compact Angular device list, response models,
+sort functions and activity date helper from the pinned client.
+
+The [Windows Node test](consumer/bitwarden/sessions.test.mjs) opened the
+dialog after an SDK login. It checked English and Russian labels,
+current-first ordering despite a reversed response, cancellation and
+removing a past entry. HTTP 503, invalid dates, foreign, duplicate,
+mismatched and unsupported rows left no stale history on screen. A manual
+refresh recovered. Lock cancelled a pending lookup and a delayed reply
+could not restore the view. HTTP 401 locked the account.
+
+Five [loopback tests](ci/bitwarden-sessions.test.py) passed, including
+the 32-entry bound and denial of removal for the current device. The
+transport checks and the sample vault, search and CSV tests also passed.
+The service allows one bearer at a time. Removing a fixture history
+entry proves no real device revocation or trust operation.
+
+DeviceManagementDialog has no separate route. The static inventory now
+has partial equivalents for 36 of 47 Desktop components, 41 of 79 routes
+and 13 of 19 external targets. The [GTK X11 scenario](ci/bitwarden_desktop_remote.py)
+on the new build awaits hosted execution.
+
 ## Account switching during sign-in
 
 The [challenge test](consumer/bitwarden/device-verification.test.mjs)

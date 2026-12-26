@@ -150,6 +150,7 @@
                   }
                   <button (click)="screen.set('folders')">{{ label('folders') }}</button>
                   @if (server()) { <button (click)="screen.set('shared')">{{ label('sharedFolders') }}</button> }
+                  @if (server()) { <button (click)="loadDevices()">{{ label('devices') }}</button> }
                   <button (click)="screen.set('settings')">{{ label('settings') }}</button>
                 </app-side-nav>
               </n-column>
@@ -329,6 +330,9 @@
         @case ('bulk') {
           <vault-bulk [results]="results()" [folders]="folders()" [trash]="scope() === 'Trash'"
             [archive]="scope() === 'Archive'" (changed)="applyBulk($event)" (cancelled)="back()" />
+        }
+        @case ('devices') {
+          <vault-devices [rows]="devices()" (requested)="loadDevices($event)" (closed)="back()" />
         }
         @case ('settings') {
           <vault-settings [prefs]="prefs()" [local]="!!alias() && !server()" [hasPin]="pinRemaining() > 0" [quickCopy]="quickCopy()"

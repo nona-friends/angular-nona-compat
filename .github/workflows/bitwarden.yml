@@ -13,6 +13,7 @@ on:
       - 'ci/bitwarden-hint.test.py'
       - 'ci/bitwarden-authenticator.test.py'
       - 'ci/bitwarden-device.test.py'
+      - 'ci/bitwarden-sessions.test.py'
       - 'ci/bitwarden-transport.*'
       - 'ci/bitwarden-revision.test.py'
       - 'ci/bitwarden-my-items.test.py'
@@ -174,6 +175,7 @@ jobs:
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
           python3 ci/bitwarden-authenticator.test.py 2>&1 | tee out/bitwarden/receipts/authenticator-fixture.log
           python3 ci/bitwarden-device.test.py 2>&1 | tee out/bitwarden/receipts/device-fixture.log
+          python3 -B ci/bitwarden-sessions.test.py 2>&1 | tee out/bitwarden/receipts/sessions-fixture.log
           python3 ci/bitwarden-revision.test.py 2>&1 | tee out/bitwarden/receipts/revision.log
           python3 -B ci/bitwarden-my-items.test.py 2>&1 | tee out/bitwarden/receipts/my-items-fixture.log
           python3 ci/bitwarden-send.test.py 2>&1 | tee out/bitwarden/receipts/send-access.log
@@ -186,6 +188,7 @@ jobs:
           npm run test:server -- --new-device --authenticator | tee out/bitwarden/receipts/device-authenticator.log
           npm run test:server -- --new-device --authenticator --switch-challenge | tee out/bitwarden/receipts/switch-challenge.log
           npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
+          npm run test:server -- --devices | tee out/bitwarden/receipts/sessions.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
           npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log
           npm run test:server -- --my-items | tee out/bitwarden/receipts/my-items.log

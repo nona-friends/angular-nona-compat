@@ -34,6 +34,7 @@ export function selectTestOrigin(origin) {
 }
 
 const limit = 8 * 1024 * 1024
+const deviceId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const requests = new Map()
 const allowed = [
   /^POST \/identity\/(?:accounts\/(?:prelogin\/password|register\/finish)|connect\/token)$/,
@@ -148,7 +149,7 @@ async function resendDeviceCode(origin, form, device, signal) {
   const result = await sendRequest(new SdkRequest(origin + '/api/accounts/resend-new-device-otp', {
     method: 'POST', headers: [['content-type', 'application/json'], ['x-test-device', device]],
     body: JSON.stringify({email, masterPasswordHash}), signal,
-  }), true)
+  }), 'resend')
   if (result.status !== 200 || signal.aborted) throw Error('Device code unavailable')
 }
 
@@ -201,12 +202,13 @@ export async function sdkFetch(request) {
   return response
 }
 
-async function sendRequest(request, resend = false) {
+async function sendRequest(request, scope = 'sdk') {
   const origin = testOrigin()
   const { url, init } = request
-  const permitted = origin && url.startsWith(origin + '/') && (resend
-    ? init.method === 'POST' && url === origin + '/api/accounts/resend-new-device-otp'
-    : allowed.some(pattern => pattern.test(init.method + ' ' + url.slice(origin.length))))
+  const permitted = origin && url.startsWith(origin + '/') && (
+    scope === 'devices' || (scope === 'resend'
+      ? init.method === 'POST' && url === origin + '/api/accounts/resend-new-device-otp'
+      : allowed.some(pattern => pattern.test(init.method + ' ' + url.slice(origin.length)))))
   if (!permitted) {
     throw Error('Expected an isolated test endpoint')
   }
@@ -281,6 +283,27 @@ export async function postPasswordHint(origin, request, signal) {
     body: JSON.stringify({ email: request.email }), signal,
   }))
   if (response.status !== 200 || signal.aborted) throw Error('Cannot request a hint')
+}
+
+// Only this helper constructs authorized requests for device history. Do not
+// widen sdkFetch's general allowlist or accept arbitrary device service paths.
+export async function deviceRequest(origin, token, operation, id) {
+  if (!origin || origin !== testOrigin() || typeof token !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(token)) {
+    throw Error('Expected an isolated device session')
+  }
+  let path = '/api/devices'
+  const remove = operation === 'deactivate'
+  if (operation === 'current' || remove) {
+    if (typeof id !== 'string' || !deviceId.test(id)) throw Error('Invalid device identifier')
+    path += remove ? '/' + id + '/deactivate' : '/identifier/' + id
+  } else if (operation !== 'list' || id !== undefined) throw Error('Invalid device request')
+  const result = await sendRequest(new SdkRequest(origin + path, {
+    method: remove ? 'POST' : 'GET', accountRead: true, headers: [['authorization', 'Bearer ' + token]],
+  }), 'devices')
+  if (result.status !== (remove ? 204 : 200) || result.bytes.length > (remove ? 0 : 65536)) {
+    throw Error('Unexpected device response')
+  }
+  if (!remove) return JSON.parse(await result.text())
 }
 
 export async function readAccount(origin, path, token) {

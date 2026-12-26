@@ -218,7 +218,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         find("Sign in", sensitive=False, timeout=timeout)
         wait_for("locked vault controls", lambda: all(
             next(visible(name, pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True), None) is None
-            for name in ("Send", "Lock vault", "Sync now", "Shared folders", "All vault items",
+            for name in ("Send", "Lock vault", "Sync now", "Devices", "Refresh devices", "Shared folders", "All vault items",
                          team_note, note_name, imported_note, managed_note)
         ))
 
@@ -227,7 +227,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         # underlying vault while showing a challenge would expose its contents.
         protected = [("Search vault", pyatspi.ROLE_TEXT)] + [
             (name, pyatspi.ROLE_PUSH_BUTTON)
-            for name in ("Send", "Lock vault", "Sync now", "Shared folders", "All vault items",
+            for name in ("Send", "Lock vault", "Sync now", "Devices", "Refresh devices", "Shared folders", "All vault items",
                          team_note, note_name, imported_note, managed_note)
         ]
         if any(next(visible(name, role, sensitive=False, include_clipped=True), None) is not None
@@ -277,6 +277,51 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         test_password("Test password")
         click("Sign in")
         authenticate(enter=False)
+
+    def check_devices(*, history):
+        # Both logins use the same account on B, each with a fresh Linux device ID.
+        title = fixtures["Profile alias"] + " · Test server · All items"
+        find(title, pyatspi.ROLE_HEADING, sensitive=False, timeout=timeout)
+
+        def rows(count):
+            find("Current session", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
+            wait_for("expected Linux device rows", lambda: len(list(visible(
+                "Desktop - Linux", pyatspi.ROLE_LABEL, sensitive=False, include_clipped=True
+            ))) == count, timeout)
+            ready("Refresh devices")
+            if count == 2:
+                ready("Remove device 2")
+            for number in ((1, 2) if count == 1 else (1,)):
+                if next(visible(f"Remove device {number}", pyatspi.ROLE_PUSH_BUTTON,
+                                sensitive=False, include_clipped=True), None) is not None:
+                    raise AssertionError("Unexpected device removal action")
+
+        click("Devices")
+        expected = 2 if history else 1
+        rows(expected)
+        click("Refresh devices")
+        find("Devices refreshed", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
+        rows(expected)
+        if history:
+            click("Remove device 2")
+            ready("Remove from history")
+            click("Cancel")
+            wait_for("device removal cancelled", lambda: next(visible(
+                "Remove from history", pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True
+            ), None) is None)
+            rows(2)
+            click("Remove device 2")
+            click("Remove from history")
+            find("Device removed from test history", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
+            rows(1)
+            click("Close")
+            ready("Sync now")
+            click("Devices")
+            rows(1)
+        click("Close")
+        ready("Sync now")
+        if history:
+            print("Verified GTK device history and confirmed removal")
 
     def receive_after_lock():
         # Only the private Xvfb clipboard carries this synthetic link. Never
@@ -475,6 +520,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     click("Register and sign in")
     authenticate(enter=True)
     print("Verified test server registration in GTK")
+    check_devices(history=False)
 
     click("New item")
     click("Secure note")
@@ -521,6 +567,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     click("Request hint")
     find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
     sign_in()
+    check_devices(history=True)
     find("Search vault", pyatspi.ROLE_TEXT, timeout=timeout)
     paste("Search vault", note_name)
     ready(note_name)

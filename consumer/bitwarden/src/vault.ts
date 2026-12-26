@@ -53,13 +53,15 @@ import { PasswordHintGate, AuthenticationTimeout, requestHint } from './auth-hel
 import { canExport, readProtectedExport } from './protected-export.js';
 import { VaultExport } from './export-dialog.js';
 import { VaultChangePassword } from './change-dialog.js';
+import { VaultDevices } from './device-dialog.js';
+import type { DeviceDisplayData } from './device-data.js';
 import type { ChangeRequest } from './change-form.js';
 import type { ExportRequest } from './export-form.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
-  'authenticator' | 'device' | 'copy' | 'change-password';
+  'authenticator' | 'device' | 'devices' | 'copy' | 'change-password';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -73,7 +75,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
     NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
-    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, VaultChangePassword, EnvironmentSelectorComponent],
+    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, VaultChangePassword, EnvironmentSelectorComponent, VaultDevices],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -82,6 +84,7 @@ export class VaultDesktop {
   readonly screen = signal<Screen>('start');
   readonly folders = signal<Folder[]>([]);
   readonly items = signal<VaultItem[]>([]);
+  readonly devices = signal<DeviceDisplayData[]>([]);
   readonly prefs = signal<Preferences>(defaults);
   readonly alias = signal('');
   readonly hintAlias = signal('');
@@ -734,6 +737,22 @@ export class VaultDesktop {
     else this.filterShared(collectionId);
   }
 
+  loadDevices(remove?: DeviceDisplayData) {
+    const profile = this.profile;
+    const opening = this.screen() === 'list';
+    if (this.destroyed || this.busy() || !(profile instanceof ServerAccount) ||
+        (!opening && this.screen() !== 'devices') ||
+        (remove && (opening || remove.isCurrentDevice || !this.devices().includes(remove)))) return;
+    this.devices.set([]);
+    this.screen.set('devices');
+    this.transact(async () => {
+      const rows = await profile.devices(this.label, remove);
+      if (this.destroyed || this.profile !== profile || this.screen() !== 'devices') return;
+      this.devices.set(rows);
+      if (!opening) this.alert.set(this.label(remove ? 'Device removed from test history' : 'Devices refreshed'));
+    }, this.label('Could not confirm device history. Refresh to try again.'));
+  }
+
   manageShared(command: SharedCommand) {
     const profile = this.profile;
     if (!(profile instanceof ServerAccount) || this.screen() !== 'shared') return;
@@ -1040,6 +1059,7 @@ export class VaultDesktop {
   }
 
   private clearTask() {
+    this.devices.set([]);
     this.clearCopy();
     this.displayedLink.set('');
     this.receivedSend.set(null);

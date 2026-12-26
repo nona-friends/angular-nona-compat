@@ -1,0 +1,24 @@
+<n-column [gap]="8">
+  <p>{{ text('Test sign-ins only. Each sign-in creates a separate device.') }}</p>
+  @if (confirming(); as selected) {
+    <auth-device-management-item-group [devices]="[selected]" />
+    <p>{{ text('Remove this sign-in from test history?') }}</p>
+    <n-row [gap]="8">
+      <button type="button" (click)="confirming.set(null)">{{ text('cancel') }}</button>
+      <button type="button" (click)="remove(selected)">{{ text('Remove from history') }}</button>
+    </n-row>
+  } @else {
+    <n-row [gap]="8">
+      <button type="button" (click)="session.refresh()">{{ text('Refresh devices') }}</button>
+      <button type="button" (click)="session.close()">{{ text('close') }}</button>
+    </n-row>
+    @for (row of session.rows(); track row.id; let i = $index) {
+      <n-row [gap]="8">
+        <auth-device-management-item-group [devices]="[row]" />
+        @if (!row.isCurrentDevice) {
+          <button type="button" (click)="confirming.set(row)">{{ text('Remove device') }} {{ i + 1 }}</button>
+        }
+      </n-row>
+    }
+  }
+</n-column>
