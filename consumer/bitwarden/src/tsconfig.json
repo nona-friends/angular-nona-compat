@@ -1,6 +1,9 @@
 {
   "compilerOptions": {
     "paths": {
+      "@angular/cdk/dialog": ["./dialog-controls.ts"],
+      "@bitwarden/angular/auth/password-management/change-password": ["./change-form.ts"],
+      "@bitwarden/auth/angular": ["./upstream/change-password/input-password-flow.ts"],
       "@bitwarden/common/abstractions/api.service": ["./upstream/common/abstractions/api.service.d.ts"],
       "@bitwarden/common/platform/abstractions/i18n.service": ["./upstream/common/platform/abstractions/i18n.service.ts"],
       "@bitwarden/common/models/request/*": ["./upstream/common/models/request/*"],

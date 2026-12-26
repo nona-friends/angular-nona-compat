@@ -407,9 +407,16 @@ def check_forms():
     synthetic = b"fixtureOnly783"
     type_masked("File password", synthetic)
     type_masked("Confirm file password", synthetic, enter_after="Export")
-    find("All three forms submitted", pyatspi.ROLE_LABEL, sensitive=False)
+    find("Change master password", pyatspi.ROLE_HEADING, sensitive=False)
     removed("File password", "Confirm file password")
     print("Verified GTK export dialog cancellation and external submission via Enter")
+    updated = b"updatedFixture456"
+    type_masked("Current master password", synthetic)
+    type_masked("New master password", updated)
+    type_masked("Confirm new master password", updated, enter_after="Save master password")
+    find("All four forms submitted", pyatspi.ROLE_LABEL, sensitive=False)
+    removed("Current master password", "New master password", "Confirm new master password")
+    print("Verified GTK master password form submission via Enter and removal of masked fields")
 
 
 def test_password(name, *, for_export=False, second=False, pin=None):
@@ -429,6 +436,63 @@ def lock_to_pin():
     wait_for("locked vault to hide the list", lambda: next(
         visible("Search vault", pyatspi.ROLE_TEXT, sensitive=False, include_clipped=True), None
     ) is None)
+
+
+def check_master_password_change():
+    # The switcher forgot this profile, but its encrypted file must still open.
+    click("otherfixture")
+    test_password("Test password", second=True)
+    click("Unlock")
+    find("New item", timeout=SDK_TIMEOUT)
+    click("New item")
+    click("Secure note")
+    # The shell checks both files for this plaintext. The first profile has two matches.
+    marker = "Private native note"
+    paste("Name", marker)
+    click("Save")
+    find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
+    click("Settings")
+    click("Configure PIN")
+    test_password("Test password", second=True)
+    click("Verify password")
+    find("New test PIN", pyatspi.ROLE_PASSWORD_TEXT, timeout=SDK_TIMEOUT)
+    test_password("New test PIN", pin=secrets.token_hex(4).encode("ascii"))
+    click("Set PIN")
+    find("New item", timeout=SDK_TIMEOUT)
+    click("Settings")
+    find("Change PIN")
+    click("Change master password")
+    test_password("Current master password", second=True)
+    replacement = secrets.token_hex(16).encode("ascii")
+    type_masked("New master password", replacement)
+    type_masked("Confirm new master password", replacement)
+    click("Save master password")
+    find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=SDK_TIMEOUT)
+    find("Unlock", sensitive=False)
+    for name, role in (("Test PIN", pyatspi.ROLE_PASSWORD_TEXT),
+                       ("Test PIN", pyatspi.ROLE_TEXT),
+                       ("Use PIN", pyatspi.ROLE_PUSH_BUTTON),
+                       ("Unlock with PIN", pyatspi.ROLE_PUSH_BUTTON),
+                       ("Search vault", pyatspi.ROLE_TEXT),
+                       ("Save master password", pyatspi.ROLE_PUSH_BUTTON)):
+        if next(visible(name, role, sensitive=False, include_clipped=True), None) is not None:
+            raise AssertionError("Expected a password-only lock after changing the master password")
+    test_password("Test password", second=True)
+    click("Unlock")
+    find("Unable to unlock this profile. Check the test password and local data.",
+         pyatspi.ROLE_LABEL, sensitive=False, timeout=SDK_TIMEOUT)
+    type_masked("Test password", replacement)
+    del replacement
+    click("Unlock")
+    find("Search vault", pyatspi.ROLE_TEXT, timeout=SDK_TIMEOUT)
+    paste("Search vault", marker)
+    check_filtered(marker)
+    click("Lock vault")
+    find("Test password", pyatspi.ROLE_PASSWORD_TEXT, timeout=SDK_TIMEOUT)
+    click("Back to profiles")
+    find("x11fixture")
+    find("otherfixture")
+    print("Verified local master password change, PIN removal, old password rejection and saved note")
 
 
 if phase == "form":
@@ -513,6 +577,7 @@ if phase == "reopen":
     find("x11fixture")
     find("otherfixture")
     print("Verified encrypted profile after ELF restart")
+    check_master_password_change()
     xdo("key", "alt+F4")
     sys.exit(0)
 

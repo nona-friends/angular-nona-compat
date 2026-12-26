@@ -16,14 +16,15 @@ export abstract class DialogRef {
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <n-column [gap]="10">
-      <h2><ng-content select="[bitDialogTitle]" /></h2>
+      <h2>{{ title() }}<ng-content select="[bitDialogTitle]" /></h2>
       <ng-content select="[bitDialogContent]" />
       <n-row [gap]="8"><ng-content select="[bitDialogFooter]" /></n-row>
     </n-column>
   `,
 })
 export class NativeDialog {
-  readonly dialogSize = input.required<'large'>();
+  readonly dialogSize = input<'large'>('large');
+  readonly title = input('');
 }
 
 @Directive({

@@ -32,6 +32,7 @@ class DriverFieldsTest(unittest.TestCase):
     def test_unknown_and_masked_inputs_stay_out(self):
         for name in ("Unknown field", "Test password", "Test PIN", "Verification code",
                      "Authenticator code", "File password", "Confirm file password",
+                     "Current master password", "New master password", "Confirm new master password",
                      "Password", "Export password", "Test Send link"):
             with self.subTest(name=name), self.assertRaises(AssertionError):
                 require_fixture_field(name)

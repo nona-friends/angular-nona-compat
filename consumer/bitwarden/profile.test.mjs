@@ -6,6 +6,7 @@ import { createTestGui } from '../../test-gui.mjs'
 import { exerciseBackupData } from './backup-data.test.mjs'
 import { exerciseSwitcher } from './switcher.test.mjs'
 import { exercisePin } from './pin.test.mjs'
+import { exercisePasswordChange } from './change-password.test.mjs'
 import { exerciseProtectedCopy } from './copy.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
@@ -84,7 +85,7 @@ async function launch() {
 }
 
 let ui = await launch()
-try {
+async function runProfile() {
   exerciseBackupData(ui.prepareBackup)
   console.log('PASS personal backup schema, field limits, folder mapping and malformed data')
   await ui.click('Create test profile')
@@ -96,6 +97,10 @@ try {
   await ui.click('Create profile')
   assert.ok(ui.find('button', 'Lock vault'), 'Failed to open the new SDK profile')
   console.log('PASS SDK local account created')
+  if (process.argv[2] === '--change-password') {
+    await exercisePasswordChange(ui, alias, secret, launch)
+    return
+  }
   const menu = ui.find('button', 'Switch account')
   assert.ok(menu && !ui.find('button', 'Send') && !ui.find('button', 'Shared folders'))
   const openAccountMenu = menu.events.get('activate')
@@ -506,6 +511,9 @@ try {
   ui.locked()
   assert.throws(() => ui.client.instance.storage.write(alias, stored, stored), /changed/)
   console.log('PASS refused damaged local data and stale writes')
+}
+try {
+  await runProfile()
 } finally {
   ui.close()
   if (directory) rmSync(directory, {recursive: true, force: true})

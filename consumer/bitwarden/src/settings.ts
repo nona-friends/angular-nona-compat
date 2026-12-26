@@ -55,6 +55,7 @@ export class SettingsComponent {
   readonly local = input(false);
   readonly hasPin = input(false);
   readonly pinAction = output<'setup' | 'remove'>();
+  readonly changePassword = output<void>();
   readonly quickCopy = input(false);
   readonly quickDraft = linkedSignal(() => this.quickCopy());
   readonly saved = output<Preferences & { quickCopy: boolean; language: LanguageChoice }>();
@@ -66,6 +67,7 @@ export class SettingsComponent {
   readonly searching = computed(() => !this.selected() && !!this.query().trim());
   readonly actions = new Map([
     ['language', 'Open language'], ['lockMinutes', 'Open timeout'], ['pin', 'Open PIN'], ['pageSize', 'Open page size'],
+    ['changePassword', 'Open password settings'],
     ['showUsername', 'Open usernames'], ['quickCopy', 'Open quick copy'], ['confirmTrash', 'Open trash'],
   ]);
   readonly pageSize = linkedSignal(() => String(this.prefs().pageSize));
@@ -85,7 +87,8 @@ export class SettingsComponent {
 
   readonly results = computed(() => {
     const query = this.searching() ? this.query().trim() : '';
-    const entries = this.state.entries().filter(entry => this.local() || entry.id !== 'pin');
+    const entries = this.state.entries().filter(entry => this.local() ||
+      (entry.id !== 'pin' && entry.id !== 'changePassword'));
     // Search all accessible settings, even when opened from a single section.
     return query
       ? searchSettings(entries, query, this.text)

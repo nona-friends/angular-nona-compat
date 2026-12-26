@@ -16,5 +16,9 @@ export const SECURITY_SETTINGS_SECTIONS = [settingsSection({
       id: 'pin', labelKey: 'unlockWithPin',
       keywords: ['security', 'unlock', 'pin', 'password'],
     },
+    changePassword: {
+      id: 'changePassword', labelKey: 'changeMasterPassword',
+      keywords: ['security', 'password', 'master password'],
+    },
   },
 })];

@@ -64,6 +64,10 @@
             </n-row>
             @if (dirty()) { <span>{{ text('Save other settings before changing your PIN.') }}</span> }
           }
+          @case ('changePassword') {
+            <button type="button" [disabled]="dirty()" (click)="!dirty() && changePassword.emit()">{{ result.label }}</button>
+            @if (dirty()) { <span>{{ text('Save other settings before changing your master password.') }}</span> }
+          }
           @case ('confirmTrash') {
             <vault-settings-switch [label]="result.label" [checked]="confirmTrash()"
               (checkedChange)="confirmTrash.set($event)" />

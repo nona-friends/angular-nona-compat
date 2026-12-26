@@ -225,6 +225,26 @@ The [Ubuntu workflow](ci/bitwarden-transport.sh) independently uses the
 published compiler, compares the Node and ELF logs and checks the absence
 of Node in a network-isolated runtime container.
 
+## Local change of master password
+
+The installed Angular 21.2.27 consumer compiled the original Desktop
+dialog, its template and the upstream cross-field validator. The
+[local test](consumer/bitwarden/change-password.test.mjs) used a
+synthetic offline profile in Windows memory. It rejected mismatched
+input, a repeated password, a wrong current password, a cancelled
+submission, a refused write and a competing version. The old password
+still opened the profile after those failures. A successful SDK change
+replaced only the wrapped user key, discarded the session PIN and locked
+the vault. The prior password then failed and the replacement recovered
+the saved note. The file-backed Linux case and both X11 scenarios are
+pending. This test covers neither server password changes nor key rotation.
+
+Static coverage now includes a partial change-password flow. Its
+Desktop dialog wraps a native form. The forced reset and account
+services from the routed web component are absent. The inventory counts
+39 of 79 route entries, 35 of 47 Desktop components and 13 of 19 external
+route targets with partial equivalents.
+
 ## Desktop My items
 
 On Windows, the installed consumer compiled with Angular 21.2.27 and no
@@ -371,6 +391,16 @@ reported `platform-browser: absent`.
 | Linux x86-64 ELF with native layout widths | 36651008 | `3b3d68536d87408cfb60ba8f6c9914c8b7bb694867ee26688f90233be6f547cc` |
 | AOT input including the export dialog | 785162 | `bbb307f75984b2c60b82d4d0c63ca8e13e8093b0225b78050431cde49d34f241` |
 | Linux x86-64 ELF including the export dialog | 37007360 | `df50f811393d3b3e89dd657484bbea29a48fcca3673118ac8998f6909818a982` |
+| Four-form AOT input including change password | 799142 | `504b659b94582899e32df9f63076f84f1cc9e63643953499c5ca3719b1f1cec5` |
+| Four-form Windows test PE | 32182784 | `152a3ac9c7c76e215214fb1711a97d19b270fa06758be8786a3fdd76672bebc1` |
+| Four-form Linux x86-64 ELF | 37208064 | `1b182f3ac84124a24261b14235644397b26e23ddaaece4bb9983d7a66bb96e1a` |
+
+The fourth form opens after the export callback. The Node VM checked
+that matching current and new passwords, unequal confirmation, short
+Unicode values and a full GTK buffer all prevented submission. The
+separate Nona Windows test also rejected matching and unconfirmed input,
+submitted by Enter and observed removal of the three protected controls.
+The SDK-free test uses a synthetic success callback. Both controls exited 0.
 
 The same Nona 0.38.0 source compiler cross-built the ELF. Only the
 header has been checked on Windows. A separate Windows check wrapped

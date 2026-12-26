@@ -16,6 +16,14 @@ export function printableEntry(text: string): boolean {
   return fits(text, false);
 }
 
+// GTK can deliver a truncated prefix at its native entry limit. Reject a
+// full buffer when setting a new password, including on a pasted value.
+export function validReplacement(text: string): boolean {
+  if (!printableEntry(text)) return false;
+  const length = Array.from(text).length;
+  return length >= 12 && length < 1024;
+}
+
 export function printableText(text: string): boolean {
   return fits(text, true);
 }

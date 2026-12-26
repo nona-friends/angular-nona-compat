@@ -332,7 +332,11 @@
         }
         @case ('settings') {
           <vault-settings [prefs]="prefs()" [local]="!!alias() && !server()" [hasPin]="pinRemaining() > 0" [quickCopy]="quickCopy()"
-            (pinAction)="pinSettings($event)" (saved)="savePreferences($event)" (cancelled)="back()" />
+            (pinAction)="pinSettings($event)" (changePassword)="openPasswordChange()"
+            (saved)="savePreferences($event)" (cancelled)="back()" />
+        }
+        @case ('change-password') {
+          <vault-change-password [busy]="busy()" (submitted)="changePassword($event)" (closed)="closePasswordChange($event)" />
         }
         @case ('pin-setup') {
           <vault-pin [alias]="alias()" [setup]="true" [remaining]="pinRemaining()" [busy]="busy()"

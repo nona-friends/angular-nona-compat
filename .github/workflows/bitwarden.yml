@@ -77,7 +77,7 @@ jobs:
           node consumer/bitwarden/form.test.mjs | tee "$out/receipts/control.log"
           cp "$out/form.js" "$out/probe.js"
           sha256sum "$out/probe.js" > "$out/receipts/input.sha256"
-      - name: Exercise the same three forms on GTK X11
+      - name: Exercise the same four forms on GTK X11
         shell: bash
         run: |
           bash ci/build-elf.sh bitwarden-form
@@ -170,6 +170,7 @@ jobs:
           npm run build:bitwarden -- out/upstream
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          npm run test:profiles -- --change-password | tee out/bitwarden/receipts/change-password.log
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
           python3 ci/bitwarden-authenticator.test.py 2>&1 | tee out/bitwarden/receipts/authenticator-fixture.log
           python3 ci/bitwarden-device.test.py 2>&1 | tee out/bitwarden/receipts/device-fixture.log

@@ -52,12 +52,14 @@ import { prepareBackup } from './backup-data.js';
 import { PasswordHintGate, AuthenticationTimeout, requestHint } from './auth-help.js';
 import { canExport, readProtectedExport } from './protected-export.js';
 import { VaultExport } from './export-dialog.js';
+import { VaultChangePassword } from './change-dialog.js';
+import type { ChangeRequest } from './change-form.js';
 import type { ExportRequest } from './export-form.js';
 import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
-  'authenticator' | 'device' | 'copy';
+  'authenticator' | 'device' | 'copy' | 'change-password';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -71,7 +73,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     SendComponent, ReceiveSendComponent, ImportShellComponent, ImportDestinationComponent, SwitcherComponent, MembershipComponent,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
     NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
-    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, EnvironmentSelectorComponent],
+    AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, VaultChangePassword, EnvironmentSelectorComponent],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -838,6 +840,36 @@ export class VaultDesktop {
     this.screen.set('verify');
   }
 
+  openPasswordChange() {
+    if (this.busy() || this.screen() !== 'settings' || !(this.profile instanceof LocalProfile)) return;
+    this.alert.set('');
+    this.screen.set('change-password');
+  }
+
+  changePassword(request: ChangeRequest) {
+    const profile = this.profile;
+    if (!(profile instanceof LocalProfile) || this.screen() !== 'change-password') return;
+    this.transact(async () => {
+      if (this.destroyed || this.profile !== profile || this.screen() !== 'change-password' || !request.active()) return;
+      profile.changePassword(request.current, request.next);
+      this.pins.delete(profile.alias);
+      this.pinRemaining.set(0);
+      // Success closes the pinned dialog. Always leave the session after
+      // changing credentials even if the view was detached in the meantime.
+      try { request.saved(); }
+      finally { if (this.profile === profile) this.lock(); }
+    }, 'Password change failed. Check the current password or reopen the profile.');
+  }
+
+  closePasswordChange(saved: boolean) {
+    if (this.screen() !== 'change-password' || !(this.profile instanceof LocalProfile)) return;
+    if (saved) this.lock();
+    else if (!this.busy()) {
+      this.alert.set('');
+      this.screen.set('settings');
+    }
+  }
+
   pinSettings(action: 'setup' | 'remove') {
     if (!(this.profile instanceof LocalProfile) || this.screen() !== 'settings') return;
     this.verify(() => {
@@ -1259,6 +1291,7 @@ export class VaultDesktop {
         break;
       case 'hint': case 'expired': this.returnToLogin(); break;
       case 'list': this.search(''); break;
+      case 'change-password': this.closePasswordChange(false); break;
       case 'import':
         if (this.server() && this.preview()) this.backToFile();
         else if (this.importFormat()) this.openImport();

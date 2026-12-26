@@ -30,6 +30,7 @@ npm ci --prefix matrix/21 --ignore-scripts
 npm run build:bitwarden -- out/upstream
 npm run test:bitwarden
 npm run test:profiles
+npm run test:profiles -- --change-password
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
@@ -108,7 +109,8 @@ docker run --rm -v "$PWD/out/native/desktop:/native:ro" \
 
 The separate `forms` job builds the [input test](form-host.ts) with the
 same installed package, original anonymous layout, device verification
-template, Authenticator component and original Desktop export dialog.
+template, Authenticator component and original Desktop export and
+master password dialogs.
 Its lockfile excludes the SDK.
 Run these commands from the repository root with the pinned client checkout
 above. Use Node 22.22.3 for the AOT step and a Linux x86-64 host for GTK.
@@ -127,7 +129,9 @@ docker run --rm -v "$PWD/out/bitwarden-form/probe:/native:ro" \
 This checks masked GTK input, validation, replacement, Enter, a button
 submission, dialog cancellation, reopening and normal shutdown on X11.
 The test host accepts fixed synthetic values without starting a session.
-Its export callback returns a test receipt without writing a file. Only
+Its export callback returns a test receipt without writing a file.
+The password callback checks the two synthetic values, reports success
+and verifies that the dialog closes without retaining any fields. Only
 the full Desktop scenario exercises the SDK, HTTP requests, unlock and
 sync together.
 
@@ -416,6 +420,30 @@ password-protected JSON file to the same directory. Keep test credentials
 separate. The SDK's export format differs from the local profile format.
 An export requires the profile password first, followed by an independent
 password for the exported file.
+
+### Change a local master password
+
+Open an offline test profile and choose **Settings**, **Security** and
+**Change master password**. Save other settings first. Enter the current
+test password, a different one and its confirmation. This client accepts
+12 to 1,023 Unicode code points for the replacement. An input at GTK's
+1,024-character limit might already have been truncated.
+
+Angular compiles the pinned [Desktop dialog](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/auth/password-management/change-password-dialog.component.ts)
+and its [template](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/auth/password-management/change-password-dialog.component.html)
+unchanged. The [native child](src/change-form.ts) uses reactive forms and
+the original [compareInputs validator](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/auth/src/angular/validators/compare-inputs.validator.ts).
+The build extracts the flow enum and provides a local dialog reference.
+The SDK opens the user key with the current password and wraps the same
+key with the replacement. Only `wrappedUserKey` changes in the profile.
+Saving requires the version read at unlock. A failed write or conflicting
+version clears the form and leaves the stored version alone.
+
+Success removes this profile's session PIN and locks the vault. Use the
+new test password at the next unlock. Older copies of the file still use
+their own passwords. There is no server password update, forced reset,
+password hint, breach lookup, strength estimate, policy evaluation or
+key rotation in this flow.
 
 ### Unlock with a temporary PIN
 
@@ -878,10 +906,10 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 38 | 41 |
+| Route entries | 39 | 40 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 34 | 13 |
-| External route components | 12 | 7 |
+| Desktop components | 35 | 12 |
+| External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
 an environment selector. SSO and login with a device are still missing.
@@ -900,7 +928,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
 | Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |
 | Settings | English and Russian window language, section navigation, cross-section search, validation, quick copy, switches, timeout presets, custom minutes and page size | Full translation, appearance and startup controls, persistent global display settings, routed pages, full security and device preferences |
-| Local profiles | Creation, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Biometrics, recovery and concurrent remote sessions |
+| Local profiles | Creation, master password change, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Server password updates, biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
 | Isolated V2 account | Two-step registration, fixed hint request, password login, synthetic device verification, code replacement, Authenticator, eight personal types, folder edits, full sync, revision polling, invalid snapshots, interrupted requests, session expiry, lock and sign-in | Email delivery, external providers, SSO, production MFA and enrollment, device keys, push and Desktop scheduling |
 | Test teams | Encrypted shared folders, multiple assignments, confirmed transfer, My items, ownership policy, vault filters and loss of access | Other members, invitations, delegated access, organization archives and other policies |
@@ -912,7 +940,9 @@ On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the offline X11 job
 to create, configure PIN unlock, lock, reopen with PIN, lock again and
 reopen the same file with its password in a second ELF process,
-then export, restore and switch between profiles.
+then export, restore, switch profiles and change the second test
+profile's master password. The driver checks that the PIN is gone and
+only the new password unlocks the saved note.
 The remote job tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It locks and
 signs in again to check both notes and the Send. It also imports a CSV

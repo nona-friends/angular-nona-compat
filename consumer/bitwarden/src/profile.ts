@@ -12,6 +12,7 @@ import { exportPersonal } from './protected-export.js';
 import { assertItemsFit } from './ui-limits.js';
 import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { validPin } from './pin-policy.js';
+import { printableEntry, validReplacement } from './native-text.js';
 
 // Session-only SDK envelope. Never add it to Stored, Contents or user settings.
 export interface SessionPin {
@@ -195,6 +196,26 @@ export class LocalProfile {
     const key = PureCrypto.decrypt_user_key_with_master_password(
       wrappedUserKey, password, this.alias + '@example.invalid', kdf);
     key.fill(0);
+  }
+
+  changePassword(current: string, next: string) {
+    const previous = this.previous;
+    if (this.disposed || !previous || !current || !printableEntry(current) ||
+        current === next || !validReplacement(next)) throw Error('Invalid local password change');
+    const { wrappedUserKey, kdf } = this.header;
+    const email = this.alias + '@example.invalid';
+    // Desktop's ordinary change-password dialog preserves the user key.
+    // Authenticate and rewrap it with the SDK. Leave the sealed data intact.
+    const key = PureCrypto.decrypt_user_key_with_master_password(wrappedUserKey, current, email, kdf);
+    let replacement: EncString;
+    try { replacement = PureCrypto.encrypt_user_key_with_master_password(key, next, email, kdf) as EncString; }
+    finally { key.fill(0); }
+    const record: Stored = JSON.parse(previous);
+    if (record.id !== this.header.id || record.wrappedUserKey !== wrappedUserKey) throw Error('Stale profile');
+    const serialized = JSON.stringify({ ...record, wrappedUserKey: replacement });
+    this.storage.write(this.alias, previous, serialized);
+    this.header = { ...this.header, wrappedUserKey: replacement };
+    this.previous = serialized;
   }
 
   async exportEncrypted(password: string, allowPartial = false) {

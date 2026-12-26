@@ -25,6 +25,12 @@ const modules = {
   'libs/common/src/platform/services/translation.service.ts': 'upstream/common/platform/services/translation.service.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.ts': 'upstream/export/export-desktop.component.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.html': 'upstream/export/export-desktop.component.html',
+  'apps/desktop/src/auth/password-management/change-password-dialog.component.ts':
+    'upstream/change-password/change-password-dialog.component.ts',
+  'apps/desktop/src/auth/password-management/change-password-dialog.component.html':
+    'upstream/change-password/change-password-dialog.component.html',
+  'libs/auth/src/angular/validators/compare-inputs.validator.ts': 'upstream/change-password/compare-inputs.validator.ts',
+  'libs/auth/src/angular/input-password/input-password.component.ts': 'upstream/change-password/input-password-flow.ts',
   'libs/tools/export-vault-ui/src/enums/encrypted-export-type.enum.ts': 'upstream/export/encrypted-export-type.enum.ts',
   'apps/desktop/src/app/layout/desktop-side-nav.component.html': 'upstream/layout/desktop-side-nav.component.html',
   'apps/desktop/src/app/layout/header/desktop-header.component.html': 'upstream/layout/header/desktop-header.component.html',
@@ -103,7 +109,7 @@ for (const file of ['layout/page.component.html', 'layout/page.component.ts', 'i
 if (formOnly) {
   for (const [path, dest] of Object.entries(modules)) {
     if (!['upstream/ui-common/', 'upstream/components/anon-layout/', 'upstream/new-device-verification/', 'upstream/export/',
-      'upstream/common/platform/abstractions/i18n.service.ts',
+      'upstream/change-password/', 'upstream/common/platform/abstractions/i18n.service.ts',
       'upstream/common/platform/abstractions/translation.service.ts'].some(prefix => dest.startsWith(prefix))) {
       delete modules[path]
     }
@@ -201,7 +207,7 @@ async function compile() {
     await mkdir(src)
     for (const file of ['tsconfig.json', 'ui-common.ts', 'auth-layout.ts', 'authenticator.ts',
       'authenticator.html', 'device-verification.ts', 'export-dialog.ts', 'export-form.ts', 'native-text.ts',
-      'dialog-controls.ts']) {
+      'dialog-controls.ts', 'change-form.ts', 'change-form.html', 'change-dialog.ts']) {
       const path = resolve(consumer, 'src', file)
       if (!(await lstat(path)).isFile()) throw Error('Expected a Desktop source file')
       await copyFile(path, resolve(src, file))
@@ -231,13 +237,22 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (target === 'upstream/change-password/input-password-flow.ts') {
+      const text = source.toString('utf8')
+      const start = text.indexOf('export enum InputPasswordFlow {')
+      const end = text.indexOf('interface InputPasswordForm {')
+      const flow = text.slice(start, end)
+      if (start < 0 || end <= start || !flow.trimEnd().endsWith('}') ||
+          flow.split('  ChangePassword,').length !== 2) throw Error('Review Desktop password flow')
+      source = '// Modified for Nona on 2026-12-26. Only the original flow enum is used.\n' + flow
+    }
     if (path.startsWith('apps/desktop/src/locales/')) {
       // Ship only the labels actually used by the native shell. The original
       // service parses these message objects without a filesystem or web loader.
       const keys = [
         'default', 'language', 'general', 'security', 'settings', 'clearSearch', 'searchVault', 'cancel',
         'vault', 'allItems', 'favorites', 'archiveNoun', 'trash', 'generator', 'folders', 'lockVault',
-        'myItemsV2', 'allVaultItems',
+        'myItemsV2', 'allVaultItems', 'changeMasterPassword',
         'yourVaultIsLockedV2', 'switchAccount', 'importData', 'syncNow', 'sharedFolders', 'unlockWithPin',
         'required', 'inputRequired', 'next', 'send', 'oneMinute', 'fiveMinutes', 'fifteenMinutes',
         'thirtyMinutes', 'oneHour', 'fourHours', 'custom', 'allVaults', 'myVault', 'sharedFolder',
