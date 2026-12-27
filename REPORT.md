@@ -55,6 +55,14 @@ and loopback SSH export and restore, then compiled the
 The executable SHA-256 is
 `2057737a666c0241d0e3408fc00c38abb975657a8a6c95cfa0a6398f94f3f51a`.
 The standalone transport, SDK and four-form GTK jobs also passed.
+[The sample X11 session](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/job/161107757687)
+used that executable, passed and exited with status 0.
+
+[The isolated server X11 session](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/job/161107757657)
+timed out waiting for the verification field 300 seconds after **Register
+and sign in**. The log did not establish whether registration succeeded.
+This run never reached device removal. The full-width action still needs
+native verification.
 
 [The offline X11 run](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/job/161107757664)
 timed out 300 seconds after clicking **Create profile**. It never confirmed

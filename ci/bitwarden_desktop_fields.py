@@ -1,6 +1,37 @@
 """Shared AT-SPI checks for the offline and loopback Desktop drivers."""
 
 
+class RegistrationProgress:
+    """Separate test registration from login and the GTK challenge view."""
+
+    # The first alias is deliberately abandoned before submitting a password.
+    stages = ("issued", "issued", "accepted", "prelogin", "device")
+
+    def __init__(self, timeout, report):
+        self.timeout = timeout
+        self.report = report
+        self.count = 0
+        self.accepted = None
+
+    def observe(self, events, elapsed):
+        events = tuple(events)
+        if events and events[-1] in ("expired", "rejected"):
+            raise AssertionError("Test server registration or login " + events[-1])
+        if len(events) < max(2, self.count) or events != self.stages[:len(events)]:
+            raise AssertionError("Unexpected test server registration stages")
+        if self.accepted is None:
+            if elapsed >= self.timeout:
+                raise AssertionError("No timely registration acceptance from test server")
+            if "accepted" in events:
+                self.accepted = elapsed
+        elif elapsed - self.accepted >= self.timeout:
+            raise AssertionError("No timely device challenge after registration")
+        for stage in events[max(2, self.count):]:
+            self.report(f"Test server {stage} observed at {elapsed:.1f}s")
+        self.count = len(events)
+        return self.count == len(self.stages)
+
+
 class ProfileCreation:
     """Observe the synthetic create operation, independently of widget readiness."""
 

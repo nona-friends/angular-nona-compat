@@ -85,7 +85,8 @@ if [[ $phase == remote ]]; then
   ports=()
   for environment in A B; do
     port_file=$(mktemp)
-    python3 -u /ci/bitwarden-desktop.server.py --authenticator --new-device > "$port_file" &
+    python3 -u /ci/bitwarden-desktop.server.py --authenticator --new-device \
+      --registration-log "/receipts/signup-$environment.log" > "$port_file" &
     fixture=$!
     fixtures+=("$fixture")
     timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"

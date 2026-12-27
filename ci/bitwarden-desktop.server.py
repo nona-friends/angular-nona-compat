@@ -683,8 +683,19 @@ class Fixture(HTTPServer):
     new_device = False
     _challenge = None
     _verification = None
+    registration_log = None
     # One in-process receipt. No mail transport, address, message or HTTP reader.
     _hint_delivered = False
+
+    def registration_event(self, event):
+        # Optional X11 receipt. Neither the request nor the response is logged.
+        if self.registration_log is None:
+            return
+        if event not in ("issued", "accepted", "expired", "rejected", "prelogin", "device"):
+            raise ValueError("Unknown fixture stage")
+        print(event, file=self.registration_log, flush=True)
+        if event in ("expired", "rejected", "device"):
+            self.registration_log = None
 
     def take_hint_delivery(self):
         delivered = self._hint_delivered
@@ -700,6 +711,7 @@ class Fixture(HTTPServer):
         pending = self._verification
         if pending and time.monotonic() >= pending[2]:
             self._verification = None
+            self.registration_event("expired")
 
     def resend_device_code(self, body, device):
         self.service_actions()
@@ -744,6 +756,7 @@ class Fixture(HTTPServer):
                 if has_factor or (pending and pending[:2] == binding and time.monotonic() < pending[2]):
                     return 400, INVALID_LOGIN
                 self._challenge = DeviceChallenge(*binding, time.monotonic() + CHALLENGE_SECONDS, *metadata)
+                self.registration_event("device")
                 return 400, {
                     "error": "invalid_grant", "ErrorModel": {"Message": "new device verification required"},
                     "DeviceVerified": False,
@@ -790,6 +803,7 @@ class Fixture(HTTPServer):
         # sending email. A second request replaces the single pending signup.
         value = secrets.token_urlsafe(32)
         self._verification = body["email"], value, time.monotonic() + VERIFICATION_SECONDS
+        self.registration_event("issued")
         return 200, value
 
     def finish_registration(self, body):
@@ -809,6 +823,7 @@ class Fixture(HTTPServer):
                 and secrets.compare_digest(pending[1], value))
         self._verification = None
         self.account = candidate
+        self.registration_event("accepted")
         return 200, {}
 
     def handle_error(self, request, client_address):
@@ -878,6 +893,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/identity/accounts/prelogin/password":
             if not account or self.body()["email"].strip().lower() != account["profile"]["email"]:
                 return 400, {}
+            self.server.registration_event("prelogin")
             return 200, {"kdfSettings": KDF, "salt": account["unlock"]["Salt"]}
         if method == "POST" and path == "/identity/connect/token":
             try:
@@ -1017,6 +1033,13 @@ class Handler(BaseHTTPRequestHandler):
             status, payload = self.route()
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             status, payload = 400, {}
+        if status >= 400 and self.command == "POST" and self.path in (
+            "/identity/accounts/register/send-verification-email", "/identity/accounts/register/finish",
+            "/identity/accounts/prelogin/password", "/identity/connect/token",
+        ):
+            # The expected device challenge uses HTTP 400. Its dedicated
+            # event already ended the trace before the reply reached here.
+            self.server.registration_event("rejected")
         self.reply(status, payload)
 
     do_GET = do_POST = do_PUT = do_DELETE = dispatch
@@ -1026,10 +1049,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--authenticator", action="store_true")
     parser.add_argument("--new-device", action="store_true")
+    parser.add_argument("--registration-log", type=argparse.FileType("w", encoding="ascii"))
     args = parser.parse_args()
     with Fixture(("127.0.0.1", 0), Handler) as server:
         server.authenticator = args.authenticator
         server.new_device = args.new_device
+        server.registration_log = args.registration_log
         print(server.server_port, flush=True)
         try:
             server.serve_forever()

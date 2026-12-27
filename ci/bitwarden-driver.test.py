@@ -4,7 +4,47 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from bitwarden_desktop_fields import FIXTURE_FIELDS, ProfileCreation, click_point, effective_sensitive, require_fixture_field
+from bitwarden_desktop_fields import (
+    FIXTURE_FIELDS, ProfileCreation, RegistrationProgress, click_point, effective_sensitive, require_fixture_field,
+)
+
+
+class RegistrationTest(unittest.TestCase):
+    def test_registration_and_device_are_distinct(self):
+        messages = []
+        monitor = RegistrationProgress(300, messages.append)
+        events = RegistrationProgress.stages
+        self.assertFalse(monitor.observe(events[:2], 0))
+        self.assertFalse(monitor.observe(events[:3], 280))
+        self.assertFalse(monitor.observe(events[:4], 285))
+        self.assertTrue(monitor.observe(events, 310))
+        self.assertEqual(messages, ["Test server accepted observed at 280.0s",
+                                    "Test server prelogin observed at 285.0s",
+                                    "Test server device observed at 310.0s"])
+
+    def test_late_acceptance_or_challenge_cannot_pass(self):
+        events = RegistrationProgress.stages
+        with self.assertRaisesRegex(AssertionError, "acceptance"):
+            RegistrationProgress(300, print).observe(events, 300)
+        monitor = RegistrationProgress(300, lambda line: None)
+        monitor.observe(events[:3], 10)
+        monitor.observe(events[:4], 290)
+        with self.assertRaisesRegex(AssertionError, "device challenge"):
+            monitor.observe(events, 310)
+
+    def test_reject_expiry_truncation_and_unexpected_data(self):
+        events = RegistrationProgress.stages
+        for invalid in ((), events[:1], events[:2] + ("expired",), events[:3] + ("rejected",),
+                        events[:3] + ("device",), events + ("private",)):
+            messages = []
+            with self.assertRaises(AssertionError) as error:
+                RegistrationProgress(300, messages.append).observe(invalid, 1)
+            self.assertFalse(messages)
+            self.assertNotIn("private", str(error.exception))
+        monitor = RegistrationProgress(300, lambda line: None)
+        monitor.observe(events[:3], 1)
+        with self.assertRaisesRegex(AssertionError, "stages"):
+            monitor.observe(events[:2], 2)
 
 
 class CreationTest(unittest.TestCase):

@@ -161,6 +161,32 @@ class HintTest(unittest.TestCase):
         self.post(VERIFY, verification(), 409)
         self.assertTrue(self.server._verification is None)
 
+    def test_signup_receipt_contains_only_stages(self):
+        self.assertIsNone(self.server.registration_log)
+        log = self.server.registration_log = StringIO()
+        self.post(VERIFY, verification())
+        self.register(masterPasswordHint=REMINDER)
+        self.assertTrue(log.getvalue() == "issued\nissued\naccepted\n")
+        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            connection.request("POST", "/identity/accounts/prelogin/password", json.dumps({"email": EMAIL}))
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+        finally:
+            connection.close()
+        self.assertTrue(log.getvalue() == "issued\nissued\naccepted\nprelogin\n")
+        with self.assertRaises(ValueError):
+            self.server.registration_event("unrecognized")
+        self.assertTrue(log.getvalue().endswith("prelogin\n"))
+
+    def test_rejected_signup_ends_receipt(self):
+        log = self.server.registration_log = StringIO()
+        self.post(VERIFY, verification())
+        self.post(REGISTER, {}, 400)
+        self.register()
+        self.assertTrue(log.getvalue() == "issued\nrejected\n")
+
     def test_no_verification_in_logs_or_retained_metadata(self):
         with StringIO() as log, redirect_stdout(log), redirect_stderr(log):
             value = self.post(VERIFY, verification())
@@ -184,6 +210,7 @@ class HintTest(unittest.TestCase):
         self.post(REGISTER, registration(other, emailVerificationToken=third))
 
     def test_expired_verification_and_retry(self):
+        log = self.server.registration_log = StringIO()
         before = time.monotonic()
         value = self.post(VERIFY, verification())
         self.assertTrue(before + 300 <= self.server._verification[2] <= time.monotonic() + 300)
@@ -192,6 +219,7 @@ class HintTest(unittest.TestCase):
         self.post(REGISTER, registration(emailVerificationToken=value), 400)
         self.assertTrue(self.server.account is None and self.server._verification is None)
         self.register()
+        self.assertTrue(log.getvalue() == "issued\nexpired\n")
 
     def test_one_time_receipt_and_indistinguishable_replies(self):
         expected = self.post(HINT, {"email": EMAIL})

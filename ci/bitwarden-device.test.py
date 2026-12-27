@@ -2,6 +2,7 @@
 
 import time
 import unittest
+from io import StringIO
 from pathlib import Path
 from runpy import run_path
 from urllib.parse import urlencode
@@ -60,6 +61,14 @@ class NewDeviceTest(unittest.TestCase):
         self.post(RESEND, self.resend, 400)
         self.assertTrue(account["token"] == reply["access_token"] and account["expires_at"] == deadline)
         self.assertEqual(account["revision_ms"], revision)
+
+    def test_registration_receipt_stops_at_the_first_device_challenge(self):
+        log = self.server.registration_log = StringIO()
+        self.start()
+        self.assertIsNone(self.server.registration_log)
+        self.reject({**self.first, "newDeviceOtp": "wrong"}, BAD_CODE)
+        self.start()
+        self.assertTrue(log.getvalue() == "device\n")
 
     def test_desktop_password_required_before_device(self):
         self.post(RESEND, self.resend, 400)

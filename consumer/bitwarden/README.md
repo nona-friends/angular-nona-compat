@@ -1076,6 +1076,20 @@ reopen the same file with its password in a second ELF process,
 then export, restore, switch profiles and change the second test
 profile's master password. The driver checks that the PIN is gone and
 only the new password unlocks the saved note.
+
+The remote X11 job distinguishes the selected server's registration receipt,
+the password prelogin step, the first device challenge and the visible GTK
+verification field. The loopback fixtures record only fixed stage names in
+`signup-A.log` and `signup-B.log`. Changing the registration alias discards
+the first request. The driver expects a second request on B and none on A.
+Rejection, expiry, missing or reordered stages fail the scenario.
+
+The test server enforces a 300-second registration ticket starting at issue
+and a 120-second device challenge. The driver allows up to 300 seconds from
+submission to observe acceptance and up to 300 seconds from acceptance to
+observe the challenge. Once issued, GTK has 50 seconds to present the field.
+No request is replayed. The remote suite still has 3,300 seconds in total.
+
 The remote job tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It checks the
 current device, locks and signs in again. It then checks cancellation

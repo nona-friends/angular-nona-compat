@@ -2,8 +2,11 @@
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pyatspi
+
+from bitwarden_desktop_fields import RegistrationProgress
 
 
 def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled):
@@ -232,8 +235,29 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
                for name, role in protected):
             raise AssertionError("Vault controls exposed before login completed")
 
-    def authenticate(*, enter):
-        find("Verification code", pyatspi.ROLE_PASSWORD_TEXT, timeout=timeout)
+    def register():
+        # Observe the isolated server while the native SDK can block GTK.
+        # The fixture itself enforces the original ticket and code lifetimes.
+        other = Path("/receipts/signup-A.log")
+        selected = Path("/receipts/signup-B.log")
+        progress = RegistrationProgress(timeout, print)
+
+        def events():
+            if other.read_text(encoding="ascii"):
+                raise AssertionError("Unexpected registration activity on the other server")
+            return selected.read_text(encoding="ascii").splitlines()
+
+        if tuple(events()) != progress.stages[:2]:
+            raise AssertionError("Expected two test registration requests before submit")
+        start = click("Register and sign in")
+
+        def challenge():
+            return progress.observe(events(), time.monotonic() - start)
+
+        wait_for("registration acceptance and device challenge", challenge, timeout * 2 + 1)
+
+    def authenticate(*, enter, prompt_timeout=timeout):
+        find("Verification code", pyatspi.ROLE_PASSWORD_TEXT, timeout=prompt_timeout)
         check_vault_hidden()
         if next(visible("Authenticator code", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False,
                         include_clipped=True), None) is not None:
@@ -511,8 +535,9 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     click_toggle("Add synthetic password hint")
     test_password("Test password")
     test_password("Confirm test password")
-    click("Register and sign in")
-    authenticate(enter=True)
+    register()
+    # The test server has already issued the challenge. Require GTK readiness.
+    authenticate(enter=True, prompt_timeout=50)
     print("Verified test server registration in GTK")
     check_devices(history=False)
 
