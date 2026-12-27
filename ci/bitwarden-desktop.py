@@ -82,8 +82,7 @@ def create_offline_profile():
     if marks.read_text():
         raise AssertionError("Unexpected profile creation before submit")
     start_cpu = cpu_seconds()
-    start = time.monotonic()
-    click("Create profile")
+    start = click("Create profile")
 
     def saved():
         return state.observe(marks.read_text().splitlines(), time.monotonic() - start, cpu_seconds() - start_cpu)
@@ -136,8 +135,10 @@ def click(name, role=pyatspi.ROLE_PUSH_BUTTON, *, fully_visible=False):
         raise
     if fully_visible:
         print("Verified complete action inside window", geometry)
+    submitted = time.monotonic()
     xdo("mousemove", "--window", window, *point, "click", 1)
     print("Clicked", name)
+    return submitted
 
 
 def wait_text(name, value):

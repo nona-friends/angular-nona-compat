@@ -37,7 +37,7 @@ async function launch() {
     console: {
       log(line) {
         if (line === 'closed') return
-        assert.ok(observeCreate && ['profile-init', 'profile-initialized', 'profile-saved'].includes(line))
+        assert.ok(observeCreate && ['profile-init', 'profile-initialized', 'profile-saved', 'profile-failed'].includes(line))
         trace.push(line)
       },
       error() { throw Error('Unexpected error log') },
@@ -108,6 +108,19 @@ async function runProfile() {
   await ui.enter('Confirm test password', secret)
   assert.equal(ui.find('button', 'Create profile').props.enabled, false)
   await ui.enter('Profile alias', alias, 'entry')
+  if (directory && process.argv[2] === '--history') {
+    const storage = ui.client.instance.storage
+    const read = storage.read
+    let attempts = 0
+    storage.read = () => { attempts++; throw Error('Synthetic profile read refusal') }
+    try { await ui.click('Create profile') }
+    finally { storage.read = read }
+    assert.equal(attempts, 1)
+    assert.deepEqual(ui.trace.splice(0), ['profile-failed'])
+    assert.ok(!ui.find('button', 'Lock vault') && storage.read(alias) === null)
+    await ui.enter('Test password', secret)
+    await ui.enter('Confirm test password', secret)
+  }
   await ui.click('Create profile')
   assert.ok(ui.find('button', 'Lock vault'), 'Failed to open the new SDK profile')
   console.log('PASS SDK local account created')

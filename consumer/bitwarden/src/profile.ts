@@ -116,12 +116,13 @@ export class LocalProfile {
   private constructor(readonly alias: string, private storage: ProfileStorage, private previous: string | null) {}
 
   static async open(storage: ProfileStorage, alias: string, credential: ProfileCredential, initial?: VaultData) {
-    if (!validAlias(alias) || !credential.value || (initial &&
-      (credential.method !== UnlockMethod.MasterPassword || credential.value.length < 12))) throw Error('Invalid test profile');
-    const previous = storage.read(alias);
-    if (initial ? previous !== null : previous === null) throw Error('Unexpected profile state');
-    const profile = new LocalProfile(alias, storage, previous);
+    let profile: LocalProfile | undefined;
     try {
+      if (!validAlias(alias) || !credential.value || (initial &&
+          (credential.method !== UnlockMethod.MasterPassword || credential.value.length < 12))) throw Error('Invalid test profile');
+      const previous = storage.read(alias);
+      if (initial ? previous !== null : previous === null) throw Error('Unexpected profile state');
+      profile = new LocalProfile(alias, storage, previous);
       const record: Stored | null = previous === null ? null : JSON.parse(previous);
       if (!record && !initial) throw Error('Missing profile');
       if (initial) profileStep('profile-init');
@@ -136,7 +137,7 @@ export class LocalProfile {
       return { profile, data };
     } catch (error) {
       if (initial) profileStep('profile-failed');
-      profile.dispose();
+      profile?.dispose();
       throw error;
     }
   }

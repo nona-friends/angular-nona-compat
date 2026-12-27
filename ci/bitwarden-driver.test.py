@@ -37,7 +37,7 @@ class CreationTest(unittest.TestCase):
                 monitor.observe(invalid, 300, 120 if len(invalid) == 1 else 170)
         with self.assertRaisesRegex(AssertionError, "stalled"):
             ProfileCreation(300, lambda line: None).observe(events, 311, 301)
-        for invalid in (["profile-saved"], ["profile-init", "profile-failed"], ["unsafe"]):
+        for invalid in (["profile-saved"], ["profile-failed"], ["profile-init", "profile-failed"], ["unsafe"]):
             with self.assertRaises(AssertionError):
                 ProfileCreation(300, lambda line: None).observe(invalid, 1, 0)
         monitor = ProfileCreation(300, lambda line: None)
