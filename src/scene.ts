@@ -209,9 +209,9 @@ function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
   const enabled = options.flatMap((option, index) => option.ownDisabled || option.ownHidden ? [] : [index]);
   const size = enabled.length > 256 ? 254 : 256;
   const page = record?.optionPage;
-  const start = page && page.selected === options[selected] && page.start < enabled.length && size === 254
-    ? page.start : Math.floor(Math.max(0, enabled.indexOf(selected)) / size) * size;
-  if (record && page && start !== page.start) record.optionPage = undefined;
+  const keepPage = page && page.selected === options[selected] && page.start < enabled.length && size === 254;
+  const start = keepPage ? page.start : Math.floor(Math.max(0, enabled.indexOf(selected)) / size) * size;
+  if (record && page && !keepPage) record.optionPage = undefined;
   const items = enabled.slice(start, start + size).map(index => {
     const option = options[index];
     const label = String(property(option, 'label') ?? text(option).trim());

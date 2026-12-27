@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: ['**']
-    paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
+    paths: ['ci/accept-desk.*','ci/build-external-desk.sh','ci/build-elf.sh','package.json','consumer-cli.mjs','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
   workflow_dispatch:
 permissions:
   contents: read

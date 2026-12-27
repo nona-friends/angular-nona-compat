@@ -153,6 +153,18 @@ for (const title of ['Первый', 'Второй']) {
   selector.events.get('change')({selectedId: '1'})
   await sandbox.consumer.applied()
   assert.equal(all('text')[1].props.text.trim(), 'Selected choice-1')
+  // Selecting a value on a manually opened page ends manual navigation,
+  // even when that value lives on the same page. Returning must reveal it.
+  selector.events.get('change')({selectedId: selector.props.items.at(-1).id})
+  await sandbox.consumer.applied()
+  assert.equal(selector.props.selectedId, null)
+  assert.equal(sandbox.consumer.instance.selected(), 'choice-1')
+  sandbox.consumer.instance.selected.set('choice-270')
+  await sandbox.consumer.applied()
+  assert.equal(selector.props.selectedId, '270')
+  sandbox.consumer.instance.selected.set('choice-1')
+  await sandbox.consumer.applied()
+  assert.equal(selector.props.selectedId, '1')
   sandbox.consumer.instance.choices.update(rows => [...rows].reverse())
   await sandbox.consumer.applied()
   assert.equal(all('dropdown')[0], selector)

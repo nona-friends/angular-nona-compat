@@ -1,12 +1,365 @@
-# angular-nona-compat
+# angular-nona-compat v0.2.0
 
-An experimental Angular renderer for [Nona](https://github.com/40oleg/nona).
-The target is Ubuntu 24.04 x86-64 with GTK 4.14 or later, using the published
-[Nona v0.38.0 SDK](https://github.com/40oleg/nona/releases/tag/v0.38.0).
+Build a standalone Angular application as a native Linux executable with
+[Nona v0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0)
+and GTK 4. Angular AOT compiles the TypeScript and templates. At runtime
+Angular owns the components, signals, dependency injection and change
+detection. A custom `RendererFactory2` and `Renderer2` update a logical
+tree and reuse native `nona:gui` widgets. The ELF runs without Node.js,
+Electron, Chromium, a WebView or a browser DOM.
 
-The first checkpoint builds a normal standalone Angular component with an
-external template, and exercises it through a logical tree. See [SPEC.md](SPEC.md)
-for the acceptance criteria and [REPORT.md](REPORT.md) for verified results.
+This preview targets Ubuntu 24.04 x86-64 with GTK 4.14+. To run the
+ticket desk without a build, see [System requirements](SYSTEM-REQUIREMENTS.md).
+For the exact scope of recorded runs, see the source checkout's
+[verification report](https://github.com/nona-friends/angular-nona-compat/blob/v0.2.0/REPORT.md).
+
+## Changes since v0.1.0
+
+- Import typed standalone controls directly. The example below needs
+  neither a marker directive in the application nor `CUSTOM_ELEMENTS_SCHEMA`.
+- Compile local libraries with `--workspace`, link partial Angular packages,
+  and opt into rejecting `@angular/platform-browser` with `--no-platform-browser`.
+- Use masked and multiline fields, checkboxes, single selects, form
+  submission, keyboard events, initial focus and a scrollable viewport.
+- Register removable window shortcuts and inject a write-only clipboard.
+  The [Taiga UI example](#taiga-ui-settings-preview) shows the narrower
+  integration available for third-party components.
+
+To upgrade a v0.1.0 project, install the new local archive, keep the
+matching compiler versions and rebuild from source. Remove marker
+directives or raw custom-element declarations only where the typed
+components now supply that behavior. A typed `n-input` contains an inner
+entry. Use its `value` model and `valueChange` output for edits.
+
+## Build a search window
+
+Use Node.js 22.22.3 and npm for the build. The archive contains the
+builder, renderer source and pinned compiler manifests. You can use a
+downloaded `angular-nona-compat-0.2.0.tgz` or create it with `npm pack`
+in this checkout. No registry publication is required.
+
+The following commands start in a fresh consumer directory containing
+the archive. Extract one matching manifest and lockfile before installing.
+Keep the updated `package-lock.json` and the archive together for `npm ci`.
+
+```sh
+tar -xzf angular-nona-compat-0.2.0.tgz --strip-components=3 \
+  package/matrix/18/package.json package/matrix/18/package-lock.json
+npm install ./angular-nona-compat-0.2.0.tgz
+mkdir src
+```
+
+For another major, replace `18` in both paths and in the build commands.
+For an existing application, merge the exact dependency versions into
+its manifest instead of extracting over existing files. The CLI checks
+the installed versions against the selected row.
+
+Save this entry as `src/main.ts`.
+
+```ts
+import { Component, computed, signal } from '@angular/core';
+import { NButton, NColumn, NInput, NRow, NText, openNative } from 'angular-nona-compat';
+
+declare const process: {
+  getBuiltinModule(name: 'nona:gui'): Parameters<typeof openNative>[0];
+};
+
+@Component({
+  selector: 'app-search',
+  standalone: true,
+  imports: [NColumn, NRow, NInput, NButton, NText],
+  templateUrl: './search.html',
+})
+class Search {
+  readonly query = signal('');
+  readonly rows = computed(() => ['Сервер', 'Генератор'].filter(name =>
+    name.toLowerCase().includes(this.query().trim().toLowerCase())));
+}
+
+void openNative(process.getBuiltinModule('nona:gui'), Search, 'app-search', {
+  title: 'Search', width: 560, height: 360, scroll: { minWidth: 420 },
+});
+```
+
+Save the template as `src/search.html`.
+
+```html
+<n-column [gap]="10" [padding]="16">
+  <n-row [gap]="8">
+    <n-input autofocus placeholder="Search" [(value)]="query" />
+    <n-button [disabled]="!query()" (click)="query.set('')">Clear</n-button>
+  </n-row>
+  @for (name of rows(); track name) {
+    <n-text>{{ name }}</n-text>
+  } @empty {
+    <n-text>No matches</n-text>
+  }
+</n-column>
+```
+
+Build a JavaScript bundle for inspection or compile directly to an ELF on
+Linux x64. The ELF command runs the bundling step itself. Run `./app`
+in a graphical session. Type `ген` to leave one row, then click Clear.
+
+```sh
+npx --no-install angular-nona-build 18 src main.ts bundle.js --no-platform-browser
+npx --no-install angular-nona-build 18 src main.ts app --no-platform-browser --elf
+./app
+```
+
+The entry calls Nona's built-in `nona:gui` module. Running this bundle
+with Node alone cannot open the native window. Before shipping an ELF,
+include the [required notices](SYSTEM-REQUIREMENTS.md#distribution).
+
+## Compiler and workspace options
+
+```text
+angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--compact] [--no-platform-browser] [--elf]
+```
+
+Run the CLI from the consumer project root. Give it a dedicated source
+directory, with the entry file directly inside it. The builder copies
+that directory into a temporary project, reserves `compat/` there and
+compiles all its TypeScript files with full AOT and `strictTemplates`.
+Keep symlinks, unrelated test sources and `node_modules` outside that
+directory. The Angular linker processes partial library declarations
+before esbuild bundles the emitted JavaScript.
+
+| Flag | Effect |
+| --- | --- |
+| `--workspace` | Read `compilerOptions.paths` and `baseUrl` from the source directory's `tsconfig.json`. Use Bundler resolution for ngc and map imports to emitted JavaScript for esbuild. |
+| `--compact` | Remove bundle whitespace while preserving identifier names and leaving syntax minification disabled. |
+| `--no-platform-browser` | Reject runtime imports of `@angular/platform-browser` and its subpaths, including imports in dependencies. |
+| `--elf` | Download and checksum the pinned Linux x64 SDK, compile the bundle and write an executable to the output path. |
+
+For example, to import `@app/data` from `src/lib/data.ts`, save the
+following as `src/tsconfig.json` and add `--workspace` to either command.
+
+```json
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": { "@app/*": ["lib/*"] }
+  }
+}
+```
+
+```sh
+npx --no-install angular-nona-build 18 src main.ts app --workspace --no-platform-browser --elf
+```
+
+Use relative targets within the source directory. The compat package
+name is reserved. Define the mappings directly in this file. The builder
+does not merge an Angular CLI workspace, inherited configs or arbitrary
+compiler settings. The selected matrix row supplies the remaining settings.
+
+The browser dependency check runs after TypeScript erases type-only
+imports. It also inspects resolved bundle inputs. A rejected dependency
+leaves the previous output untouched. All builds reject the Angular JIT
+compiler, `platform-browser-dynamic`, `platform-server` and Zone.js in
+the runtime bundle. An import check cannot detect every use of browser
+globals. Exercise the actual ELF before distributing an application.
+
+## Native components
+
+| Standalone import | Template | Inputs and events |
+| --- | --- | --- |
+| `NColumn`, `NRow` | `n-column`, `n-row` | Project children vertically or horizontally. Set `gap`, `padding` and `width`. |
+| `NText` | `n-text` | Project text. Set `width`, `height`, `padding`, `radius`, `fontSize`, `lineHeight`, `textAlign`, `color` and `background`. |
+| `NButton` | `n-button` | Project a caption. Use `disabled`, `autofocus` and `(click)`. |
+| `NInput` | `n-input` | Single-line string model with `[(value)]`, `placeholder`, `disabled`, `autofocus` and `focus()`. |
+
+Use `[value]="query()"` and `(valueChange)="query.set($event)"` for
+separate bindings. Programmatic writes do not echo a user edit. Nona
+0.38 has no inline placeholder. `NInput` shows the hint below an empty
+entry and uses it as the fallback accessible name.
+
+Use `[width]="172"` for a fixed sidebar and `width="fill"` for its
+resizable neighbor. `NativeWidth` accepts a number, `auto` or `fill`.
+Sizes are finite logical pixels from 0 through 1,048,576. Font size
+and line height must be positive. `NativeTextAlign` accepts `start`,
+`center` and `end`. Colors use `#RRGGBB` or `#RRGGBBAA`. Clearing a
+binding restores the default on the retained widget. Layout width
+defaults to `auto`. Text defaults to fill width, 32 pixels high, 16 pixel
+type and 19.2 pixel line height, aligned to the start, black on transparent
+with zero padding and radius.
+
+## Window, focus and updates
+
+`const view = await openNative(gui, component, hostName, options, providers)`
+opens one window. Match the host name to the component selector. The optional
+fifth argument accepts Angular providers or a function that receives
+the renderer and returns providers.
+
+- `await view.app.whenStable()` waits for Angular scheduling.
+  `await view.applied()` also waits for pending scene updates. Neither
+  reports frame presentation. Nona applies individual element updates
+  without an atomic transaction for the whole scene.
+- Track stable IDs in `@for` to retain widgets during reorders. Moving
+  an attached widget across containers can change focus or selection.
+- Add `autofocus` to focus the first enabled candidate in tree order
+  when the window opens or a group of controls mounts. A retained
+  widget will not take focus when moved, enabled or rebound. Call
+  `focus()` after `await view.applied()` to move focus explicitly.
+- `[hidden]` releases native widgets and their subscriptions while
+  keeping Angular instances and logical values. Showing the subtree
+  creates new widgets and reconsiders autofocus. Static `hidden` hides
+  even with the string value `"false"`. Use `null` to remove `[attr.hidden]`.
+  Hiding a field does not erase its contents.
+- Set `scroll: { minWidth: 720 }` to opt into a scrollable column.
+  Wheel input moves the viewport. Focus uses the last layout to reveal
+  the target. Replacing all direct children of the root resets scrolling.
+  Call `view.scrollToStart()` when changing pages inside a retained host.
+  Tab traversal into fully clipped controls is unverified.
+- Closing the window or calling `view.close()` tears down Angular, the
+  native scene and its window shortcuts. Use a single active application
+  per process. Teardown calls Angular's `destroyPlatform()`.
+
+## Forms and keyboard input
+
+Use semantic containers, text headings, labels and component hosts.
+Labels can wrap controls or use `for`. `aria-labelledby` resolves captions
+in ID order and excludes editable values. Text-only headings expose a
+native heading role. Disabling a `fieldset` disables descendants except
+the contents of its first direct `legend`.
+
+- Single-line `input` types `text`, `search`, `email`, `url`, `tel` and
+  `number` use native entries. Validate and parse their text in the
+  application. Use `type="password"` for masked input. Changing a
+  retained input's native kind throws. Use separate `@if` branches
+  even if a previous widget was hidden. Read-only single-line controls
+  are disabled. A `textarea` uses the native text view's editable flag.
+- For a checkbox bind `[checked]` and read `$any($event.target).checked`
+  on `(change)`. For text, listen to `(input)` for committed edits.
+- For a single `select` bind `[value]` or `[selectedIndex]` and read
+  `$any($event.target).value` on `(change)`. Use direct `option`
+  children, including those generated with `@for`. Hidden and disabled
+  choices are omitted without renumbering the logical indices. A selected
+  hidden option retains its value without a visible selection. Above 256
+  available options, pages contain up to 254 choices plus navigation.
+  Paging preserves selection and emits no form event. Labels allow 1,024
+  UTF-8 bytes without NUL, record or unit separators. Multiple selection
+  is unsupported.
+
+Use a unique form ID for a separate action bar.
+
+```html
+<form id="details" (submit)="save()">
+  <input aria-label="Name" [value]="name()" (input)="name.set($any($event.target).value)" />
+</form>
+<footer>
+  <button type="submit" form="details" [disabled]="!name()">Save</button>
+</footer>
+```
+
+The button's `form` attribute overrides its enclosing form. Set
+`[attr.form]` to `null` to restore ancestry. Empty, missing or duplicate
+target IDs cannot receive the submission. A click handler can call
+`preventDefault()`. Changing owners during a click cancels submission.
+Enter in an enclosed entry activates the first visible submitter in
+tree order. A disabled first choice blocks Enter. With one entry and
+no submitter, Enter submits the form directly.
+
+A connected `<form #form>` also accepts `form.requestSubmit()`.
+This dispatches one logical submit with a null submitter. Passing
+a submit button owned by the form sets `$event.submitter`. Another
+form's button is an error. Hidden or disabled buttons, hidden or
+detached forms and recursive calls on the same form are ignored.
+Programmatic submission does not click a button. The application owns
+validation, persistence and any network request. External editable
+inputs, browser form serialization and navigation are outside this API.
+
+Observe keys on focused controls with `(keydown.escape)` or
+`(keyup.control.k)`. Matching includes modifiers. Events travel through
+the logical tree after GTK handling, so they cannot cancel native
+editing. Printable password keystrokes stay private. For commands that
+must take precedence, register a window shortcut using a GDK key value
+and modifier mask. For Ctrl+F, call `view.addShortcut(102, 4, focusSearch)`.
+Keep the returned function and call it to unregister. Repeated removal
+is safe. Nona 0.38 accepts up to 32 registrations per window.
+
+## Clipboard
+
+Inject `NATIVE_CLIPBOARD` into a component opened by `openNative`.
+Use a user action to call the provider.
+
+```ts
+import { inject } from '@angular/core';
+import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
+
+// Inside the component
+private readonly clipboard = inject(NATIVE_CLIPBOARD);
+copyLabel(label: string) { this.clipboard.writeText(label); }
+```
+
+`NativeClipboard.writeText` delegates to that window's
+`writeClipboardText`. Calls before opening, during or after teardown,
+or on an unsupported window throw. The API accepts primitive strings
+up to 1,048,576 UTF-16 code units, including the empty string. NUL and
+unpaired surrogates are rejected. There is no read operation, automatic
+clearing or browser fallback. Other applications and clipboard managers
+can retain copied text after the window closes.
+
+## Runtime boundaries
+
+The build uses private Angular bootstrap APIs and a named native host.
+Use the [pinned compiler combinations](SYSTEM-REQUIREMENTS.md#build-tools).
+Angular 22 can emit DOM instructions for directive-free templates. Keep
+a matching component or directive in such templates. `NInput` includes
+a directive on its inner entry. The Angular 22 adapter supplies a frozen
+`{ head: null }` to Angular core for a style-host lookup.
+
+The renderer maintains logical nodes for labels, form ownership, event
+targets, focus and limited element traversal. `openNative` supplies
+`NodeFilter` constants if absent. It does not install browser globals
+such as `window` or `document`. The core example uses no `DOCUMENT`
+provider. Library consumers may explicitly provide the renderer's
+logical document. Class and style metadata do not implement a CSS
+engine. Unsupported native elements, input kinds and operations such
+as assigning `innerHTML` can throw. Arbitrary HTML, CSS layout, browser
+libraries, SSR, hydration, Router integration, animation and HMR are
+outside this preview.
+
+## Reproduce the checks
+
+The source checkout contains the examples, tests and workflows. Run
+these commands from its root. Substitute another pinned
+major and its exact Angular version together when repeating the probe.
+
+```sh
+npm ci --prefix matrix/18
+node build.mjs 18
+node out/18/probe.js
+bash ci/build-elf.sh 18
+sudo apt-get install debootstrap
+bash ci/run-clean.sh 18 18.2.14
+```
+
+The first execution uses Node. The clean Ubuntu check uses a network-isolated
+chroot for the compiled state and teardown probe. Its expected markers
+are `Angular 18.2.14 rendered 0, 2, 4` and
+`PASS 2/4 destroyed=1 listeners=0`. Neither execution tests a visible
+GTK window. See [the GTK workflow](.github/workflows/native.yml) for
+the separate counter and X11 input scenario.
+
+```sh
+node build.mjs 18 native
+node native.test.mjs 18
+node build.mjs 18 desk
+node desk.test.mjs 18
+node desk.test.mjs 18 scene
+npm run test:consumer -- 18
+bash ci/build-external-desk.sh bundle
+```
+
+The Node tests drive a logical tree and simulated native controls.
+The installed consumer exercises package installation, offline reinstall,
+template rebuilds and diagnostics. Omit `bundle` from the last command
+on Linux x64 to build the ticket desk ELF at `out/18/probe`. The
+consumer lockfile is retained at `out/receipts/consumer-lock.json`.
+The desk uses 250 synthetic tickets, supports filtering, sorting, paging,
+editing and undo, and discards data on exit. Press Ctrl+R to sort while
+editing a search query.
 
 ## Desktop vault consumer
 
@@ -25,329 +378,33 @@ Two instances can exchange a synthetic text Send through the same loopback
 service. The recipient uses the official SDK without signing into the vault.
 Use synthetic values only.
 
-For multi-library consumers, add `--workspace` to the build command.
-The CLI reads `compilerOptions.paths` and `baseUrl` from the source directory's
-`tsconfig.json`. Use relative paths within that directory. The CLI selects
-Bundler resolution for ngc and maps workspace imports to emitted JavaScript
-for esbuild. The remaining compiler options come from the pinned compat row.
-For large generated JavaScript inputs, `--compact` removes whitespace from
-the bundle without enabling identifier or syntax minification.
+## Taiga UI settings preview
 
-Pass `--no-platform-browser` to reject runtime imports of
-`@angular/platform-browser`, including subpaths and imports in dependencies.
-The check runs on the emitted JavaScript and the resolved bundle inputs.
-A rejected dependency leaves an existing output file unchanged.
-Type-only imports erased by TypeScript are outside this check. Test
-runtime behavior separately for libraries that access DOM globals.
-The Desktop consumer enables this option for every entry point.
+The separate [settings example](consumer/taiga) combines Angular 18.2.14
+and Taiga UI 4.76.0. It uses `TuiIslandDirective`, `TuiSwitch`,
+`TuiTextfield`, the native `select[tuiSelect]` picker, `TuiButton`,
+`TuiHint` and notifications from `TuiAlertService`. Angular reactive
+forms and the library own the state. GTK draws the controls. Hints and
+notifications appear inline. Positioned browser portals are unsupported.
 
-The renderer supports semantic containers, labels, headings, custom component
-hosts and submit events. A disabled `fieldset` disables the controls in it,
-except for its first direct legend. Captions referenced by `aria-labelledby`
-follow the ID order and exclude editable values. Text-only headings expose
-the native heading role. Use separate Angular branches to switch an entry
-between masked and visible states. Single-line readonly fields are disabled.
-Multiline fields use the native text view's editable flag.
-
-To write text from a user action, inject the clipboard provided by
-`openNative` into the component.
-
-```ts
-import { inject } from '@angular/core';
-import { NATIVE_CLIPBOARD } from 'angular-nona-compat';
-
-// Inside the component
-private readonly clipboard = inject(NATIVE_CLIPBOARD);
-copyLabel(label: string) { this.clipboard.writeText(label); }
-```
-
-Each provider delegates to its open Nona window. The system clipboard
-is shared with other applications. Writes before opening or during and
-after teardown throw, as does a missing `Window.writeClipboardText`.
-The API accepts primitive strings up to 1,048,576 UTF-16 code units,
-including the empty string. NUL and unpaired surrogates are rejected.
-There is no read operation, automatic clearing or browser fallback.
-Warn users before copying sensitive text. Clipboard managers can keep it
-after a window closes.
-
-To put a navigation column beside resizable content, use a fixed width
-for the first column and `fill` for the remaining space.
-
-```html
-<n-row width="fill" [gap]="16">
-  <n-column [width]="172" [padding]="6">
-    <button (click)="openSettings()">Settings</button>
-  </n-column>
-  <n-column width="fill">
-    <label for="filter">Search</label>
-    <input id="filter" type="search" />
-  </n-column>
-</n-row>
-```
-
-On `n-row` and `n-column`, the `width` property accepts a finite number
-from 0 through 1,048,576 logical pixels, `auto` or `fill`. Use `[width]="172"`
-for a numeric width in a typed template. The raw renderer also accepts a
-literal `width="172"`. CSS units and percentages are rejected.
-Set the binding to `null` or `undefined` to restore `auto` on the same
-widget. Ordinary HTML containers keep their existing layout behavior.
-
-For a tall form or a wide desktop view, opt in to Nona's scrollable column.
-Choose a minimum content width in logical pixels. The window can then be
-smaller than the form on either axis.
-
-```ts
-const view = await openNative(gui, App, 'my-app', {
-  title: 'Workspace', width: 800, height: 600, scroll: {minWidth: 720},
-});
-// In the application's page change handler
-view.scrollToStart();
-```
-
-Native wheel input moves the viewport. Focus requests use the last layout
-to bring the control into view. The scene reserves room for Nona's overlay
-tracks and retains the viewport across ordinary binding changes. Replacing
-every direct child of the root resets it. Call `scrollToStart()` when a
-page changes inside a retained component. GTK controls Tab traversal.
-Traversal into fully clipped controls still needs verification on GTK.
-This API requires Nona's element bounds, viewport and scrollTo support.
-
-Use `[hidden]="condition"` to remove a native subtree while retaining
-its Angular instances, bindings and logical form values. The scene releases
-the hidden widgets, focus and event subscriptions. It builds fresh widgets
-from current values when shown again. Global Angular listeners remain
-registered until unsubscription or component teardown. A static `hidden`
-attribute hides an element regardless of its string value. To show it
-using `[attr.hidden]`, bind `null`. Hiding a field does not clear its data.
-Use a separate template branch to change the type of a password field,
-even when the previous widget has already been removed by `[hidden]`.
-
-An Angular template can call `form.requestSubmit()` on a connected
-`<form #form (submit)="...">`. It dispatches a single logical submit
-event with a null submitter. Supplying a submit button from that form
-sets `$event.submitter`. Hidden or disabled buttons, hidden or detached forms and recursive
-submissions are ignored. There is no synthetic click, browser validation,
-navigation or network action. The application handles validation and
-persistence. The same dispatch path handles GTK activation and Enter.
-
-For a separate action bar, use a unique ID in the same native window.
-
-```html
-<form id="details" (submit)="save()">
-  <input aria-label="Name" [value]="name()" (input)="name.set($any($event.target).value)" />
-</form>
-<footer>
-  <button type="submit" form="details" [disabled]="!name()">Save</button>
-</footer>
-```
-
-A submit button's `form` attribute overrides its enclosing form. Bind
-`[attr.form]` to change the target or set it to `null` to restore ancestry.
-An empty, missing or ambiguous target cannot receive a submission.
-Click handlers can cancel activation with `preventDefault()`. Changing
-the owner during a click cancels that submission. Enter in an enclosed
-entry activates the first visible submitter in logical tree order. A
-disabled first choice blocks Enter. Hidden buttons cannot cause an
-implicit submission on their own. External editable inputs and browser
-form serialization are outside this support.
-
-For a single `select`, bind `[value]` or `[selectedIndex]` and read
-`$any($event.target).value` on `(change)`. Direct `option` children can
-come from `@for`. Disabled and hidden choices are omitted. The original
-indices are preserved. An explicitly selected hidden option retains its
-logical value without a visible selection. With more than 256 available
-choices the GTK dropdown shows up to 254 choices plus navigation entries.
-Changing pages preserves the selection without emitting form events.
-Multiple selection is unsupported. Option labels are limited to 1,024
-UTF-8 bytes and cannot contain NUL, record or unit separators.
-Run `npm run test:consumer -- 21` to exercise a 300-choice standalone
-component against a freshly installed package archive.
-
-Use `(keydown.escape)` or `(keyup.control.k)` to observe navigation and
-shortcut keys from focused controls. The event travels through the logical
-tree. Matching includes the modifier keys. Printable keystrokes in password
-widgets stay private. For ordinary entries and text views use `(input)`
-for text, including input method edits. GTK owns Tab traversal and activation.
-These delayed Angular events cannot cancel native editing. To consume a key
-before default handling use the window shortcut API, for example
-`app.addShortcut(102, 4, focusSearch)` for Ctrl+F. The returned function
-unregisters the shortcut. Calling it again is safe, including after the
-window closes. Closing also removes all remaining bindings. For a command
-that applies only to an open editor, register it in an Angular effect.
-
-```ts
-effect(onCleanup => {
-  if (editorOpen()) {
-    onCleanup(app.addShortcut(102, 4, focusSearch));
-  }
-}, { injector: app.app.injector });
-```
-
-Use GDK key values and modifier masks. Nona 0.38 accepts up to 32
-registrations per window. Releasing the binding when a view closes
-restores native handling of that key in other views.
-
-## Ticket workspace
-
-### Build from a consumer project
-
-Create a local package archive with `npm pack` in this checkout. For a fresh
-consumer, copy the archive and the selected `matrix/<major>/package.json`
-into a new directory. Install the archive and pinned compiler dependencies:
-
-```sh
-npm install ./angular-nona-compat-0.1.0.tgz
-npx --no-install angular-nona-build 18 src main.ts bundle.js
-# On Ubuntu 24.04 x64 with GTK 4:
-npx --no-install angular-nona-build 18 src main.ts app --elf
-./app
-```
-
-Keep the consumer's package-lock.json. The CLI verifies the installed
-versions against the matching matrix and uses the pinned Nona SDK checksum.
-When distributing an ELF, include Nona's [LICENSE](https://github.com/nona-friends/nona/blob/3a785121c27273241c9b92d2efe42c8dbde96958/LICENSE)
-and [THIRD_PARTY_NOTICES.md](https://github.com/nona-friends/nona/blob/3a785121c27273241c9b92d2efe42c8dbde96958/THIRD_PARTY_NOTICES.md)
-alongside the executable, plus the notices and sources required by the
-application and its dependencies.
-
-### Typed standalone controls
-
-Import the components used by each template. The compiler checks their
-bindings with `strictTemplates` and loads ordinary `templateUrl` files.
-This small consumer needs neither an application marker directive nor a
-custom schema. Save the entry as `src/main.ts`.
-
-```ts
-import { Component, computed, signal } from '@angular/core';
-import { NButton, NColumn, NInput, NRow, NText, openNative } from 'angular-nona-compat';
-
-declare const process: { getBuiltinModule(name: 'nona:gui'): any };
-
-@Component({
-  selector: 'app-search', standalone: true,
-  imports: [NColumn, NRow, NText, NInput, NButton],
-  templateUrl: './search.html',
-})
-class Search {
-  readonly query = signal('');
-  readonly rows = computed(() => ['Сервер', 'Генератор'].filter(name =>
-    name.toLowerCase().includes(this.query().trim().toLowerCase())));
-}
-
-void openNative(process.getBuiltinModule('nona:gui'), Search, 'app-search');
-```
-
-Save its template beside it as `src/search.html`.
-
-```html
-<n-column [gap]="10" [padding]="16">
-  <n-row [gap]="8">
-    <n-input placeholder="Поиск" [(value)]="query" />
-    <n-button [disabled]="!query()" (click)="query.set('')">Очистить</n-button>
-  </n-row>
-  @for (name of rows(); track name) {
-    <n-text>{{ name }}</n-text>
-  } @empty {
-    <n-text>Ничего не найдено</n-text>
-  }
-</n-column>
-```
-
-`NInput` has a string model. Use `[(value)]` with a writable signal or
-`[value]="query()"` and `(valueChange)="query.set($event)"`. A programmatic
-write updates the retained entry without emitting an edit. The entry
-exposes `focus()` and accepts `[disabled]`. Nona 0.38 lacks an inline
-placeholder property. The typed control displays the hint below an empty
-entry and uses it as the fallback accessible name. The hint never enters
-the editable value. Use a normal masked input for passwords.
-
-Add `autofocus` to an `NInput`, an `NButton` or a native form control
-to focus it when its widget first appears. The renderer picks the first
-enabled candidate in tree order once the new widgets belong to the
-window. A hidden subtree gets new widgets when it becomes visible.
-Moving a retained row, enabling a field or changing an existing binding
-leaves the user's focus alone. Call `focus()` after `await app.applied()`
-to move focus explicitly.
-
-`NText` takes native numeric inputs for width, height, padding, radius,
-font size (`fontSize`) and line spacing (`lineHeight`). Width also accepts
-`auto` and `fill`. Use `textAlign="center"`, `start` or `end` and provide
-`color` and `background` in `#RRGGBB` or `#RRGGBBAA` form. A cleared input
-restores that property on the same widget. Text defaults to fill width,
-32 pixels high, 16 pixel type, 19.2 pixel line height, start alignment,
-black on transparent and zero padding and radius.
-
-Run `npm run test:consumer -- 18` from this checkout to exercise package
-installation, offline reinstall, template rebuild and AOT diagnostics.
-
-Run `bash ci/build-external-desk.sh` to build the entire Angular ticket desk
-from an installed package archive in a separate consumer project on Linux.
-Use the `bundle` argument for an AOT JavaScript build without the Nona SDK.
-Its consumer lockfile is retained at `out/receipts/consumer-lock.json`.
-
-Run the standalone Angular application against the in-memory Renderer2.
-This exercises AOT, dependency injection, signals, tracked views, projection
-and editor inputs and outputs. The test drives rendered controls with 250
-synthetic records, search, pagination, sorting, validation, editing, undo
-and 100 editor cycles. Data lasts for the current session only.
-
-```sh
-npm ci --prefix matrix/18
-node build.mjs 18 desk
-node desk.test.mjs 18
-```
-
-Replace 18 in all three commands to test another pinned row. The desk
-bundle exports `openDesk` for logical tests and `openNativeDesk` for
-renderer-to-scene tests. The five pinned Angular majors have hosted small
-ELF and GTK counter receipts. The native medium desk and installed
-consumer ELF acceptance use Angular 18.2.14. See REPORT.md for the exact
-commits, workflow links, limitations and comparative responsiveness observations.
-
-The supported native elements include rows, columns, text, buttons and
-entries. The adapter uses normal Angular inputs, events and value bindings
-to control them. Tracked row reordering within the same container preserves
-native control identity. Moving an already-attached control between different
-containers is outside the supported preview. `ApplicationRef.whenStable()`
-observes Angular scheduling. `await native.applied()` additionally waits for
-the retained scene adapter's Element updates, but does not assert that a
-frame has been presented. Nona v0.38.0 applies individual Element updates;
-a single atomic transaction for the whole scene is unavailable.
-Use Ctrl+R in the desk to sort without leaving the active entry.
-
-## Reproduce the first checkpoint
-
-Use Node 22.22.3 for the build. Each matrix row pins Angular core, its matching
-AOT compiler, and TypeScript. Example for Angular 18 on Ubuntu 24.04:
-
-```sh
-npm ci --prefix matrix/18
-node build.mjs 18
-node out/18/probe.js
-bash ci/build-elf.sh 18
-sudo apt-get install debootstrap
-bash ci/run-clean.sh 18 18.2.14
-```
-
-The workflow runs the same probe for each major and records process results,
-bundle input list, ELF metadata, shared libraries and SHA-256 when available.
-
-## Native Taiga UI settings preview (issue #14)
-
-The external consumer in `consumer/taiga` uses Angular 18.2.14 and real Taiga UI 4.76.0 directives/components (`TuiIslandDirective`, `TuiSwitch`, `TuiTextfield`, the native `select[tuiSelect]` picker, `TuiButton`, `TuiHint`, and `TuiNotification` fed by `TuiAlertService`). The consumer builder runs Angular Linker over partial declarations before bundling. The application is still bootstrapped by the custom native Renderer2 and uses no browser engine or runtime JIT. `@angular/common` and tokens from platform-browser may be linked as library dependencies.
-
-This preview supplies a bounded logical document through DI, logical element metadata and event targets, native focus events, native dropdown selection and Angular reactive forms. Class/style metadata is retained; arbitrary CSS, browser layout and Taiga portal overlays are not implemented. The host uses GTK control appearance. The Museum migration selects Taiga 4's own native picker instead of the legacy portal dropdown. Taiga `TuiHint` hover and `TuiAlertService` notifications use their real library state and native inline presentation (not browser-positioned portals). Arbitrary positioned overlays and Windows/macOS GUI remain outside this increment.
-
-Build and exercise the installed consumer on Linux:
+This example explicitly provides `DOCUMENT` from `renderer.document`
+and allows library imports from `@angular/common` and
+`@angular/platform-browser`. Omit `--no-platform-browser` for this
+example. The custom renderer still owns the window. These specific
+components do not establish compatibility with the full library or
+other Angular versions.
 
 ```sh
 mkdir -p consumer/taiga/vendor
 npm pack --pack-destination consumer/taiga/vendor
 cd consumer/taiga
 npm install --legacy-peer-deps --ignore-scripts
-node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts bundle.js
+npx --no-install angular-nona-build 18 src probe.ts bundle.js
 node probe.mjs
-node node_modules/angular-nona-compat/consumer-cli.mjs 18 src probe.ts native --elf
+npx --no-install angular-nona-build 18 src probe.ts native --elf
+./native
 ```
 
-The separate pull request workflow runs the actual GTK binary and exercises its accessible controls using X11/Xvfb. The logical test also reopens the settings and checks the saved values.
+The logical probe reopens settings and checks saved values. The native
+executable exercises a separate path. See [the Taiga workflow](.github/workflows/taiga.yml)
+for its GTK input driver and [the specification](SPEC.md) for the package scope.

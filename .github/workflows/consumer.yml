@@ -24,6 +24,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.3
+      - if: matrix.major == 18
+        name: Verify release archive and reject mismatched evidence
+        run: node ci/assemble-release.test.mjs angular
       - if: matrix.major != 18
         run: npm run test:consumer -- ${{ matrix.major }}
       - if: matrix.major == 21

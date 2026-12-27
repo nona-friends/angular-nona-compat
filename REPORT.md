@@ -1,8 +1,54 @@
 # Verification
 
+## v0.2.0 release checks
+
+The release candidate reuses the five compiler rows below. The versioned
+package now includes the typed controls, workspace builder and the
+enhanced native renderer. The independent ticket workspace installed a
+fresh archive, repeated the install offline and compiled its Angular
+18.2.14 template on Windows with no platform-browser input. The package
+SHA-512 matched its lockfile. The separate Taiga 4.76.0 logical test
+linked 49 libraries, including platform-browser, and passed selection,
+save, reopening and cleanup. The tests used Node 22.22.3 for the build.
+
+The release validator checks all 27 package entries against the checkout,
+the tag version, the archive integrity recorded by each installed workspace
+and the hashes of the two accepted ELF files. Its corruption tests use
+synthetic receipts. They do not establish native execution.
+
+Use the published `test-report.json` and `build-manifest.json` to find the
+exact release commit and GitHub Actions run. That run must pass the AOT
+and GTK matrices for 18–22, both workspace sizes, the independent consumer
+and the Taiga UI job. `native-evidence.tar.gz` contains the workspace
+observations, external consumer results and the Angular 21 command probe
+logs. Native window tests use X11 under Xvfb. No Wayland run is claimed.
+
+The sections below record earlier development runs. Their results and
+hashes apply only to the revisions named in each section.
+
 ## Desktop vault on GTK
 
-### SSH keys and focus on entry
+### GTK results with the SDK on 2249d57
+
+[Run 52010735607](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607)
+built the [Desktop artifact with corresponding source](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607/artifacts/17947025273)
+and checked the same ELF on Ubuntu 24.04 with GTK 4.14.5 and X11 under Xvfb.
+The executable SHA-256 was
+`00a8f26645efe5030734502a83f747d3d8e44089dd84b40fdd04584444025d12`.
+The run failed in the remote suite.
+
+| GTK session | Result |
+| --- | --- |
+| [Sample](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607/job/160896059940) | Passed, including synthetic SSH request decisions and normal shutdown. |
+| [Offline](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607/job/160896059963) | Passed, including timeout validation, two profiles, reopening and normal shutdown. |
+| [Isolated servers](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607/job/160896059981) | Verified team and shared folder creation, a team note and two sign-in challenges. The driver found the enabled removal action after refresh but timed out looking for its clickable centre. Later actions remain unverified. |
+
+The earlier [Desktop job on 284c9b0](https://github.com/nona-friends/angular-nona-compat/actions/runs/51993398402/job/160757935580)
+built and started ELF `5cfff0636fbdcc06e99010ab2138f5c34d95eb51b76bc4e449a255f34836695d`.
+It failed while checking that an invalid timeout disabled Save.
+The later offline pass used the revised sensitivity check.
+
+### Earlier checks for SSH keys and focus on entry
 
 On Windows the installed Angular 21.2.27 consumer compiled both Desktop
 entry points with six linked libraries and no runtime platform-browser.
@@ -906,7 +952,7 @@ compiler-cli at 22.3.4, while the official GitHub latest-release page showed
 Every successful row printed its Angular version, `rendered 0, 2, 4` and
 `PASS 2/4 destroyed=1 listeners=0`. The fixture uses Angular's scheduled
 change detection and `ApplicationRef.whenStable()` after each event.
-The first checkpoint's bundle input audit disallows platform-browser, Angular Common, Angular
+The bundle input audit disallows platform-browser, Angular Common, Angular
 Compiler (JIT) and Zone.js. The probe checks that window and document globals
 are absent. Bootstrap uses Angular's private core entry point and root injector
 scope, with an ErrorHandler and the native renderer factory.
