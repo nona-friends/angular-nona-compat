@@ -252,13 +252,17 @@ Use a unique form ID for a separate action bar.
 </footer>
 ```
 
-The button's `form` attribute overrides its enclosing form. Set
+The `form` attribute on a native text or password input or submit button
+overrides its enclosing form. For instance, an input outside the form can
+use `<input type="search" form="details" aria-label="Search">`. Set
 `[attr.form]` to `null` to restore ancestry. Empty, missing or duplicate
 target IDs cannot receive the submission. A click handler can call
 `preventDefault()`. Changing owners during a click cancels submission.
-Enter in an enclosed entry activates the first visible submitter in
-tree order. A disabled first choice blocks Enter. With one entry and
-no submitter, Enter submits the form directly.
+
+Enter activates the first visible submitter for the entry's form in tree
+order. A disabled first choice blocks Enter. With one visible entry and
+no submitter, Enter submits the form directly. The count includes external
+entries and excludes fields assigned to another form.
 
 A connected `<form #form>` also accepts `form.requestSubmit()`.
 This dispatches one logical submit with a null submitter. Passing

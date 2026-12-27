@@ -1,4 +1,4 @@
-import { fieldType, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
+import { fieldType, formOwner, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
 const trackSize = 10; // Nona 0.38 scrollBars() paints inside the viewport.
@@ -320,10 +320,11 @@ export class Scene {
   private activateEntry(node: TreeNode) {
     if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected ||
         node.hiddenInTree || node.disabled || node.readOnly) return;
-    const form = node.closest('form');
-    if (!form || form.ownerDocument !== this.renderer.document || form.disabled) return;
-    // Only forms with an id can have external submitters. Walk in tree order
-    // once, checking uniqueness only for the chosen button in activateButton.
+    const form = formOwner(node);
+    if (!form || form.hiddenInTree || form.disabled) return;
+    // Forms with an id can own both fields and submitters outside their
+    // subtree. Count fields in the same pass as the default button search.
+    // Resolve explicit ids only for the initiating entry and chosen button.
     const id = form.id;
     let fields = 0, hasSubmitter = false;
     const visit = (parent: TreeNode, inside: boolean, hidden: boolean): TreeNode | null => {
@@ -331,17 +332,17 @@ export class Scene {
         if (child.kind !== 'element' || child.ownerDocument !== this.renderer.document) continue;
         const local = child.name === 'form' ? child === form : inside;
         const invisible = hidden || child.ownHidden;
-        if (isSubmitter(child)) {
-          const target = child.getAttribute('form');
-          if (target === null ? local : id && target === id) {
-            hasSubmitter = true;
-            // A hidden button yields to the next visible one. A disabled
-            // default button blocks Enter, including the single-field fallback.
-            if (!invisible) return child;
-          }
+        const target = child.getAttribute('form');
+        const belongs = target === null ? local : !!id && target === id;
+        if (belongs && isSubmitter(child)) {
+          hasSubmitter = true;
+          // A hidden button yields to the next visible one. A disabled
+          // default button blocks Enter, including the single-field fallback.
+          if (!invisible) return child;
         }
-        if (local && !invisible) {
-          const kind = this.live.get(child)?.kind;
+        if (belongs && !invisible && (child.name === 'input' || child.name === 'n-input')) {
+          // A form field can join the logical tree before its first GTK frame.
+          const kind = controlKind(child);
           if (kind === 'entry' || kind === 'password') fields++;
         }
         const found = visit(child, local, invisible);

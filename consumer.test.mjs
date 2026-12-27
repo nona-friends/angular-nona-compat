@@ -502,6 +502,7 @@ declare const testGui: Parameters<typeof openNative>[0];
 class FooterProbe {
   readonly disabled = signal(true);
   readonly owner = signal<string | null>('export-form');
+  readonly entryOwner = signal<string | null>(null);
   readonly events: Event[] = [];
   cancel = false;
   beforeSubmit(event: Event) { if (this.cancel) event.preventDefault(); }
@@ -513,8 +514,9 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
     <input type="text" aria-label="Export name" />
   </form>
   <form id="other-form" (submit)="events.push($event)" (click)="events.push($event)">
-    <input type="text" aria-label="Other name" />
+    <input type="text" aria-label="Other name" [attr.form]="entryOwner()" />
   </form>
+  <input type="search" aria-label="External name" [attr.form]="entryOwner()" />
   <footer (click)="events.push($event)">
     <button id="save" type="submit" form="export-form" [disabled]="disabled()"
       (click)="beforeSubmit($event)">Export</button>
@@ -523,8 +525,8 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
   run(process.execPath, [cli[0], major, 'footer-probe', 'main.ts', 'footer.js', '--no-platform-browser'], directory)
   const {app, all, close} = await openProbe(await readFile(resolve(directory, 'footer.js'), 'utf8'))
   try {
-    const {events, disabled, owner} = app.instance
-    const [first, second] = all('entry')
+    const {events, disabled, owner, entryOwner} = app.instance
+    const [first, second, outside] = all('entry')
     const [save, alternate] = all('button')
     const expectEvents = (...expected) => {
       const trace = Array.from(events, e => e.type + ':' + e.target.id + (e.submitter ? ':' + e.submitter.id : ''))
@@ -557,6 +559,23 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
     await activate(save, 'click:save', 'submit:export-form:save')
     await activate(second, 'click:alternate', 'submit:other-form:alternate')
     await activate(alternate, 'click:alternate', 'submit:other-form:alternate')
+    await activate(outside)
+    entryOwner.set('export-form')
+    await app.applied()
+    await activate(second, 'click:save', 'submit:export-form:save')
+    await activate(outside, 'click:save', 'submit:export-form:save')
+    for (const invalid of ['', 'missing-form']) {
+      entryOwner.set(invalid)
+      await app.applied()
+      await activate(second)
+      await activate(outside)
+    }
+    entryOwner.set(null)
+    await app.applied()
+    assert.equal(all('entry')[1], second)
+    assert.equal(all('entry')[2], outside)
+    await activate(second, 'click:alternate', 'submit:other-form:alternate')
+    await activate(outside)
     app.instance.cancel = true
     await activate(first, 'click:save')
     await activate(save, 'click:save')
