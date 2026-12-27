@@ -4,7 +4,47 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from bitwarden_desktop_fields import FIXTURE_FIELDS, click_point, effective_sensitive, require_fixture_field
+from bitwarden_desktop_fields import FIXTURE_FIELDS, ProfileCreation, click_point, effective_sensitive, require_fixture_field
+
+
+class CreationTest(unittest.TestCase):
+    def test_only_persistence_is_ready(self):
+        events = ProfileCreation.stages
+        monitor = ProfileCreation(300, lambda line: None)
+        self.assertFalse(monitor.observe([], 0, 0))
+        self.assertFalse(monitor.observe(events[:1], 1, 0))
+        self.assertFalse(monitor.observe(events[:2], 130, 117))
+        self.assertTrue(monitor.observe(events, 132, 119))
+        self.assertFalse(monitor.extended)
+
+    def test_active_sdk_may_finish_once(self):
+        messages = []
+        monitor = ProfileCreation(300, messages.append)
+        events = ProfileCreation.stages
+        self.assertFalse(monitor.observe(events[:1], 240, 211))
+        self.assertFalse(monitor.observe(events[:1], 300, 260))
+        self.assertTrue(monitor.extended)
+        self.assertTrue(any("deadline" in line for line in messages))
+        self.assertFalse(monitor.observe(events[:2], 351, 299))
+        self.assertTrue(monitor.observe(events, 352, 300))
+
+    def test_missing_events_order_failure_stall_and_absolute_bound(self):
+        events = ProfileCreation.stages
+        for invalid in ([], events[:1], events[:2]):
+            monitor = ProfileCreation(300, lambda line: None)
+            monitor.observe(invalid, 240, 120)
+            with self.assertRaisesRegex(AssertionError, "stalled"):
+                monitor.observe(invalid, 300, 120 if len(invalid) == 1 else 170)
+        with self.assertRaisesRegex(AssertionError, "stalled"):
+            ProfileCreation(300, lambda line: None).observe(events, 311, 301)
+        for invalid in (["profile-saved"], ["profile-init", "profile-failed"], ["unsafe"]):
+            with self.assertRaises(AssertionError):
+                ProfileCreation(300, lambda line: None).observe(invalid, 1, 0)
+        monitor = ProfileCreation(300, lambda line: None)
+        monitor.observe(events[:1], 240, 190)
+        monitor.observe(events[:1], 300, 235)
+        with self.assertRaisesRegex(AssertionError, "hard deadline"):
+            monitor.observe(events, 600, 492)
 
 
 class DriverGeometryTest(unittest.TestCase):

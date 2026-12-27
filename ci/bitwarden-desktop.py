@@ -1,4 +1,6 @@
 """Exercise the visible GTK controls of the synthetic vault via X11 input."""
+import os
+from pathlib import Path
 import secrets
 import subprocess
 import sys
@@ -6,7 +8,7 @@ import time
 
 import pyatspi
 from gi.repository import GLib
-from bitwarden_desktop_fields import click_point, effective_sensitive, require_fixture_field
+from bitwarden_desktop_fields import ProfileCreation, click_point, effective_sensitive, require_fixture_field
 
 
 pid = int(sys.argv[1])
@@ -59,6 +61,37 @@ def find(name, role=pyatspi.ROLE_PUSH_BUTTON, *, sensitive=True, timeout=UI_TIME
         return matches[0] if len(matches) == 1 else None
 
     return wait_for(f"unique enabled control {name}", unique, timeout)
+
+
+def create_offline_profile():
+    # Each phase creates one synthetic account. Observe the fixed milestones
+    # while the ELF is busy instead of querying a blocked GTK thread via AT-SPI.
+    marks = Path(f"/receipts/profile-{phase}.log")
+    ticks = os.sysconf("SC_CLK_TCK")
+    state = ProfileCreation(SDK_TIMEOUT, print)
+
+    def cpu_seconds():
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            if fields[0] == "Z":
+                raise AssertionError("Desktop exited during profile creation")
+            return (int(fields[11]) + int(fields[12])) / ticks
+        except (FileNotFoundError, ProcessLookupError):
+            raise AssertionError("Desktop exited during profile creation") from None
+
+    if marks.read_text():
+        raise AssertionError("Unexpected profile creation before submit")
+    start_cpu = cpu_seconds()
+    start = time.monotonic()
+    click("Create profile")
+
+    def saved():
+        return state.observe(marks.read_text().splitlines(), time.monotonic() - start, cpu_seconds() - start_cpu)
+
+    wait_for("offline SDK initialization and persistence", saved, SDK_TIMEOUT * 2 + 1)
+    # A storage receipt alone cannot prove a working Angular or GTK view.
+    find("Lock vault", timeout=UI_TIMEOUT)
+    print("Verified enabled Lock vault after profile creation")
 
 
 def disabled(name, reason=None):
@@ -572,8 +605,7 @@ if phase == "reopen":
     paste("Profile alias", "otherfixture")
     test_password("Test password", second=True)
     test_password("Confirm test password", second=True)
-    click("Create profile")
-    find("Lock vault", timeout=SDK_TIMEOUT)
+    create_offline_profile()
     wait_text("Search vault", "")
     click("Switch account")
     find("OT", pyatspi.ROLE_LABEL, sensitive=False)
@@ -766,8 +798,7 @@ click("Create test profile")
 paste("Profile alias", "x11fixture")
 test_password("Test password")
 test_password("Confirm test password")
-click("Create profile")
-find("Lock vault", timeout=SDK_TIMEOUT)
+create_offline_profile()
 check_navigation()
 click("New item")
 wait_for("list navigation controls removed from item creation", lambda: all(

@@ -1054,6 +1054,21 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation, lock and saved login copy actions including a synthetic team code | GTK focus and shortcut verification, system-wide shortcuts |
 
+For the offline X11 scenario the test harness enables
+`NONA_BITWARDEN_TEST_PROFILE_TRACE=1` in the isolated fixture directory.
+Only four fixed profile creation markers are accepted. They distinguish SDK
+initialization, successful initialization, committed storage and failure.
+No account identifier, field contents, filenames or SDK error text are logged
+by this trace. After a save the driver must still observe an enabled
+**Lock vault** control through AT-SPI.
+
+At 300 seconds a missing save is recorded. Only a still-initializing SDK
+that used at least one CPU second during the last minute gets a single
+continuation, bounded by 600 seconds from submission. The overall offline
+suite still has 3,300 seconds, including startup and both application runs.
+A reported error, stalled process, missed storage deadline or incomplete
+GTK transition fails the check.
+
 On Linux the profile test also exercises actual files, symlink rejection and
 reopening in a fresh Angular instance. GTK acceptance requires the offline X11 job
 to create, configure PIN unlock, lock, reopen with PIN, lock again and

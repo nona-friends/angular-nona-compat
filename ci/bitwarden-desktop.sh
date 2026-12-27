@@ -96,7 +96,14 @@ if [[ $phase == remote ]]; then
   [[ ${ports[0]} != "${ports[1]}" ]]
   export NONA_BITWARDEN_TEST_PORT="${ports[0]}" NONA_BITWARDEN_TEST_ALT_PORT="${ports[1]}"
 fi
-# Keep only lifecycle markers. Never capture the GUI, raw application output or field contents.
+# The offline driver observes only fixed creation milestones. A separate
+# stream keeps the existing ready/closed assertion intact.
+unset NONA_BITWARDEN_TEST_PROFILE_TRACE
+if [[ $phase == create || $phase == reopen ]]; then
+  export NONA_BITWARDEN_TEST_PROFILE_TRACE=1
+  : >"/receipts/profile-$phase.log"
+fi
+# Never capture the GUI, raw application output or field contents.
 events_dir=$(mktemp -d)
 mkfifo "$events_dir/stream"
 events=/receipts/events-"$phase".log
@@ -104,6 +111,11 @@ events=/receipts/events-"$phase".log
 while IFS= read -r event; do
   case "$event" in
     ready|closed) printf '%s\n' "$event" ;;
+    profile-init|profile-initialized|profile-saved|profile-failed)
+      if [[ $phase == create || $phase == reopen ]]; then
+        printf '%s\n' "$event" >>"/receipts/profile-$phase.log"
+      fi
+      ;;
   esac
 done <"$events_dir/stream" >"$events" &
 filter=$!

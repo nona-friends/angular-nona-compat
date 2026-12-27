@@ -46,6 +46,24 @@ components. The connection test uses an in-process requester. External
 native messaging remains unimplemented. These changes require a fresh
 Desktop run before counting any new native result.
 
+### Installed v0.2.0 consumer on a53295d
+
+[The client build](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/job/161076081929)
+verified the published archive, passed the AOT scenarios including offline
+and loopback SSH export and restore, then compiled the
+[Desktop ELF with corresponding source](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/artifacts/17972369875).
+The executable SHA-256 is
+`2057737a666c0241d0e3408fc00c38abb975657a8a6c95cfa0a6398f94f3f51a`.
+The standalone transport, SDK and four-form GTK jobs also passed.
+
+[The offline X11 run](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/job/161107757664)
+timed out 300 seconds after clicking **Create profile**. It never confirmed
+an enabled **Lock vault** action. The log did not identify whether creation
+finished. Keep this failure distinct from the successful earlier run below.
+The next driver records fixed initialization and storage markers independently
+of GTK readiness and tests the deadline policy. See the
+[offline scenario](consumer/bitwarden/README.md#coverage).
+
 ### GTK results with the SDK on 2249d57
 
 [Run 52010735607](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607)

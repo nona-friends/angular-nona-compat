@@ -20,6 +20,8 @@ const file = directory + '/nona-bitwarden-test-v1-' + alias + '.enc'
 async function launch() {
   const { gui, all, close, shortcut, clipboard } = createTestGui()
   let inactivity
+  const trace = []
+  const observeCreate = !!directory && process.argv[2] === '--history'
   const context = {
     testGui: gui, WebAssembly: undefined, TextEncoder, TextDecoder,
     performance, crypto: { getRandomValues: array => globalThis.crypto.getRandomValues(array) },
@@ -32,8 +34,18 @@ async function launch() {
       if (handle && handle === inactivity) inactivity = undefined
       else clearTimeout(handle)
     },
-    console: { log(line) { assert.ok(line === 'closed') }, error() { throw Error('Unexpected error log') } },
-    process: { platform: process.platform, geteuid: process.geteuid, env: {NONA_BITWARDEN_TEST_DIR: directory},
+    console: {
+      log(line) {
+        if (line === 'closed') return
+        assert.ok(observeCreate && ['profile-init', 'profile-initialized', 'profile-saved'].includes(line))
+        trace.push(line)
+      },
+      error() { throw Error('Unexpected error log') },
+    },
+    process: { platform: process.platform, geteuid: process.geteuid, env: {
+        NONA_BITWARDEN_TEST_DIR: directory,
+        NONA_BITWARDEN_TEST_PROFILE_TRACE: observeCreate ? '1' : undefined,
+      },
       getBuiltinModule(name) { assert.equal(name, 'node:fs'); return process.getBuiltinModule(name) } },
   }
   runInNewContext(bundle, context)
@@ -82,7 +94,7 @@ async function launch() {
     await client.instance.settled()
     await client.applied()
   }
-  return { close, click, enter, find, all, unlock, locked, client, idle, verify, select, dispatch, shortcut, clipboard,
+  return { trace, close, click, enter, find, all, unlock, locked, client, idle, verify, select, dispatch, shortcut, clipboard,
     prepareBackup: context.prepareBackup, profileMenu: context.profileMenu }
 }
 
@@ -127,7 +139,10 @@ async function runProfile() {
     return
   }
   if (process.argv[2] === '--history') {
+    const expected = directory ? ['profile-init', 'profile-initialized', 'profile-saved'] : []
+    assert.deepEqual(ui.trace, expected)
     await exerciseGeneratorHistory(ui, alias, secret)
+    assert.deepEqual(ui.trace, expected)
     return
   }
   if (process.argv[2] === '--switcher') {

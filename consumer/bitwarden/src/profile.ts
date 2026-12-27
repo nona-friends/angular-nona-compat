@@ -15,6 +15,15 @@ import { UnlockMethod } from './upstream/unlock-method.enum.js';
 import { validPin } from './pin-policy.js';
 import { printableEntry, validReplacement } from './native-text.js';
 
+declare const process: { env?: { NONA_BITWARDEN_TEST_DIR?: string; NONA_BITWARDEN_TEST_PROFILE_TRACE?: string } };
+
+// Opt-in markers for the isolated GTK fixture. Do not pass user input, SDK
+// errors, identifiers, key data or storage paths to the diagnostic stream.
+function profileStep(step: 'profile-init' | 'profile-initialized' | 'profile-saved' | 'profile-failed') {
+  if (typeof process !== 'undefined' && process.env?.NONA_BITWARDEN_TEST_DIR &&
+      process.env?.NONA_BITWARDEN_TEST_PROFILE_TRACE === '1') console.log(step);
+}
+
 // Session-only SDK envelope. Never add it to Stored, Contents or user settings.
 export interface SessionPin {
   alias: string;
@@ -115,12 +124,18 @@ export class LocalProfile {
     try {
       const record: Stored | null = previous === null ? null : JSON.parse(previous);
       if (!record && !initial) throw Error('Missing profile');
+      if (initial) profileStep('profile-init');
       await profile.initialize(credential, record);
+      if (initial) profileStep('profile-initialized');
       const data = initial ?? await profile.read(record!.encrypted);
       assertItemsFit(data.items, data.folders);
-      if (initial) await profile.save(initial);
+      if (initial) {
+        await profile.save(initial);
+        profileStep('profile-saved');
+      }
       return { profile, data };
     } catch (error) {
+      if (initial) profileStep('profile-failed');
       profile.dispose();
       throw error;
     }
