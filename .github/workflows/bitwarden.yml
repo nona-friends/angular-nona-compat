@@ -173,6 +173,7 @@ jobs:
           NONA_COMPAT_ARCHIVE=out/bitwarden/angular-nona-compat-0.2.0.tgz npm run build:bitwarden -- out/upstream
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          npm run test:profiles -- --connection | tee out/bitwarden/receipts/connection.log
           npm run test:profiles -- --history | tee out/bitwarden/receipts/generator-history.log
           npm run test:profiles -- --ssh | tee out/bitwarden/receipts/ssh-profile.log
           npm run test:profiles -- --change-password | tee out/bitwarden/receipts/change-password.log

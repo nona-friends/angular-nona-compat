@@ -152,6 +152,7 @@
                   @if (server()) { <button (click)="screen.set('shared')">{{ label('sharedFolders') }}</button> }
                   @if (server()) { <button (click)="loadDevices()">{{ label('devices') }}</button> }
                   <button (click)="screen.set('settings')">{{ label('settings') }}</button>
+                  @if (!server()) { <button (click)="testConnection()">{{ label('Test connection') }}</button> }
                 </app-side-nav>
               </n-column>
             }
@@ -287,6 +288,14 @@
         @case ('generator') {
           <vault-generator (generated)="generated('password', $event)"
             (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
+        }
+        @case ('connection') {
+          @if (connectionPrompt(); as prompt) {
+            <p>{{ label('Local simulation only. No external app is connected.') }}</p>
+            @for (dialog of [prompt]; track dialog) {
+              <vault-connection-dialog [prompt]="dialog" />
+            }
+          }
         }
         @case ('ssh-request') {
           @if (sshPrompt(); as request) {

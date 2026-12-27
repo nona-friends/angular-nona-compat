@@ -1,5 +1,5 @@
 import {
-  Component, CUSTOM_ELEMENTS_SCHEMA, Directive, inject, input, NgModule, type Signal,
+  Component, CUSTOM_ELEMENTS_SCHEMA, Directive, ElementRef, inject, input, NgModule, Renderer2, type Signal,
 } from '@angular/core';
 import { NativeSubmit } from './device-verification.js';
 
@@ -7,7 +7,7 @@ import { NativeSubmit } from './device-verification.js';
 // screen so shortcuts, cancellation and destruction follow the vault lifecycle.
 export abstract class DialogRef {
   abstract readonly busy: Signal<boolean>;
-  abstract close(): void;
+  abstract close(result?: boolean): void;
 }
 
 @Component({
@@ -27,6 +27,20 @@ export class NativeDialog {
   readonly title = input('');
 }
 
+@Component({
+  selector: 'bit-simple-dialog',
+  standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  template: `
+    <n-column [gap]="12">
+      <h2><ng-content select="[bitDialogTitle]" /></h2>
+      <p><ng-content select="[bitDialogContent]" /></p>
+      <n-row [gap]="8"><ng-content select="[bitDialogFooter]" /></n-row>
+    </n-column>
+  `,
+})
+export class SimpleDialog {}
+
 @Directive({
   selector: 'button[bitDialogClose]',
   standalone: true,
@@ -34,8 +48,17 @@ export class NativeDialog {
 })
 export class CloseDialog {
   private readonly ref = inject(DialogRef);
+  private readonly renderer = inject(Renderer2);
+  private readonly element = inject(ElementRef);
+  readonly bitDialogClose = input<boolean | ''>('');
+
+  ngOnInit() {
+    // An explicit false is the safe action for a yes/no choice. An unbound
+    // close directive keeps the dialog's existing initial focus policy.
+    if (this.bitDialogClose() === false) this.renderer.setAttribute(this.element.nativeElement, 'autofocus', '');
+  }
   cancel() {
-    if (!this.ref.busy()) this.ref.close();
+    if (!this.ref.busy()) this.ref.close(this.bitDialogClose() === true);
   }
 }
 
@@ -51,7 +74,7 @@ export class DialogButton {
   readonly buttonType = input.required<'primary' | 'secondary'>();
 }
 
-@NgModule({ imports: [NativeDialog, CloseDialog], exports: [NativeDialog, CloseDialog] })
+@NgModule({ imports: [NativeDialog, SimpleDialog, CloseDialog], exports: [NativeDialog, SimpleDialog, CloseDialog] })
 export class DialogModule {}
 
 @NgModule({ imports: [DialogButton], exports: [DialogButton] })

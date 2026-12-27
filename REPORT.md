@@ -28,6 +28,24 @@ hashes apply only to the revisions named in each section.
 
 ## Desktop vault on GTK
 
+### Published package and Desktop checks
+
+[Release v0.2.0](https://github.com/nona-friends/angular-nona-compat/releases/tag/v0.2.0)
+passed [its tag workflow](https://github.com/nona-friends/angular-nona-compat/actions/runs/52088162476)
+on `e1230562974d2396e98dd84a5c266d8b42da487a`. The Desktop workflow checks
+the downloaded archive's SHA-256 before npm installation and then checks
+the lockfile integrity. The separate forms test still uses a source pack.
+Desktop has its own build and verification. The package release covers
+the shared library and its independent examples.
+
+The device action now occupies its own full-width row. The driver requires
+a visible click target after the list refresh. The generator history and
+connection confirmation have logical Angular tests and native X11 scenarios.
+The static coverage map now links partial equivalents for 39 of 47 Desktop
+components. The connection test uses an in-process requester. External
+native messaging remains unimplemented. These changes require a fresh
+Desktop run before counting any new native result.
+
 ### GTK results with the SDK on 2249d57
 
 [Run 52010735607](https://github.com/nona-friends/angular-nona-compat/actions/runs/52010735607)

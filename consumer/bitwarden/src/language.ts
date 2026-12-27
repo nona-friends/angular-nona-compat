@@ -36,6 +36,10 @@ const help = {
 // Local controls and instructions that differ from the web and Electron clients.
 const nativeLabels = new Map<string, string>([
   ['Appearance', 'Внешний вид'], ['All settings', 'Все настройки'], ['Search settings', 'Поиск в настройках'],
+  ['Test connection', 'Тест соединения'],
+  ['Local simulation only. No external app is connected.', 'Локальная проверка. Внешние приложения не подключены.'],
+  ['Test connection approved once.', 'Тестовое соединение одобрено один раз.'],
+  ['Test connection denied.', 'Тестовое соединение отклонено.'],
   ['Test SSH request', 'Тест SSH'], ['Test SSH request for', 'Тест SSH для'],
   ['Test request only. No SSH agent is connected.', 'Тестовый запрос. SSH-агент не подключён.'],
   ['Test request authorized. Nothing was signed.', 'Тестовый запрос разрешён. Подпись не создавалась.'],
@@ -90,8 +94,8 @@ export class DesktopLanguage {
     ...locales.map(value => ({ label: value + ' - ' + catalogs[value].localeNames.get(value), value })),
   ]);
 
-  t(id: Message) {
-    const value = catalogs[this.locale()].t(id);
+  t(id: Message, parameter?: string) {
+    const value = catalogs[this.locale()].t(id, parameter);
     if (!value) throw Error('Missing Desktop message ' + id);
     return value;
   }

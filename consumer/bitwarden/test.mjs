@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseUiLimits } from './ui-limits.test.mjs'
+import { exerciseConnection } from './connection.test.mjs'
 import { exerciseSessionHistory } from './generator-history.test.mjs'
 import { exerciseGeneratorAliases } from './generator-alias.test.mjs'
 import { exerciseCopy, exerciseCopyShortcuts } from './copy.test.mjs'
@@ -481,6 +482,7 @@ try {
   assert.ok(hasText('All items · 6 items'))
   assert.ok(heading('Vault') && buttons('Hide navigation').length === 1)
   assert.equal(all('password').length, 0)
+  await exerciseConnection({client, all, click, find, focused, dispatch, clipboard})
   await exerciseSessionHistory({client, click, find, hasText, context})
   await exerciseCopy({client, all, find, click, input, dispatch, clipboard})
   await exerciseCopyShortcuts({client, all, find, click, input, control, clipboard})

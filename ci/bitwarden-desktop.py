@@ -672,6 +672,24 @@ def check_ssh_request():
     print("Verified SSH generation, cancelled replacement and both test request decisions")
 
 
+def check_connection_dialog():
+    click("Test connection")
+    find("Nona fixture wants to connect to Bitwarden:", pyatspi.ROLE_HEADING, sensitive=False)
+    wait_for("focus on No", lambda: any(
+        button.getState().contains(pyatspi.STATE_FOCUSED)
+        for button in visible("No", pyatspi.ROLE_PUSH_BUTTON)
+    ))
+    xdo("key", "Escape")
+    find("Test connection denied.", pyatspi.ROLE_LABEL, sensitive=False)
+    click("Test connection")
+    click("No")
+    find("Test connection denied.", pyatspi.ROLE_LABEL, sensitive=False)
+    click("Test connection")
+    click("Yes")
+    find("Test connection approved once.", pyatspi.ROLE_LABEL, sensitive=False)
+    print("Verified the in-process Desktop connection prompt and both decisions")
+
+
 def check_generator_history():
     # Check role transitions and confirmation controls without reading the generated value.
     click("Generator history")
@@ -701,6 +719,7 @@ def sample_session():
     click("Start sample session")
     check_small_window_scroll()
     check_copy_actions()
+    check_connection_dialog()
     click("Mail")
     find("Password", pyatspi.ROLE_PASSWORD_TEXT)
     click("Generate password")

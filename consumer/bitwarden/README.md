@@ -34,6 +34,7 @@ npm run test:profiles -- --change-password
 npm run test:profiles -- --switcher
 npm run test:profiles -- --ssh
 npm run test:profiles -- --history
+npm run test:profiles -- --connection
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
@@ -768,6 +769,21 @@ SDK-encrypted payload. It is excluded from personal exports. The sample and
 isolated service use memory only, dropping the list at the end of the session.
 The generator makes no network requests. Use synthetic values only.
 
+### Connection verification
+
+In a sample session or offline profile, choose **Test connection**. The
+built-in requester is always **Nona fixture**. Angular creates the pinned
+Desktop `VerifyNativeMessagingDialogComponent` through its original `open`
+method, dialog data token and template. The native host uses an exclusive
+screen. The upstream translations interpolate the requester name in English
+and Russian. **No** receives focus. **Yes** answers just the current test
+request. Escape, lock, timeout, session end or closing the window deny it.
+
+No external process or extension participates. The client registers no
+native messaging host, sends no vault data and saves no trust decision.
+The test confirms the UI decision only. Peer authentication and actual
+native messaging remain open.
+
 ### SSH keys and the isolated approval dialog
 
 Choose **New item → SSH key**, enter a test name and press **Generate SSH key**.
@@ -1008,7 +1024,7 @@ route, missing component or ambiguous test link fails the inventory check.
 | --- | ---: | ---: |
 | Route entries | 41 | 38 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 38 | 9 |
+| Desktop components | 39 | 8 |
 | External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
@@ -1023,6 +1039,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
 | Device history | Original dialog, compact device list, current device lookup, refresh and removal of past test entries | Device trust, approvals, persistent identity, real session revocation |
+| Native messaging | Original connection prompt with a single in-process requester, English and Russian, cancellation and denial on lock | External host registration, peer authentication and messaging |
 | SSH | SDK generation and confirmed replacement, offline unlock and loopback sync, Desktop approval template in English and Russian | System agent, process and host identity, signatures, policy and remembered decisions |
 | Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field and local profile initials | Routed navigation, breadcrumbs, remote avatars and product tour |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |

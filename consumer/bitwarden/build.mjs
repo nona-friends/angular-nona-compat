@@ -31,6 +31,10 @@ const modules = {
   'libs/common/src/platform/services/translation.service.ts': 'upstream/common/platform/services/translation.service.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.ts': 'upstream/export/export-desktop.component.ts',
   'apps/desktop/src/app/tools/export/export-desktop.component.html': 'upstream/export/export-desktop.component.html',
+  'apps/desktop/src/app/components/verify-native-messaging-dialog.component.ts':
+    'upstream/messaging/verify-native-messaging-dialog.component.ts',
+  'apps/desktop/src/app/components/verify-native-messaging-dialog.component.html':
+    'upstream/messaging/verify-native-messaging-dialog.component.html',
   'apps/desktop/src/autofill/components/approve-ssh-request.ts': 'upstream/ssh/approve-ssh-request.ts',
   'apps/desktop/src/autofill/components/approve-ssh-request.html': 'upstream/ssh/approve-ssh-request.html',
   'apps/desktop/src/auth/device-management/device-management-dialog.component.ts':
@@ -411,6 +415,8 @@ async function compile() {
         'default', 'language', 'general', 'security', 'settings', 'clearSearch', 'searchVault', 'cancel',
         'vault', 'allItems', 'favorites', 'archiveNoun', 'trash', 'generator', 'folders', 'lockVault',
         'myItemsV2', 'allVaultItems', 'changeMasterPassword',
+        'yes', 'no', 'verifyNativeMessagingConnectionTitle', 'verifyNativeMessagingConnectionDesc',
+        'verifyNativeMessagingConnectionWarning',
         'sshkeyApprovalTitle', 'sshkeyApprovalMessageInfix', 'sshkeyApprovalMessageSuffix',
         'agentForwardingWarningTitle', 'agentForwardingWarningText', 'unknownApplication',
         'sshActionLogin', 'sshActionGitSign', 'sshActionSign', 'authorize', 'deny',
@@ -426,12 +432,17 @@ async function compile() {
       const catalog = JSON.parse(source)
       const labels = Object.fromEntries(keys.map(key => {
         const item = catalog[key]
+        if (key === 'verifyNativeMessagingConnectionTitle') {
+          if (item?.placeholders?.appid?.content !== '$1' || Object.keys(item.placeholders).length !== 1 ||
+              item.message.split('$APPID$').length !== 2) throw Error('Review Desktop connection title')
+          return [key, item]
+        }
         if (!item?.message || typeof item.message !== 'string' || item.placeholders) {
           throw Error('Review Desktop translation ' + key + ' in ' + path)
         }
         return [key, {message: item.message}]
       }))
-      source = '// Modified for Nona on 2026-12-26. Selected Desktop messages.\n' +
+      source = '// Modified for Nona on 2026-12-27. Selected Desktop messages.\n' +
         'export const labels = ' + JSON.stringify(labels, null, 2) + ' as const;\n'
     }
     if (!formOnly && path.endsWith('/translation.service.ts')) {

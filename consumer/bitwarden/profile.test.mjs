@@ -99,6 +99,33 @@ async function runProfile() {
   await ui.click('Create profile')
   assert.ok(ui.find('button', 'Lock vault'), 'Failed to open the new SDK profile')
   console.log('PASS SDK local account created')
+  if (process.argv[2] === '--connection') {
+    const vault = ui.client.instance
+    await ui.click('Test connection')
+    const rejected = vault.connectionPrompt()
+    await ui.click('Lock vault')
+    ui.locked()
+    rejected.respond(true)
+    assert.equal(await rejected.request.result, false)
+    await ui.unlock(secret)
+    await ui.click('Test connection')
+    const expired = vault.connectionPrompt()
+    await ui.idle()
+    ui.locked()
+    assert.equal(await expired.request.result, false)
+    assert.ok(!vault.connectionPrompt())
+    await ui.unlock(secret)
+    const decision = vault.testConnection()
+    await ui.client.applied()
+    const prompt = vault.connectionPrompt()
+    ui.close()
+    prompt.respond(true)
+    assert.equal(await decision, false)
+    assert.ok(!vault.connectionPrompt() && ui.client.app.destroyed)
+    assert.equal(ui.clipboard.length, 0)
+    console.log('PASS connection dismissed on lock, timeout and window close')
+    return
+  }
   if (process.argv[2] === '--history') {
     await exerciseGeneratorHistory(ui, alias, secret)
     return
@@ -568,6 +595,6 @@ async function runProfile() {
 try {
   await runProfile()
 } finally {
-  ui.close()
+  if (!ui.client.app.destroyed) ui.close()
   if (directory) rmSync(directory, {recursive: true, force: true})
 }

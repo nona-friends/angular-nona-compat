@@ -254,7 +254,13 @@ function scenarioMap() {
         server('PASS original and restored SSH key after V2 batch import and new sign-in')],
       [gtk('def check_ssh_request():')]),
     'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
-    'desktop.messaging': missing('Verify a native messaging connection.'),
+    'desktop.messaging': partial(
+      'Instantiate the original Desktop connection dialog. Resolve one in-process test request on explicit Yes or No.',
+      'External messaging hosts, peer identity, browser integration and persistent trust.',
+      [source('connection.ts', 'export function inProcessRequest('), vault('  testConnection():')],
+      [link('consumer/bitwarden/connection.test.mjs', 'export async function exerciseConnection('),
+        profile('PASS connection dismissed on lock, timeout and window close')],
+      [gtk('def check_connection_dialog():')]),
     'desktop.navigation': partial(
       'Project local and server actions into the pinned side navigation and header. Preserve list state on collapse.',
       'No Router, tour, linked icons, breadcrumbs, or navigation from active editors.',
