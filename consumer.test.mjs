@@ -41,6 +41,7 @@ class App {
   concealed = signal(false);
   expanded = signal(false);
   controls = signal(false);
+  submissions = signal(0);
   styled = signal(true);
   disabled = signal(false);
   query = signal('');
@@ -103,11 +104,14 @@ for (const title of ['Первый', 'Второй']) {
     } @else {
       <n-column [width]="styled() ? 'fill' : 'auto'" [gap]="6" [padding]="8">
         <n-row [width]="styled() ? 360 : 'fill'" [gap]="4" [padding]="2">
-          <n-input autofocus [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
+          <n-input autofocus form="query-form" [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
             (keydown.f8)="styled.set(!styled())"></n-input>
           <n-input [value]="query()" (valueChange)="edit($event)" placeholder="Копия" [disabled]="disabled()"></n-input>
         </n-row>
-        <n-text>{{ styled() ? 'Styled' : 'Plain' }} · edits {{ edits.length }}</n-text>
+        <form id="query-form" (submit)="submissions.set(submissions() + 1)">
+          <n-text>{{ styled() ? 'Styled' : 'Plain' }} · edits {{ edits.length }}</n-text>
+          @if (submissions()) { <n-text>Query submitted {{ submissions() }}</n-text> }
+        </form>
         <n-text [width]="styled() ? 240 : null" [height]="styled() ? 48 : null"
           [padding]="styled() ? 4 : null" [radius]="styled() ? 6 : null"
           [color]="styled() ? '#123456' : null" [background]="styled() ? '#abcdef' : null"
@@ -254,6 +258,12 @@ for (const title of ['Первый', 'Второй']) {
   const change = mirror.events.get('input')
   const activate = style.events.get('activate')
   assert.ok(focused() === input, 'NInput receives focus when its screen opens')
+  mirror.events.get('activate')({})
+  input.events.get('activate')({})
+  await applied()
+  assert.equal(instance.submissions(), 1)
+  assert.ok(all('text').some(node => node.props.text === 'Query submitted 1'))
+  assert.ok(focused() === input && !input.disposed)
   edit({text: 'Генератор'})
   await applied()
   assert.equal(instance.query(), 'Генератор')
@@ -502,6 +512,7 @@ declare const testGui: Parameters<typeof openNative>[0];
 class FooterProbe {
   readonly disabled = signal(true);
   readonly owner = signal<string | null>('export-form');
+  readonly entryOwner = signal<string | null>(null);
   readonly events: Event[] = [];
   cancel = false;
   beforeSubmit(event: Event) { if (this.cancel) event.preventDefault(); }
@@ -513,8 +524,9 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
     <input type="text" aria-label="Export name" />
   </form>
   <form id="other-form" (submit)="events.push($event)" (click)="events.push($event)">
-    <input type="text" aria-label="Other name" />
+    <input type="text" aria-label="Other name" [attr.form]="entryOwner()" />
   </form>
+  <input type="search" aria-label="External name" [attr.form]="entryOwner()" />
   <footer (click)="events.push($event)">
     <button id="save" type="submit" form="export-form" [disabled]="disabled()"
       (click)="beforeSubmit($event)">Export</button>
@@ -523,8 +535,8 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
   run(process.execPath, [cli[0], major, 'footer-probe', 'main.ts', 'footer.js', '--no-platform-browser'], directory)
   const {app, all, close} = await openProbe(await readFile(resolve(directory, 'footer.js'), 'utf8'))
   try {
-    const {events, disabled, owner} = app.instance
-    const [first, second] = all('entry')
+    const {events, disabled, owner, entryOwner} = app.instance
+    const [first, second, outside] = all('entry')
     const [save, alternate] = all('button')
     const expectEvents = (...expected) => {
       const trace = Array.from(events, e => e.type + ':' + e.target.id + (e.submitter ? ':' + e.submitter.id : ''))
@@ -557,6 +569,23 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
     await activate(save, 'click:save', 'submit:export-form:save')
     await activate(second, 'click:alternate', 'submit:other-form:alternate')
     await activate(alternate, 'click:alternate', 'submit:other-form:alternate')
+    await activate(outside)
+    entryOwner.set('export-form')
+    await app.applied()
+    await activate(second, 'click:save', 'submit:export-form:save')
+    await activate(outside, 'click:save', 'submit:export-form:save')
+    for (const invalid of ['', 'missing-form']) {
+      entryOwner.set(invalid)
+      await app.applied()
+      await activate(second)
+      await activate(outside)
+    }
+    entryOwner.set(null)
+    await app.applied()
+    assert.equal(all('entry')[1], second)
+    assert.equal(all('entry')[2], outside)
+    await activate(second, 'click:alternate', 'submit:other-form:alternate')
+    await activate(outside)
     app.instance.cancel = true
     await activate(first, 'click:save')
     await activate(save, 'click:save')

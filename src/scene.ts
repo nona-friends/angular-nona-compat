@@ -1,4 +1,4 @@
-import { fieldType, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
+import { fieldType, formOwner, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
 const trackSize = 10; // Nona 0.38 scrollBars() paints inside the viewport.
@@ -129,6 +129,11 @@ function isInline(node: TreeNode): boolean {
 function typedField(node: TreeNode) {
   return node.name === 'n-input' && node.attributes.get('data-nona-field') === 'text';
 }
+// A typed NInput owns the field attributes. Only its inner GTK entry
+// receives native activation. Resolve both through the same host.
+function entryHost(node: TreeNode): TreeNode {
+  return node.name === 'input' && node.parent && typedField(node.parent) ? node.parent : node;
+}
 function controlKind(node: TreeNode): string {
   if (node.kind === 'text') return 'text';
   if (typedField(node)) return 'column';
@@ -179,8 +184,9 @@ function collectLabels(node: TreeNode, labels: Labels) {
 function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
   // The typed n-input owns the label association, the inner entry owns
   // focus. Its empty-state hint is never part of the editable value.
-  if (node.name === 'input' && node.parent && typedField(node.parent)) {
-    return accessibleName(node.parent, labels, String(property(node, 'placeholder') ?? fallback));
+  const host = entryHost(node);
+  if (host !== node) {
+    return accessibleName(host, labels, String(property(node, 'placeholder') ?? fallback));
   }
   const references = property(node, 'aria-labelledby');
   if (references) {
@@ -320,29 +326,35 @@ export class Scene {
   private activateEntry(node: TreeNode) {
     if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected ||
         node.hiddenInTree || node.disabled || node.readOnly) return;
-    const form = node.closest('form');
-    if (!form || form.ownerDocument !== this.renderer.document || form.disabled) return;
-    // Only forms with an id can have external submitters. Walk in tree order
-    // once, checking uniqueness only for the chosen button in activateButton.
+    const entry = entryHost(node);
+    const form = formOwner(entry);
+    if (!form || form.hiddenInTree || form.disabled) return;
+    // Forms with an id can own both fields and submitters outside their
+    // subtree. Count fields in the same pass as the default button search.
+    // Explicit references to this id all share one result. An entry using
+    // ancestry can still submit when an ambiguous external field has no owner.
     const id = form.id;
+    let uniqueOwner: boolean | undefined = entry.getAttribute('form') === null ? undefined : true;
     let fields = 0, hasSubmitter = false;
     const visit = (parent: TreeNode, inside: boolean, hidden: boolean): TreeNode | null => {
       for (const child of parent.children) {
         if (child.kind !== 'element' || child.ownerDocument !== this.renderer.document) continue;
         const local = child.name === 'form' ? child === form : inside;
         const invisible = hidden || child.ownHidden;
-        if (isSubmitter(child)) {
-          const target = child.getAttribute('form');
-          if (target === null ? local : id && target === id) {
-            hasSubmitter = true;
-            // A hidden button yields to the next visible one. A disabled
-            // default button blocks Enter, including the single-field fallback.
-            if (!invisible) return child;
-          }
+        const control = entryHost(child);
+        const target = control.getAttribute('form');
+        const belongs = target === null ? local : !!id && target === id;
+        if (belongs && isSubmitter(child)) {
+          hasSubmitter = true;
+          // A hidden button yields to the next visible one. A disabled
+          // default button blocks Enter, including the single-field fallback.
+          if (!invisible) return child;
         }
-        if (local && !invisible) {
-          const kind = this.live.get(child)?.kind;
-          if (kind === 'entry' || kind === 'password') fields++;
+        if (belongs && !invisible && (child.name === 'input' || child.name === 'n-input')) {
+          // A form field can join the logical tree before its first GTK frame.
+          const kind = controlKind(child);
+          if ((kind === 'entry' || kind === 'password') &&
+              (target === null || (uniqueOwner ??= formOwner(control) === form))) fields++;
         }
         const found = visit(child, local, invisible);
         if (found) return found;

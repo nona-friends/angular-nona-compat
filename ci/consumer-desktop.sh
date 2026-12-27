@@ -210,6 +210,11 @@ find("Копия", pyatspi.ROLE_LABEL)
 visible_pair()
 assert value_of(field) == value_of(mirror) == "" and edit_count() == edits
 print("PASS installed typed controls, Cyrillic, preserved selection and no programmatic echo")
+click(field)
+keys("Return")
+find("Query submitted 1", pyatspi.ROLE_LABEL)
+assert value_of(field) == "" and edit_count() == edits
+print("PASS Return from an external NInput submitted its owner exactly once")
 subprocess.run(["xdotool","key","alt+F4"],check=True)
 print("PASS installed consumer ELF, GTK selection, hidden restore, native wheel and return to start")
 PY
