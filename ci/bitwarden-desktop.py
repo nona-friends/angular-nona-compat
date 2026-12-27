@@ -723,6 +723,31 @@ def check_connection_dialog():
     print("Verified the in-process Desktop connection prompt and both decisions")
 
 
+def check_passkey_dialogs():
+    click("Test passkeys")
+    click("App sign-in")
+    find("Log in with passkey", pyatspi.ROLE_HEADING, sensitive=False)
+    find("No passkeys found for this application.", pyatspi.ROLE_LABEL, sensitive=False)
+    wait_for("focus on passkey dismissal", lambda: any(
+        button.getState().contains(pyatspi.STATE_FOCUSED)
+        for button in visible("Close", pyatspi.ROLE_PUSH_BUTTON)
+    ))
+    xdo("key", "Escape")
+    click("App registration")
+    find("Save passkey", pyatspi.ROLE_HEADING, sensitive=False)
+    find("A passkey already exists for this application.", pyatspi.ROLE_LABEL, sensitive=False)
+    click("× Close")
+    for button, title in (("Vault sign-in", "Log in with passkey"), ("Vault registration", "Save passkey")):
+        click(button)
+        find(title, pyatspi.ROLE_HEADING, sensitive=False)
+        find("Passkeys for vault.example.invalid can't be saved or used in Bitwarden.",
+             pyatspi.ROLE_LABEL, sensitive=False)
+        click("Close")
+    click("Back to vault")
+    find("Search vault", pyatspi.ROLE_TEXT)
+    print("Verified sample passkey warnings, Escape and both dismissal buttons")
+
+
 def check_generator_history():
     # Check role transitions and confirmation controls without reading the generated value.
     click("Generator history")
@@ -753,6 +778,7 @@ def sample_session():
     check_small_window_scroll()
     check_copy_actions()
     check_connection_dialog()
+    check_passkey_dialogs()
     click("Mail")
     find("Password", pyatspi.ROLE_PASSWORD_TEXT)
     click("Generate password")

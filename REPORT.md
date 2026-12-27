@@ -41,10 +41,12 @@ the shared library and its independent examples.
 The device action now occupies its own full-width row. The driver requires
 a visible click target after the list refresh. The generator history and
 connection confirmation have logical Angular tests and native X11 scenarios.
-The static coverage map now links partial equivalents for 39 of 47 Desktop
-components. The connection test uses an in-process requester. External
-native messaging remains unimplemented. These changes require a fresh
-Desktop run before counting any new native result.
+The static coverage map links partial equivalents for 44 of 47 Desktop
+components and 44 of 79 route entries. This includes the header, layout and
+three passkey warning views for fixed sample requests. Passkey creation
+and assertion remain missing. The connection test uses an in-process
+requester. External native messaging remains unimplemented. These changes
+require a fresh Desktop run before counting any new native result.
 
 ### Installed v0.2.0 consumer on a53295d
 

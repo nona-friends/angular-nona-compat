@@ -37,6 +37,7 @@ export async function openDesktop(gui: DesktopGui) {
       view.displayedLink();
       view.receivedSend();
       view.copyRequest();
+      view.passkeyPrompt();
       app.scrollToStart();
     }, { injector: app.app.injector });
     // These accelerators consume native keystrokes. Release them during

@@ -126,6 +126,10 @@ async function runProfile() {
   console.log('PASS SDK local account created')
   if (process.argv[2] === '--connection') {
     const vault = ui.client.instance
+    vault.openPasskeyExamples()
+    assert.equal(vault.screen(), 'list')
+    assert.ok(!ui.find('button', 'Test passkeys'))
+    assert.equal(vault.testPasskey('missing'), undefined)
     await ui.click('Test connection')
     const rejected = vault.connectionPrompt()
     await ui.click('Lock vault')

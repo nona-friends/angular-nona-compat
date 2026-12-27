@@ -36,6 +36,10 @@ const help = {
 // Local controls and instructions that differ from the web and Electron clients.
 const nativeLabels = new Map<string, string>([
   ['Appearance', 'Внешний вид'], ['All settings', 'Все настройки'], ['Search settings', 'Поиск в настройках'],
+  ['Test passkeys', 'Тест passkey'], ['Back to vault', 'К хранилищу'],
+  ['App sign-in', 'Вход в приложение'], ['App registration', 'Для приложения'],
+  ['Vault sign-in', 'Вход в хранилище'], ['Vault registration', 'Для хранилища'],
+  ['Sample requests only. No authenticator is connected.', 'Тестовые запросы. Аутентификатор не подключён.'],
   ['Test connection', 'Тест соединения'],
   ['Local simulation only. No external app is connected.', 'Локальная проверка. Внешние приложения не подключены.'],
   ['Test connection approved once.', 'Тестовое соединение одобрено один раз.'],

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { nativePasskeySource, passkeyViews } from './passkey-adapter.mjs'
 import { adaptViews } from './sdk/memory.mjs'
 
 const revision = '6fdd01bf2bdcee11012e77942ebdff66062b3296'
@@ -73,6 +74,12 @@ const modules = {
   'libs/ui/common/src/di/safe-injection-token.ts': 'upstream/ui-common/safe-injection-token.ts',
   'libs/ui/common/src/i18n.pipe.ts': 'upstream/ui-common/i18n.pipe.ts',
   'libs/common/src/auth/models/request/password-hint.request.ts': 'upstream/common/password-hint.request.ts',
+}
+for (const name of passkeyViews) {
+  for (const extension of ['ts', 'html']) {
+    const file = 'fido2-' + name + '.component.' + extension
+    modules['apps/desktop/src/autofill/modal/credentials/' + file] = 'upstream/passkeys/' + file
+  }
 }
 for (const file of ['device-management.component.ts', 'device-management-item-group.component.ts',
   'device-management-item-group.component.html', 'utils/device-sort.utils.ts',
@@ -294,6 +301,9 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (target.startsWith('upstream/passkeys/') && target.endsWith('.ts')) {
+      source = nativePasskeySource(target, source.toString('utf8'))
+    }
     if (target === 'upstream/generator/generated-credential.ts') {
       // Resolve the two type-only references against the pinned serialiser
       // and algorithm metadata. Keep construction and JSON conversion intact.
@@ -417,6 +427,9 @@ async function compile() {
         'myItemsV2', 'allVaultItems', 'changeMasterPassword',
         'yes', 'no', 'verifyNativeMessagingConnectionTitle', 'verifyNativeMessagingConnectionDesc',
         'verifyNativeMessagingConnectionWarning',
+        'appLogoLabel', 'passkeyLogin2', 'noPasskeysFoundForThisApplication', 'savePasskey',
+        'passkeyAlreadyExists', 'applicationDoesNotSupportDuplicates', 'passkeyNotAllowedForBitwardenVault',
+        'passkeyNotAllowedForBitwardenVaultDesc',
         'sshkeyApprovalTitle', 'sshkeyApprovalMessageInfix', 'sshkeyApprovalMessageSuffix',
         'agentForwardingWarningTitle', 'agentForwardingWarningText', 'unknownApplication',
         'sshActionLogin', 'sshActionGitSign', 'sshActionSign', 'authorize', 'deny',
@@ -432,6 +445,11 @@ async function compile() {
       const catalog = JSON.parse(source)
       const labels = Object.fromEntries(keys.map(key => {
         const item = catalog[key]
+        if (key === 'passkeyNotAllowedForBitwardenVault') {
+          if (item?.placeholders?.domain?.content !== '$1' || Object.keys(item.placeholders).length !== 1 ||
+              item.message.split('$DOMAIN$').length !== 2) throw Error('Review Desktop passkey warning')
+          return [key, item]
+        }
         if (key === 'verifyNativeMessagingConnectionTitle') {
           if (item?.placeholders?.appid?.content !== '$1' || Object.keys(item.placeholders).length !== 1 ||
               item.message.split('$APPID$').length !== 2) throw Error('Review Desktop connection title')

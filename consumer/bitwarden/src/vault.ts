@@ -35,6 +35,8 @@ import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
 import { GeneratorHistory } from './generator-history.js';
 import { GeneratorComponent } from './generator.js';
+import { PasskeyDialog } from './passkey-dialog.js';
+import { PasskeyRequest, type PasskeyExample } from './passkey-request.js';
 import { ConnectionDialog, inProcessRequest, type ConnectionPrompt } from './connection.js';
 import { SshApprovalComponent, type SshPrompt } from './ssh-approval.js';
 import { cancelRequests, selectTestOrigin, testOrigin, testOrigins } from '@bitwarden/sdk-internal/nona-http.js';
@@ -64,7 +66,7 @@ import { assertItemsFit, validFolderName } from './ui-limits.js';
 
 type Screen = 'start' | 'signup' | 'account' | 'hint' | 'expired' | 'list' | 'create' | 'edit' | 'settings' | 'folders' | 'confirm' |
   'bulk' | 'verify' | 'export' | 'import' | 'generator' | 'send' | 'receive' | 'shared' | 'membership' | 'pin-setup' |
-  'authenticator' | 'device' | 'devices' | 'copy' | 'change-password' | 'ssh-request' | 'connection';
+  'authenticator' | 'device' | 'devices' | 'copy' | 'change-password' | 'ssh-request' | 'connection' | 'passkeys';
 type Scope = 'All items' | 'Favorites' | 'Archive' | 'Trash';
 const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5, confirmTrash: true };
 
@@ -79,7 +81,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
     SharedFoldersComponent, PinGate, PasswordHintGate, AuthenticationTimeout, RegistrationStart, AuthenticatorComponent,
     NewDeviceVerificationComponent, DesktopHeaderComponent, DesktopSideNavComponent, NativeNavLogo,
     AuthLayoutComponent, CopyButtons, NgTemplateOutlet, VaultExport, VaultChangePassword, EnvironmentSelectorComponent,
-    VaultDevices, SshApprovalComponent, ConnectionDialog],
+    VaultDevices, SshApprovalComponent, ConnectionDialog, PasskeyDialog],
   templateUrl: './vault.html',
 })
 export class VaultDesktop {
@@ -200,6 +202,26 @@ export class VaultDesktop {
   private readonly clipboard = inject(NATIVE_CLIPBOARD);
   private clipboardAllowed = false;
   readonly quickCopy = signal(false);
+  readonly passkeyPrompt = signal<PasskeyRequest | null>(null);
+
+  openPasskeyExamples() {
+    if (this.destroyed || this.screen() !== 'list' || this.profile || this.alias() || this.server() ||
+        this.busy() || this.switchMenu()) return;
+    this.clearTask();
+    this.screen.set('passkeys');
+  }
+
+  testPasskey(example: PasskeyExample) {
+    if (this.destroyed || this.screen() !== 'passkeys' || this.profile || this.alias() || this.server() ||
+        this.busy() || this.switchMenu() || this.passkeyPrompt() ||
+        !['missing', 'duplicate', 'vault-login', 'vault-save'].includes(example)) return;
+    const request = new PasskeyRequest(example, current => {
+      if (this.passkeyPrompt() === current) this.passkeyPrompt.set(null);
+    });
+    this.passkeyPrompt.set(request);
+    return request.result;
+  }
+
   readonly connectionPrompt = signal<ConnectionPrompt | null>(null);
 
   testConnection(): Promise<boolean> {
@@ -1148,6 +1170,7 @@ export class VaultDesktop {
   }
 
   private clearTask() {
+    this.passkeyPrompt()?.cancel();
     this.cancelConnection();
     this.clearSsh();
     this.devices.set([]);
@@ -1417,6 +1440,10 @@ export class VaultDesktop {
         break;
       case 'hint': case 'expired': this.returnToLogin(); break;
       case 'list': this.search(''); break;
+      case 'passkeys':
+        if (this.passkeyPrompt()) this.passkeyPrompt()?.cancel();
+        else this.back();
+        break;
       case 'connection': this.connectionPrompt()?.respond(false); break;
       case 'ssh-request': this.sshPrompt()?.respond(false); break;
       case 'change-password': this.closePasswordChange(false); break;

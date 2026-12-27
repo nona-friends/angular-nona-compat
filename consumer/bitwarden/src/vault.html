@@ -153,6 +153,9 @@
                   @if (server()) { <button (click)="loadDevices()">{{ label('devices') }}</button> }
                   <button (click)="screen.set('settings')">{{ label('settings') }}</button>
                   @if (!server()) { <button (click)="testConnection()">{{ label('Test connection') }}</button> }
+                  @if (!alias() && !server()) {
+                    <button type="button" (click)="openPasskeyExamples()">{{ label('Test passkeys') }}</button>
+                  }
                 </app-side-nav>
               </n-column>
             }
@@ -288,6 +291,30 @@
         @case ('generator') {
           <vault-generator (generated)="generated('password', $event)"
             (usernameGenerated)="generated('username', $event)" (cancelled)="back()" />
+        }
+        @case ('passkeys') {
+          <p>{{ label('Sample requests only. No authenticator is connected.') }}</p>
+          @if (passkeyPrompt(); as request) {
+            @for (dialog of [request]; track dialog) {
+              <vault-passkey-dialog [request]="dialog" />
+            }
+          } @else {
+            <h2>{{ label('Test passkeys') }}</h2>
+            <n-row [gap]="8">
+              <button type="button" (click)="testPasskey('missing')">{{ label('App sign-in') }}</button>
+              <span>new.example.invalid</span>
+            </n-row>
+            <n-row [gap]="8">
+              <button type="button" (click)="testPasskey('duplicate')">{{ label('App registration') }}</button>
+              <span>app.example.invalid</span>
+            </n-row>
+            <n-row [gap]="8">
+              <button type="button" (click)="testPasskey('vault-login')">{{ label('Vault sign-in') }}</button>
+              <button type="button" (click)="testPasskey('vault-save')">{{ label('Vault registration') }}</button>
+              <span>vault.example.invalid</span>
+            </n-row>
+            <button type="button" (click)="back()">{{ label('Back to vault') }}</button>
+          }
         }
         @case ('connection') {
           @if (connectionPrompt(); as prompt) {

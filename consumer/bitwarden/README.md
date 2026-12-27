@@ -769,6 +769,24 @@ SDK-encrypted payload. It is excluded from personal exports. The sample and
 isolated service use memory only, dropping the list at the end of the session.
 The generator makes no network requests. Use synthetic values only.
 
+### Passkey warnings in the sample vault
+
+Choose **Start sample session** and **Test passkeys**. **App sign-in** opens
+the missing credential message. **App registration** opens the duplicate
+warning. **Vault sign-in** and **Vault registration** use the restricted
+domain warning with different headings. The three responses use the original
+Desktop templates, header, page layout, English and Russian messages and
+dismissal callbacks. Use either close button or Escape. End session cancels
+a pending response. These choices are unavailable in local and server profiles.
+
+Each example creates a single, negative response in memory. The selected
+case is a fixture input. There is no external requester, passkey lookup,
+policy decision, authenticator, credential creation or assertion. The build
+binds a request directly to each Angular component and omits the fallback
+that resets an Electron window through the router. Native text and symbols
+stand in for the SVG artwork. The test driver checks both headings and the
+rendered synthetic domain on X11.
+
 ### Connection verification
 
 In a sample session or offline profile, choose **Test connection**. The
@@ -1022,9 +1040,9 @@ route, missing component or ambiguous test link fails the inventory check.
 
 | Pinned source | Partial functional equivalents | Missing |
 | --- | ---: | ---: |
-| Route entries | 41 | 38 |
+| Route entries | 44 | 35 |
 | Lazy routes within those entries | 3 | 0 |
-| Desktop components | 39 | 8 |
+| Desktop components | 44 | 3 |
 | External route components | 13 | 6 |
 
 The map describes functional overlap. Only login and password hints have
@@ -1039,6 +1057,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Area | Exercised in the logical AOT test | Remaining |
 | --- | --- | --- |
 | Device history | Original dialog, compact device list, current device lookup, refresh and removal of past test entries | Device trust, approvals, persistent identity, real session revocation |
+| Passkeys | Three Desktop denial dialogs in a sample session with four synthetic operations | Lookup, domain and exclusion rules, OS integration, creation and assertion |
 | Native messaging | Original connection prompt with a single in-process requester, English and Russian, cancellation and denial on lock | External host registration, peer authentication and messaging |
 | SSH | SDK generation and confirmed replacement, offline unlock and loopback sync, Desktop approval template in English and Russian | System agent, process and host identity, signatures, policy and remembered decisions |
 | Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field and local profile initials | Routed navigation, breadcrumbs, remote avatars and product tour |

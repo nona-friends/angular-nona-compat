@@ -253,7 +253,14 @@ function scenarioMap() {
         link('consumer/bitwarden/ssh-generation.test.mjs', 'export async function exerciseSshRestore('),
         server('PASS original and restored SSH key after V2 batch import and new sign-in')],
       [gtk('def check_ssh_request():')]),
-    'autofill.fido2': missing('Passkey creation, assertion, exclusions and modal error states.'),
+    'autofill.fido2': missing('Passkey creation and assertion.'),
+    'autofill.passkeyErrors': partial(
+      'Compile the Desktop header, page and three denial templates. Dismiss missing, duplicate and restricted domain requests in the sample vault.',
+      'No OS requests, credential lookup, exclusion matching, domain policy engine or successful authentication.',
+      [source('passkey-dialog.ts', 'export class PasskeyDialog'), source('passkey-request.ts', 'export class PasskeyRequest'),
+        link('consumer/bitwarden/passkey-adapter.mjs', 'export function nativePasskeySource(')],
+      [link('consumer/bitwarden/passkey.test.mjs', 'export async function exercisePasskeyDialogs(')],
+      [gtk('def check_passkey_dialogs():')]),
     'desktop.messaging': partial(
       'Instantiate the original Desktop connection dialog. Resolve one in-process test request on explicit Yes or No.',
       'External messaging hosts, peer identity, browser integration and persistent trust.',
@@ -424,8 +431,9 @@ const groups = {
   'auth.devices': ['DeviceManagementDialog'],
   'auth.pin': ['SetPin'],
   'autofill.ssh': ['ApproveSshRequest'],
-  'autofill.fido2': ['Fido2Create', 'Fido2CredentialNotFound', 'Fido2ExcludedCiphers', 'Fido2ModalHeader',
-    'Fido2ModalPage', 'Fido2RpIdNotAllowed', 'Fido2Vault'],
+  'autofill.fido2': ['Fido2Create', 'Fido2Vault'],
+  'autofill.passkeyErrors': ['Fido2CredentialNotFound', 'Fido2ExcludedCiphers', 'Fido2ModalHeader',
+    'Fido2ModalPage', 'Fido2RpIdNotAllowed'],
 };
 
 // Each path can represent multiple outlets or wrappers. A shared component
