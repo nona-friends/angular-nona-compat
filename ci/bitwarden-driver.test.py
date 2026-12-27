@@ -4,7 +4,20 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from bitwarden_desktop_fields import FIXTURE_FIELDS, effective_sensitive, require_fixture_field
+from bitwarden_desktop_fields import FIXTURE_FIELDS, click_point, effective_sensitive, require_fixture_field
+
+
+class DriverGeometryTest(unittest.TestCase):
+    def test_device_action_must_fit_next_to_its_group(self):
+        rect = SimpleNamespace(x=1000, y=312, width=160, height=40)
+        self.assertEqual(click_point(rect, 1180, 820, fully_visible=True), (1080, 332))
+        for x, y in ((1021, 312), (1100, 312), (-1, 312), (1000, -1), (1000, 781)):
+            rect.x, rect.y = x, y
+            self.assertIsNone(click_point(rect, 1180, 820, fully_visible=True))
+        rect.x, rect.y = 1021, 312
+        self.assertEqual(click_point(rect, 1180, 820), (1101, 332))
+        rect.width = 0
+        self.assertIsNone(click_point(rect, 1180, 820))
 
 
 class DriverSensitivityTest(unittest.TestCase):

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -155,7 +156,25 @@ function avatarMethod(text, signature) {
 
 async function compile() {
   const runNpm = (args, cwd) => execFileSync(process.execPath, [npm, ...args], { cwd, encoding: 'utf8' })
-  const [archive] = JSON.parse(runNpm(['pack', '--json', '--pack-destination', project], root))
+  const release = process.env.NONA_COMPAT_ARCHIVE
+  let filename, integrity
+  if (release) {
+    // Verify the exact bytes before npm sees a local package. Do not use a
+    // fresh checkout pack as a fallback for an unavailable release.
+    const bytes = await readFile(resolve(root, release))
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    if (digest !== '0a93ed4a15830943aee6ae21d7f7f5049328b02765cf1ade0a32dedbadd6ed98') {
+      throw Error('Expected the angular-nona-compat v0.2.0 release archive')
+    }
+    filename = 'angular-nona-compat-0.2.0.tgz'
+    integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+    await writeFile(resolve(project, filename), bytes)
+    console.log('Verified published compat v0.2.0', digest)
+  } else {
+    const [packed] = JSON.parse(runNpm(['pack', '--json', '--pack-destination', project], root))
+    filename = packed.filename
+    integrity = packed.integrity
+  }
   const matrix = resolve(root, 'matrix/21')
   const manifest = JSON.parse(await readFile(resolve(matrix, 'package.json'), 'utf8'))
   // Take exact versions, tarball URLs and integrity hashes from both pinned projects.
@@ -223,10 +242,15 @@ async function compile() {
     manifest[section][name] = version
     lock.packages[''][section][name] = version
   }
-  manifest.dependencies['angular-nona-compat'] = 'file:./' + archive.filename
+  manifest.dependencies['angular-nona-compat'] = 'file:./' + filename
   await writeFile(resolve(project, 'package.json'), JSON.stringify(manifest))
   await writeFile(resolve(project, 'package-lock.json'), JSON.stringify(lock))
   runNpm(['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', '--offline'], project)
+  const installedLock = JSON.parse(await readFile(resolve(project, 'package-lock.json'), 'utf8'))
+  const compat = installedLock.packages['node_modules/angular-nona-compat']
+  if (!integrity || compat?.integrity !== integrity || (release && compat.version !== '0.2.0')) {
+    throw Error('Consumer lock does not describe the selected compat archive')
+  }
   runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], project)
   if (formOnly) {
     const src = resolve(project, 'src')

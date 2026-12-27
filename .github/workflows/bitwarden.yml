@@ -168,9 +168,12 @@ jobs:
         shell: bash
         run: |
           npm ci --prefix matrix/21 --ignore-scripts --no-audit --no-fund
-          npm run build:bitwarden -- out/upstream
+          curl -fsSL --retry 3 -o out/bitwarden/angular-nona-compat-0.2.0.tgz \
+            https://github.com/nona-friends/angular-nona-compat/releases/download/v0.2.0/angular-nona-compat-0.2.0.tgz
+          NONA_COMPAT_ARCHIVE=out/bitwarden/angular-nona-compat-0.2.0.tgz npm run build:bitwarden -- out/upstream
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          npm run test:profiles -- --ssh | tee out/bitwarden/receipts/ssh-profile.log
           npm run test:profiles -- --change-password | tee out/bitwarden/receipts/change-password.log
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
           python3 ci/bitwarden-authenticator.test.py 2>&1 | tee out/bitwarden/receipts/authenticator-fixture.log
@@ -188,6 +191,7 @@ jobs:
           npm run test:server -- --new-device --authenticator | tee out/bitwarden/receipts/device-authenticator.log
           npm run test:server -- --new-device --authenticator --switch-challenge | tee out/bitwarden/receipts/switch-challenge.log
           npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
+          npm run test:server -- --ssh | tee out/bitwarden/receipts/ssh-server.log
           npm run test:server -- --devices | tee out/bitwarden/receipts/sessions.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log
           npm run test:server -- --team-code | tee out/bitwarden/receipts/team-code.log
@@ -236,13 +240,14 @@ jobs:
           if grep -q '/bitwarden_license/' out/sdk-files; then exit 1; fi
           gzip out/bitwarden/*.tar
           cd out/bitwarden
-          sha256sum desktop *.tar.gz LICENSE*.txt THIRD_PARTY_NOTICES.md sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
+          sha256sum desktop angular-nona-compat-0.2.0.tgz *.tar.gz LICENSE*.txt THIRD_PARTY_NOTICES.md sdk-revision.txt consumer-lock.json upstream.json > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-build-ubuntu-x64
           if-no-files-found: error
           path: |
             out/bitwarden/desktop
+            out/bitwarden/angular-nona-compat-0.2.0.tgz
             out/bitwarden/*.tar.gz
             out/bitwarden/LICENSE*.txt
             out/bitwarden/THIRD_PARTY_NOTICES.md

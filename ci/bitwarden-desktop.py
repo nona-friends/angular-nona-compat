@@ -6,7 +6,7 @@ import time
 
 import pyatspi
 from gi.repository import GLib
-from bitwarden_desktop_fields import effective_sensitive, require_fixture_field
+from bitwarden_desktop_fields import click_point, effective_sensitive, require_fixture_field
 
 
 pid = int(sys.argv[1])
@@ -82,19 +82,27 @@ def xdo(*args):
     subprocess.run(["xdotool", *map(str, args)], check=True, timeout=5)
 
 
-def click(name, role=pyatspi.ROLE_PUSH_BUTTON):
+def click(name, role=pyatspi.ROLE_PUSH_BUTTON, *, fully_visible=False):
+    geometry = {}
+
     def center():
         matches = list(visible(name, role))
+        geometry.clear()
+        geometry["enabled_matches"] = len(matches)
         if len(matches) != 1:
             return None
         bounds = matches[0].queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-        if bounds.width <= 0 or bounds.height <= 0:
-            return None
         width, height = window_size()
-        x, y = bounds.x + bounds.width // 2, bounds.y + bounds.height // 2
-        return (x, y) if 0 <= x < width and 0 <= y < height else None
+        geometry.update(rect=(bounds.x, bounds.y, bounds.width, bounds.height), window=(width, height))
+        return click_point(bounds, width, height, fully_visible=fully_visible)
 
-    point = wait_for(f"unique clickable control {name}", center)
+    try:
+        point = wait_for(f"unique clickable control {name}", center)
+    except AssertionError:
+        print("Last target geometry", geometry)
+        raise
+    if fully_visible:
+        print("Verified complete action inside window", geometry)
     xdo("mousemove", "--window", window, *point, "click", 1)
     print("Clicked", name)
 

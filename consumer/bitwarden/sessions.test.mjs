@@ -61,7 +61,17 @@ export function sessionTest() {
           row.id !== row.identifier && row.isCurrentDevice === (i === 0)))
         assert.ok(rows[0].identifier === identifier && !find('button', 'Remove device 1'))
         assert.ok(find('button', refresh) && find('button', 'Close') && !find('button', confirm))
-        assert.equal(!!find('button', remove), size === 2)
+        const action = find('button', remove)
+        assert.equal(!!action, size === 2)
+        if (action) {
+          const row = action.parent
+          assert.equal(row.kind, 'row')
+          assert.equal(row.props.width, 'fill')
+          assert.equal(row.children.length, 2)
+          assert.equal(row.children[0].kind, 'column')
+          assert.equal(row.children[0].props.width, 'fill')
+          assert.ok(row.children[1] === action && action.props.width > 0)
+        }
       }
       const load = async (label, size) => {
         await click(label)

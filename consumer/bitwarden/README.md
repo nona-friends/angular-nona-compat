@@ -56,6 +56,18 @@ npm run test:server -- --my-items
 npm run test:server -- --send-link
 ```
 
+By default the build above packs the current compat checkout. The forms
+job uses that path. To reproduce the full Desktop job using the exact
+[compat v0.2.0 archive](https://github.com/nona-friends/angular-nona-compat/releases/tag/v0.2.0),
+replace the build command with the two commands below. The builder checks
+SHA-256 before installation and compares the SHA-512 integrity in the
+consumer lock with the selected archive. A mismatch stops the build.
+
+```sh
+curl -fSL -o out/angular-nona-compat-0.2.0.tgz https://github.com/nona-friends/angular-nona-compat/releases/download/v0.2.0/angular-nona-compat-0.2.0.tgz
+NONA_COMPAT_ARCHIVE=out/angular-nona-compat-0.2.0.tgz npm run build:bitwarden -- out/upstream
+```
+
 The hosted Linux build uses Ubuntu 24.04 x86-64, GTK 4.14+, tar, file,
 GNU time and the Nona 0.38.0 source compiler. Switch to Node 26.9.0 for
 the compiler only, after the Angular build and tests above. The script
@@ -81,7 +93,7 @@ See [the report](../../REPORT.md) for the separate execution results.
 
 ### Running the CI build
 
-The `desktop` job packages the ELF, corresponding source archives, notices,
+The `desktop` job packages the ELF, compat archive, corresponding source archives, notices,
 dependency lock, upstream revision list and SHA-256 checksums as
 `desktop-build-ubuntu-x64`. This is a build artifact. Check the results
 of the three GTK jobs for that same workflow run before relying on it.

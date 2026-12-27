@@ -298,14 +298,14 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         find("Devices refreshed", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
         rows(expected)
         if history:
-            click("Remove device 2")
+            click("Remove device 2", fully_visible=True)
             ready("Remove from history")
             click("Cancel")
             wait_for("device removal cancelled", lambda: next(visible(
                 "Remove from history", pyatspi.ROLE_PUSH_BUTTON, sensitive=False, include_clipped=True
             ), None) is None)
             rows(2)
-            click("Remove device 2")
+            click("Remove device 2", fully_visible=True)
             click("Remove from history")
             find("Device removed from test history", pyatspi.ROLE_LABEL, sensitive=False, timeout=timeout)
             rows(1)
