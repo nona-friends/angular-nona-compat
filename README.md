@@ -252,13 +252,18 @@ Use a unique form ID for a separate action bar.
 </footer>
 ```
 
-The button's `form` attribute overrides its enclosing form. Set
+The `form` attribute on an entry, `n-input` or submit button overrides its
+enclosing form. For instance, an input outside the form can use
+`<n-input form="details" placeholder="Search" />` or
+`<input type="search" form="details" aria-label="Search">`. Set
 `[attr.form]` to `null` to restore ancestry. Empty, missing or duplicate
 target IDs cannot receive the submission. A click handler can call
 `preventDefault()`. Changing owners during a click cancels submission.
-Enter in an enclosed entry activates the first visible submitter in
-tree order. A disabled first choice blocks Enter. With one entry and
-no submitter, Enter submits the form directly.
+
+Enter activates the first visible submitter for the entry's form in tree
+order. A disabled first choice blocks Enter. With one visible entry and
+no submitter, Enter submits the form directly. The count includes external
+entries and excludes fields assigned to another form.
 
 A connected `<form #form>` also accepts `form.requestSubmit()`.
 This dispatches one logical submit with a null submitter. Passing
@@ -266,8 +271,8 @@ a submit button owned by the form sets `$event.submitter`. Another
 form's button is an error. Hidden or disabled buttons, hidden or
 detached forms and recursive calls on the same form are ignored.
 Programmatic submission does not click a button. The application owns
-validation, persistence and any network request. External editable
-inputs, browser form serialization and navigation are outside this API.
+validation, persistence and any network request. Browser form
+serialization and navigation are outside this API.
 
 Observe keys on focused controls with `(keydown.escape)` or
 `(keyup.control.k)`. Matching includes modifiers. Events travel through

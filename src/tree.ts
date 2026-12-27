@@ -188,14 +188,14 @@ export function isSubmitter(node: TreeNode) {
   return (node.name === 'input' || node.name === 'n-input' || node.name === 'n-button') && fieldType(node) === 'submit';
 }
 
-// Resolve only on activation, never once per button per rendered frame. An
+// Resolve only on activation, never once per control per rendered frame. An
 // explicit form attribute overrides ancestry even when it is empty or stale.
-export function submitOwner(button: TreeNode): TreeNode | null {
-  const doc = button.ownerDocument;
-  if (!doc || !button.isConnected || !isSubmitter(button)) return null;
-  const id = button.getAttribute('form');
+export function formOwner(control: TreeNode): TreeNode | null {
+  const doc = control.ownerDocument;
+  if (!doc || !control.isConnected) return null;
+  const id = control.getAttribute('form');
   if (id === null) {
-    const form = button.closest('form');
+    const form = control.closest('form');
     return form?.ownerDocument === doc ? form : null;
   }
   if (!id) return null;
@@ -211,6 +211,10 @@ export function submitOwner(button: TreeNode): TreeNode | null {
     return true;
   };
   return unique(doc.body) ? match : null;
+}
+
+export function submitOwner(button: TreeNode): TreeNode | null {
+  return isSubmitter(button) ? formOwner(button) : null;
 }
 
 // Return false only for an invalid owner. A click handler can replace the
