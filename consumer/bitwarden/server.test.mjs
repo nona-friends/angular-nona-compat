@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseTeamCode } from './copy.test.mjs'
-import { checkSsh, generateSsh, sealedSsh } from './ssh-generation.test.mjs'
+import { checkSsh, checkSshCopies, exerciseSshRestore, generateSsh, sealedSsh } from './ssh-generation.test.mjs'
 import { exerciseSends } from './send.test.mjs'
 import { exerciseSendLink } from './send-link.test.mjs'
 import { exerciseSharing } from './sharing.test.mjs'
@@ -536,6 +536,8 @@ async function exercise(port) {
       await signIn(password)
       checkSsh(expected, item(sshName))
       console.log('PASS synthetic SSH key persistence across encrypted server sync and sign-in')
+      await exerciseSshRestore({ vault, click, enter, unlock: signIn, locked }, password, sshName, expected)
+      assert.ok(count('POST /api/ciphers/import') === 1 && wireOk)
       return
     }
     if (sessions) {
@@ -714,8 +716,11 @@ async function exercise(port) {
     await expireSession()
     console.log('PASS rejected organization write before sync and token deadline both lock the vault')
     await signIn(password)
+    const originalKeyId = item(sshName).id
     await exerciseServerImport({vault, click, enter, select, change, dispatch, find, item, count, password, signIn, locked,
       setFault: modify => { fault = modify }})
+    checkSshCopies(ssh, vault.items(), sshName, originalKeyId)
+    console.log('PASS original and restored SSH key after V2 batch import and new sign-in')
     paused = Promise.withResolvers()
     activate('button', 'Sync now', 'activate', {})
     await Promise.race([paused.promise, vault.settled().then(() => {

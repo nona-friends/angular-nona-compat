@@ -753,6 +753,14 @@ answers only that request. No SSH agent, signature, remembered permission
 or external connection is involved. Archived, deleted and reprompted
 records, incomplete entries and server sessions have no such action.
 
+To check a generated key through a password-protected export and restore,
+run `npm run test:profiles -- --ssh` and `npm run test:server -- --ssh`
+after the installed consumer build. Both checks use an in-memory backup
+picker, the original Desktop export form, the JSON preview and a fresh
+unlock or sign-in. They verify two personal records, distinct IDs and
+the same public fingerprint and private-key digest for both records.
+The loopback service also assigns a new ID independent of the preview.
+
 ### List navigation
 
 **Hide navigation** gives the list the space occupied by the sidebar.

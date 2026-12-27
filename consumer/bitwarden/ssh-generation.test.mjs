@@ -65,3 +65,62 @@ export function checkSsh(expected, item, ui) {
   verify(expected, identity(item?.fields))
   if (ui) verify(expected, inspect(ui))
 }
+
+export function checkSshCopies(expected, items, name, originalId) {
+  const rows = items.filter(row => row.name === name)
+  assert.ok(originalId && rows.length === 2 && rows[0].id !== rows[1].id &&
+    rows.some(row => row.id === originalId), 'Expected the original SSH key and a new record')
+  for (const row of rows) {
+    assert.ok(row.id && !row.organizationId, 'Expected a personal SSH record')
+    checkSsh(expected, row)
+  }
+  return rows.find(row => row.id !== originalId).id
+}
+
+// The focused --ssh runs use a fresh application, one generated key and
+// an in-memory file picker. Both paths use the installed Angular forms.
+export async function exerciseSshRestore({vault, click, enter, unlock, locked}, password, name, expected) {
+  const server = !!vault.server()
+  const originalId = vault.items().find(row => row.name === name)?.id
+  assert.ok(originalId && !vault.exportCounts().excluded)
+  const files = vault.storage
+  const secret = 'ONLY_SYNTHETIC_ssh_backup'
+  let exported, filename
+  files.persistent = true
+  files.exportFile = (id, contents) => {
+    exported = contents
+    filename = 'bitwarden-export-' + id + '.json'
+    return filename
+  }
+  files.backupFiles = () => [filename]
+  files.backup = file => { assert.ok(file === filename); return exported }
+  await click('Favorites')
+  await click('All items')
+  await click('Export vault')
+  await enter('Test password', password, 'password')
+  await click('Verify password')
+  await enter('File password', secret, 'password')
+  await enter('Confirm file password', secret, 'password')
+  await click('Export')
+  assert.ok(sealedSsh(exported) && !exported.includes(name) && !exported.includes(secret) &&
+    JSON.parse(exported).passwordProtected === true, 'Missing protected export')
+  await click('Back to vault')
+  await click('Import data')
+  await click('Bitwarden encrypted JSON')
+  await click('Continue import')
+  await enter('Export password', secret, 'password')
+  await click('Preview backup')
+  const staged = vault.preview()?.items.find(row => row.name === name)
+  assert.ok(staged?.id && staged.id !== originalId)
+  const stagedId = staged.id
+  checkSsh(expected, staged)
+  await click(server ? 'Confirm server import' : 'Confirm restore')
+  assert.ok(!vault.preview() && vault.screen() === 'list')
+  const restoredId = checkSshCopies(expected, vault.items(), name, originalId)
+  if (server) assert.ok(restoredId !== stagedId, 'Expected a server-assigned record ID')
+  await click('Lock vault')
+  locked()
+  await unlock(password)
+  assert.ok(checkSshCopies(expected, vault.items(), name, originalId) === restoredId)
+  console.log('PASS protected SSH export, preview, distinct restored ID and key identity after unlock')
+}

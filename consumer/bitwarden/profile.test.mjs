@@ -8,7 +8,7 @@ import { exerciseSwitcher } from './switcher.test.mjs'
 import { exercisePin } from './pin.test.mjs'
 import { exercisePasswordChange } from './change-password.test.mjs'
 import { exerciseProtectedCopy } from './copy.test.mjs'
-import { checkSsh, generateSsh, sealedSsh } from './ssh-generation.test.mjs'
+import { checkSsh, exerciseSshRestore, generateSsh, sealedSsh } from './ssh-generation.test.mjs'
 
 const bundle = await readFile(new URL('../../out/bitwarden/witness.js', import.meta.url), 'utf8')
 const directory = process.platform === 'linux' ? mkdtempSync('/tmp/nona-profile-') : undefined
@@ -136,6 +136,9 @@ async function runProfile() {
     ui.locked()
     await ui.unlock(secret)
     await checkSshLock(expected)
+    await ui.unlock(secret)
+    await exerciseSshRestore({ ...ui, vault: ui.client.instance }, secret, sshName, expected)
+    assert.ok(sealedSsh(ui.client.instance.storage.read(alias)))
     return
   }
   const menu = ui.find('button', 'Switch account')
