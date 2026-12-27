@@ -589,6 +589,8 @@ console.log('PASS external submit ownership, implicit order, cancellation, ambig
   }
 
   renderer.setAttribute(redirected, 'form', 'second-entry-owner')
+  const typed = append(inside, 'n-input', {'data-nona-field': 'text', form: 'second-entry-owner', 'aria-label': 'Wrapped'})
+  append(typed, 'input', {type: 'text'})
   const action = append(panel, 'button', {form: 'second-entry-owner', type: 'submit'}, 'Outside action')
   renderer.listen(action, 'click', () => log.push('click'))
   scene.commit()
@@ -596,6 +598,14 @@ console.log('PASS external submit ownership, implicit order, cancellation, ambig
   enter('Redirected')
   enter('Outside')
   assert.deepEqual(log.splice(0), ['click', ['second', action], 'click', ['second', action]])
+  enter('Wrapped')
+  assert.deepEqual(log.splice(0), ['click', ['second', action]])
+  renderer.setAttribute(typed, 'form', 'first-entry-owner')
+  enter('Wrapped')
+  assert.deepEqual(log.splice(0), [['first', null]])
+  renderer.removeAttribute(typed, 'form')
+  enter('Wrapped')
+  assert.deepEqual(log.splice(0), [['first', null]])
   const duplicate = append(panel, 'div', {id: 'second-entry-owner', hidden: ''})
   enter('Outside')
   renderer.removeChild(panel, duplicate)

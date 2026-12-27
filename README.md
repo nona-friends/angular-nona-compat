@@ -252,9 +252,10 @@ Use a unique form ID for a separate action bar.
 </footer>
 ```
 
-The `form` attribute on a native text or password input or submit button
-overrides its enclosing form. For instance, an input outside the form can
-use `<input type="search" form="details" aria-label="Search">`. Set
+The `form` attribute on an entry, `n-input` or submit button overrides its
+enclosing form. For instance, an input outside the form can use
+`<n-input form="details" placeholder="Search" />` or
+`<input type="search" form="details" aria-label="Search">`. Set
 `[attr.form]` to `null` to restore ancestry. Empty, missing or duplicate
 target IDs cannot receive the submission. A click handler can call
 `preventDefault()`. Changing owners during a click cancels submission.

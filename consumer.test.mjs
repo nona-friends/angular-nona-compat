@@ -41,6 +41,7 @@ class App {
   concealed = signal(false);
   expanded = signal(false);
   controls = signal(false);
+  submissions = signal(0);
   styled = signal(true);
   disabled = signal(false);
   query = signal('');
@@ -103,11 +104,14 @@ for (const title of ['Первый', 'Второй']) {
     } @else {
       <n-column [width]="styled() ? 'fill' : 'auto'" [gap]="6" [padding]="8">
         <n-row [width]="styled() ? 360 : 'fill'" [gap]="4" [padding]="2">
-          <n-input autofocus [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
+          <n-input autofocus form="query-form" [(value)]="query" placeholder="Поиск" [disabled]="disabled()"
             (keydown.f8)="styled.set(!styled())"></n-input>
           <n-input [value]="query()" (valueChange)="edit($event)" placeholder="Копия" [disabled]="disabled()"></n-input>
         </n-row>
-        <n-text>{{ styled() ? 'Styled' : 'Plain' }} · edits {{ edits.length }}</n-text>
+        <form id="query-form" (submit)="submissions.set(submissions() + 1)">
+          <n-text>{{ styled() ? 'Styled' : 'Plain' }} · edits {{ edits.length }}</n-text>
+          @if (submissions()) { <n-text>Query submitted {{ submissions() }}</n-text> }
+        </form>
         <n-text [width]="styled() ? 240 : null" [height]="styled() ? 48 : null"
           [padding]="styled() ? 4 : null" [radius]="styled() ? 6 : null"
           [color]="styled() ? '#123456' : null" [background]="styled() ? '#abcdef' : null"
@@ -254,6 +258,12 @@ for (const title of ['Первый', 'Второй']) {
   const change = mirror.events.get('input')
   const activate = style.events.get('activate')
   assert.ok(focused() === input, 'NInput receives focus when its screen opens')
+  mirror.events.get('activate')({})
+  input.events.get('activate')({})
+  await applied()
+  assert.equal(instance.submissions(), 1)
+  assert.ok(all('text').some(node => node.props.text === 'Query submitted 1'))
+  assert.ok(focused() === input && !input.disposed)
   edit({text: 'Генератор'})
   await applied()
   assert.equal(instance.query(), 'Генератор')
