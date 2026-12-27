@@ -4,9 +4,14 @@ import assert from 'node:assert/strict'
 export async function exerciseConnection({client, all, click, find, focused, dispatch, clipboard}) {
   const vault = client.instance
   const text = value => all('text').some(widget => widget.props.text.includes(value))
+  const title = expected => {
+    const matches = all('text').filter(widget => widget.props.role === 'heading' &&
+      widget.props.text === expected && widget.props.accessibleName === expected)
+    assert.equal(matches.length, 1, 'Expected one exact native connection heading')
+  }
   const count = clipboard.length
   await click('Test connection')
-  assert.ok(text('Nona fixture wants to connect to Bitwarden'))
+  title('Nona fixture wants to connect to Bitwarden:')
   assert.ok(text('Would you like to approve this request?') && text('do not approve it.'))
   assert.ok(focused() === find('button', 'No'))
   assert.ok(!all('entry').length && !all('password').length)
@@ -36,7 +41,8 @@ export async function exerciseConnection({client, all, click, find, focused, dis
   await client.applied()
   await click('Тест соединения')
   const again = vault.connectionPrompt()
-  assert.ok(text('Nona fixture хочет подключиться к Bitwarden') && focused() === find('button', 'Нет'))
+  title('Nona fixture хочет подключиться к Bitwarden:')
+  assert.ok(focused() === find('button', 'Нет'))
   await click('Нет')
   assert.equal(await again.request.result, false)
   vault.language.choice.set('en')

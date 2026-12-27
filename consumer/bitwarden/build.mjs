@@ -301,6 +301,16 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (target === 'upstream/messaging/verify-native-messaging-dialog.component.html') {
+      // GTK exposes the complete projected span as the accessible heading.
+      // Keep the translation and punctuation, omit only HTML indentation.
+      const html = source.toString('utf8')
+      const caption = '{{ "verifyNativeMessagingConnectionTitle" | i18n: data.applicationName }}:'
+      const before = '<span bitDialogTitle>\n    ' + caption + '\n  </span>'
+      if (html.split(before).length !== 2) throw Error('Review Desktop connection heading')
+      source = '<!-- Modified for Nona on 2026-12-27. Whitespace around the projected title. -->\n' +
+        html.replace(before, '<span bitDialogTitle>' + caption + '</span>')
+    }
     if (target.startsWith('upstream/passkeys/') && target.endsWith('.ts')) {
       source = nativePasskeySource(target, source.toString('utf8'))
     }

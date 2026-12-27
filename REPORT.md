@@ -48,6 +48,33 @@ and assertion remain missing. The connection test uses an in-process
 requester. External native messaging remains unimplemented. These changes
 require a fresh Desktop run before counting any new native result.
 
+### Offline GTK and two incomplete scenarios on ad002c1
+
+[The build](https://github.com/nona-friends/angular-nona-compat/actions/runs/52110567515/job/161155128265) verified the published v0.2.0
+package and compiled the [Desktop ELF with corresponding source](https://github.com/nona-friends/angular-nona-compat/actions/runs/52110567515/artifacts/17989619643).
+The executable SHA-256 is
+`2c4aa6059f6689455dda34bf261525ce6bdcb68ae1b7b5332e3f051d871f7890`.
+The AOT and SDK checks included encrypted local generator history, the
+in-process connection request and both SSH restoration paths. This build
+predates the passkey warning views and the registration stage receipts.
+
+| GTK session | Result |
+| --- | --- |
+| [Offline](https://github.com/nona-friends/angular-nona-compat/actions/runs/52110567515/job/161244666953) | Passed. Both processes exited with status 0 after PIN unlock, restart, CSV import, encrypted export and restore, switching profiles and changing the local master password. |
+| [Sample](https://github.com/nona-friends/angular-nona-compat/actions/runs/52110567515/job/161244666894) | Failed while waiting for the exact accessible connection heading. No native confirmation or generator history result on this build. |
+| [Loopback](https://github.com/nona-friends/angular-nona-compat/actions/runs/52110567515/job/161244666839) | Timed out waiting for the verification code field. Server acceptance was unknown. The device removal check did not run. |
+
+The two saves completed after 288.6 and 296.9 seconds. The driver saw the
+enabled lock control about 11 seconds later in each case. Both writes
+finished within the initial deadline. The extra initialization allowance
+was not used. This does not establish the cause of earlier timeouts.
+
+The updated connection test checks the exact English and Russian text
+and heading name before ELF compilation. The driver separately checks
+the visible launch control, both choices and the exact English heading.
+The build removes indentation around the projected heading. The earlier
+log alone cannot establish whether indentation caused the failure.
+
 ### Installed v0.2.0 consumer on a53295d
 
 [The client build](https://github.com/nona-friends/angular-nona-compat/actions/runs/52093046505/job/161076081929)

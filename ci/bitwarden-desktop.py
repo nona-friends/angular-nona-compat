@@ -706,18 +706,24 @@ def check_ssh_request():
 
 
 def check_connection_dialog():
-    click("Test connection")
-    find("Nona fixture wants to connect to Bitwarden:", pyatspi.ROLE_HEADING, sensitive=False)
+    def open_dialog():
+        click("Test connection", fully_visible=True)
+        find("No")
+        find("Yes")
+        print("Verified both native connection choices")
+        find("Nona fixture wants to connect to Bitwarden:", pyatspi.ROLE_HEADING, sensitive=False)
+
+    open_dialog()
     wait_for("focus on No", lambda: any(
         button.getState().contains(pyatspi.STATE_FOCUSED)
         for button in visible("No", pyatspi.ROLE_PUSH_BUTTON)
     ))
     xdo("key", "Escape")
     find("Test connection denied.", pyatspi.ROLE_LABEL, sensitive=False)
-    click("Test connection")
+    open_dialog()
     click("No")
     find("Test connection denied.", pyatspi.ROLE_LABEL, sensitive=False)
-    click("Test connection")
+    open_dialog()
     click("Yes")
     find("Test connection approved once.", pyatspi.ROLE_LABEL, sensitive=False)
     print("Verified the in-process Desktop connection prompt and both decisions")

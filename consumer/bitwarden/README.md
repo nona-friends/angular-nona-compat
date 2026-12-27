@@ -792,8 +792,11 @@ rendered synthetic domain on X11.
 In a sample session or offline profile, choose **Test connection**. The
 built-in requester is always **Nona fixture**. Angular creates the pinned
 Desktop `VerifyNativeMessagingDialogComponent` through its original `open`
-method, dialog data token and template. The native host uses an exclusive
-screen. The upstream translations interpolate the requester name in English
+method, dialog data token and template. The build trims just the indentation
+around the projected heading. The AOT test requires the exact visible text
+and accessible heading in both languages. The X11 driver checks for both
+response buttons and the exact English heading before testing focus.
+The native host uses an exclusive screen. The upstream translations interpolate the requester name in English
 and Russian. **No** receives focus. **Yes** answers just the current test
 request. Escape, lock, timeout, session end or closing the window deny it.
 
