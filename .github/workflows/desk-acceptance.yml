@@ -3,10 +3,15 @@ on:
   workflow_call:
   push:
     branches: ['**']
-    paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
+    paths: ['ci/accept-desk.*','ci/build-external-desk.sh','ci/build-elf.sh','package.json','consumer-cli.mjs','.github/workflows/desk-acceptance.yml','src/**','build.mjs']
   workflow_dispatch:
 permissions:
   contents: read
+# Keep the current check and the newest pending push on a development
+# branch. Main, tags, reusable jobs in releases and manual runs stay separate.
+concurrency:
+  group: angular-desk-acceptance-gtk-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != github.event.repository.default_branch && github.ref || github.run_id }}
+  cancel-in-progress: false
 jobs:
   acceptance:
     runs-on: ubuntu-24.04

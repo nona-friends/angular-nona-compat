@@ -76,7 +76,22 @@ for (let i = 1; i < 25; i++) await click('Далее')
 see('Заявок: 125 · 25/25')
 await click('Все')
 await click('№1')
+if (mock) mock.all('entry')[1].focus()
 await fill(1, 'Черновик')
+if (mock) {
+  // Angular's ErrorHandler reports listener exceptions without rethrowing them.
+  const errors = []
+  const original = console.error
+  try {
+    console.error = (...args) => errors.push(args)
+    mock.all('entry')[1].events.get('blur')({})
+    await native.applied()
+  } finally {
+    console.error = original
+  }
+  assert.deepEqual(errors, [])
+  assert.equal(native.instance.store.draft().title, 'Черновик')
+}
 await click('Порядок')
 assert.deepEqual(records().map(r => r.split(' ')[0]), ['#250','#249','#248','#247','#246'])
 assert.equal(values()[1], 'Черновик')

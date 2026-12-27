@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile, copyFile, mkdir, readdir, chmod } from 'node:fs/promises'
+import { readFile, writeFile, copyFile, mkdir, readdir, chmod, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const framework = process.argv[2]
@@ -9,9 +10,49 @@ const assets = 'release'
 const evidence = 'verified'
 const packageJson = JSON.parse(await readFile('package.json', 'utf8'))
 const outputName = framework + '-ticket-desk-linux-x64'
-assert.equal(packageJson.version, '0.1.0')
+const majors = [18, 19, 20, 21, 22]
+assert.equal(packageJson.version, framework === 'angular' ? '0.2.0' : '0.1.0')
+if (process.env.GITHUB_REF_TYPE === 'tag') {
+  assert.equal(process.env.GITHUB_REF_NAME, 'v' + packageJson.version, 'Release ref must match package version')
+}
 await mkdir(assets, {recursive:true})
 const checksum = async file => createHash('sha256').update(await readFile(file)).digest('hex')
+async function angularTarball() {
+  assert.equal(packageJson.name, 'angular-nona-compat')
+  const asset = packageJson.name + '-' + packageJson.version + '.tgz'
+  const path = join(assets, asset)
+  const packages = (await readdir(assets)).filter(name => name.endsWith('.tgz'))
+  assert.ok(packages.length === 1 && packages[0] === asset && (await lstat(path)).isFile(),
+    'Expected a single regular Angular package tarball')
+  const bytes = await readFile(path)
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+  // Use the same bytes for integrity and inspection. Stream members to stdout,
+  // never unpack paths from a release candidate into the checkout.
+  const tar = (...args) => execFileSync('tar', args, {input: bytes})
+  const files = [
+    'package.json', 'README.md', 'SPEC.md', 'SYSTEM-REQUIREMENTS.md',
+    'consumer-cli.mjs', 'tsconfig.base.json', 'ci/build-elf.sh',
+    'src/tree.ts', 'src/runtime.ts', 'src/scene.ts', 'src/native.ts', 'src/controls.ts',
+    ...majors.flatMap(major => ['package.json', 'package-lock.json', 'scheduling.ts']
+      .map(file => 'matrix/' + major + '/' + file)),
+  ]
+  const entries = tar('-tzf', '-').toString('utf8').trimEnd().split(/\r?\n/)
+  assert.ok(entries.length === files.length && files.every(file => entries.includes('package/' + file)),
+    'Unexpected or missing Angular package files')
+  for (const file of files) {
+    const member = tar('-xOzf', '-', 'package/' + file)
+    if (file === 'package.json') {
+      const packed = JSON.parse(member.toString('utf8'))
+      assert.equal(packed.name, packageJson.name, 'Packed package name mismatch')
+      assert.equal(packed.version, packageJson.version, 'Packed package version mismatch')
+    }
+    // Compare file contents, independent of executable modes on the build host.
+    assert.ok(member.length && member.equals(await readFile(new URL('../' + file, import.meta.url))),
+      'Packed file differs from release source: ' + file)
+  }
+  return {asset, integrity}
+}
+const tarball = framework === 'angular' ? await angularTarball() : undefined
 const observations = []
 for (const size of [250, 1000]) {
   const directory = join(evidence, framework + '-desk-' + size + '-evidence')
@@ -26,7 +67,11 @@ for (const size of [250, 1000]) {
   assert.equal(header.readUInt16LE(18), 62, 'ELF x86-64')
   const metrics = JSON.parse(await readFile(join(receipts,'metrics.json'),'utf8'))
   const consumerLock = JSON.parse(await readFile(join(receipts,'consumer-lock.json'),'utf8'))
-  assert.equal(consumerLock.packages['node_modules/' + packageJson.name].version, packageJson.version)
+  const installed = consumerLock.packages['node_modules/' + packageJson.name]
+  assert.equal(installed.version, packageJson.version)
+  if (tarball) {
+    assert.equal(installed.integrity, tarball.integrity, 'Desk ' + size + ' tarball integrity mismatch')
+  }
   const frameworkName = framework === 'vue' ? '@vue/runtime-core' : '@angular/core'
   const pinnedVersion = framework === 'vue' ? packageJson.dependencies[frameworkName] :
     JSON.parse(await readFile('matrix/18/package.json','utf8')).dependencies[frameworkName]
@@ -54,12 +99,12 @@ assert.ok((await readFile(join(externalReceipts,'events.log'),'utf8')).split(/\r
 
 const versions = {}
 if (framework === 'vue') versions.vue = packageJson.dependencies['@vue/runtime-core']
-else for (const major of [18,19,20,21,22]) {
+else for (const major of majors) {
   const row = JSON.parse(await readFile('matrix/' + major + '/package.json','utf8'))
   versions[major] = row.dependencies['@angular/core']
 }
 const manifest = {
-  package: packageJson.name, version: packageJson.version, source_commit: process.env.GITHUB_SHA,
+  package: packageJson.name, version: packageJson.version, tarball, source_commit: process.env.GITHUB_SHA,
   ref: process.env.GITHUB_REF_NAME, ci_run: process.env.GITHUB_RUN_ID,
   build_node: process.version, framework_versions: versions,
   nona: {version:'v0.38.0', sdk_sha256:'809bdfa515a4336709f30374910bfe43659636896a3dbec13ae4551160c70da5'},

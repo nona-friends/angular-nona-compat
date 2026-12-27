@@ -2,9 +2,13 @@ name: Taiga UI native consumer
 on:
   pull_request:
     paths: ['src/**','consumer-cli.mjs','consumer/taiga/**','ci/taiga-desktop.sh','.github/workflows/taiga.yml']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: taiga-native-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
 jobs:
   taiga:
     runs-on: ubuntu-24.04

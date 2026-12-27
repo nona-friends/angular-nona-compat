@@ -30,7 +30,41 @@ export class TreeNode extends NativeEventTarget {
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
-  get disabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
+  // Reflect [hidden] into the same attribute used by hidden and [attr.hidden].
+  // Keep the node attached so Angular can update its state while it has no widget.
+  get hidden() { return this.hasAttribute('hidden'); }
+  set hidden(value: boolean) {
+    if (value) this.setAttribute('hidden', '');
+    else this.removeAttribute('hidden');
+  }
+  get ownHidden() {
+    return this.hidden || ((this.name === 'input' || this.name === 'n-input') && fieldType(this) === 'hidden');
+  }
+  get hiddenInTree() {
+    for (let node: TreeNode | null = this; node; node = node.parent) {
+      if (node.ownHidden) return true;
+    }
+    return false;
+  }
+  get ownDisabled() { return Boolean(this.properties.get('disabled') ?? this.hasAttribute('disabled')); }
+  get disabled() {
+    if (this.ownDisabled) return true;
+    // Native controls can be nested under component hosts and a disabled
+    // fieldset. The first direct legend stays active, even when it wraps controls.
+    let branch: TreeNode = this;
+    while (branch.parent) {
+      const group: TreeNode = branch.parent;
+      if (group.name === 'fieldset' && group.ownDisabled) {
+        const exempt = branch.name === 'legend' && group.children.find(node => node.name === 'legend') === branch;
+        if (!exempt) return true;
+      }
+      branch = group;
+    }
+    return false;
+  }
+  get readOnly() {
+    return Boolean(this.properties.get('readOnly') ?? this.properties.get('readonly') ?? this.hasAttribute('readonly'));
+  }
   get textContent(): string { return this.kind === 'text' ? this.value : this.children.map(child => child.textContent).join(''); }
   contains(node: TreeNode | null): boolean {
     for (; node; node = node.parent) if (node === this) return true;
@@ -52,7 +86,7 @@ export class TreeNode extends NativeEventTarget {
         get: (_, key) => key === 'setProperty' ? (name: string, value: string) => this.styles.set(name, value) : key === 'removeProperty' ? (name: string) => { const old = this.styles.get(name) ?? ''; this.styles.delete(name); return old; } : key === 'getPropertyValue' ? (name: string) => this.styles.get(name) ?? '' : this.styles.get(String(key)) ?? '',
     set: (_, key, value) => { this.styles.set(String(key), String(value)); return true; },
   });
-  get checked() { return this.properties.get('checked') === true; }
+  get checked() { return Boolean(this.properties.get('checked') ?? this.hasAttribute('checked')); }
   set checked(value: boolean) { this.properties.set('checked', Boolean(value)); }
   closest(selector: string): TreeNode | null {
     for (let node: TreeNode | null = this; node; node = node.parent) {
@@ -67,7 +101,7 @@ export class TreeNode extends NativeEventTarget {
   matches(selector: string): boolean {
     if (selector === ':focus') return this.ownerDocument?.activeElement === this;
     if (selector === ':disabled') return this.disabled;
-    if (selector === ':read-only') return this.name !== 'input' && this.name !== 'textarea' || this.properties.get('readOnly') === true;
+    if (selector === ':read-only') return !['input', 'n-input', 'textarea'].includes(this.name) || this.readOnly;
     if (selector === '[dir="rtl"] :scope') return this.closest('[dir="rtl"]') !== null;
     if (selector.includes(',')) return selector.split(',').some(value => this.matches(value.trim()));
     const match = /^([a-zA-Z][a-zA-Z0-9-]*)?(?:\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])?$/.exec(selector);
@@ -76,17 +110,117 @@ export class TreeNode extends NativeEventTarget {
   }
   private textValue: string;
   constructor(readonly kind: Kind, readonly name: string, value = '') { super(); this.textValue = value; }
-  get value(): string { return this.kind === 'element' ? String(this.properties.get('value') ?? this.getAttribute('value') ?? '') : this.textValue; }
+  get value(): string {
+    if (this.kind !== 'element') return this.textValue;
+    if (this.name === 'select') return this.optionNodes[this.selectedIndex]?.value ?? '';
+    if (this.properties.has('value')) return String(this.properties.get('value') ?? '');
+    if (this.name === 'option' && !this.hasAttribute('value')) return this.textContent.trim();
+    return this.getAttribute('value') ?? (this.name === 'textarea' ? this.textContent : '');
+  }
   set value(value: string) {
     if (this.kind === 'element') this.properties.set('value', String(value));
     else this.textValue = value;
   }
-  get options(): { selectedIndex: number } {
-    return { selectedIndex: this.children.filter(child => child.name === 'option').findIndex(child => child.properties.get('selected') === true || child.hasAttribute('selected') && child.properties.get('selected') !== false) };
+  get optionNodes() { return this.children.filter(child => child.name === 'option'); }
+  private pickedOption?: TreeNode;
+  clearSelectionReference() { this.pickedOption = undefined; }
+  get selectedIndex(): number {
+    const options = this.optionNodes;
+    if (this.properties.has('value') || this.hasAttribute('value')) {
+      const bound = String(this.properties.get('value') ?? this.getAttribute('value') ?? '');
+      // Two options may have the same value. Keep a user's exact choice
+      // across a tracked reorder or an Angular write of the same value.
+      const picked = this.pickedOption;
+      if (picked && picked.parent === this && !picked.ownDisabled && picked.value === bound) {
+        return options.indexOf(picked);
+      }
+      this.clearSelectionReference();
+      return options.findIndex(option => option.value === bound);
+    }
+    if (this.properties.has('selectedIndex')) {
+      const index = Number(this.properties.get('selectedIndex'));
+      return Number.isInteger(index) && index >= 0 && index < options.length ? index : -1;
+    }
+    const selected = options.findIndex(option => Boolean(option.properties.get('selected') ?? option.hasAttribute('selected')));
+    return selected === -1 ? options.findIndex(option => !option.ownDisabled && !option.ownHidden) : selected;
+  }
+  get options() { return { selectedIndex: this.selectedIndex }; }
+  selectOption(index: number) {
+    const options = this.optionNodes;
+    if (!options[index] || options[index].ownDisabled || options[index].hiddenInTree) return;
+    if (this.properties.has('value') || this.hasAttribute('value')) {
+      this.value = options[index].value;
+      this.pickedOption = options[index];
+    }
+    if (this.properties.has('selectedIndex')) this.properties.set('selectedIndex', index);
+    options.forEach((option, position) => option.properties.set('selected', position === index));
   }
   focusNative: (() => void) | null = null;
-  focus() { if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name); this.focusNative(); }
+  // Outlives a GTK widget when a template is hidden or detached.
+  nativeInputKind: string | null = null;
+  focus() {
+    if (this.hiddenInTree) return;
+    if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name);
+    this.focusNative();
+  }
+  submitNative: ((submitter: TreeNode | null) => void) | null = null;
+  requestSubmit(submitter: TreeNode | null = null) {
+    if (this.name !== 'form') return unsupported('requestSubmit on ' + this.name);
+    if (submitter !== null && (!(submitter instanceof TreeNode) || !isSubmitter(submitter))) {
+      throw new TypeError('requestSubmit expects a submit button');
+    }
+    if (!submitIfOwned(this, submitter)) {
+      throw Error('Submit button belongs to a different form');
+    }
+  }
   setCustomValidity(message: string) { this.properties.set('validationMessage', message); }
+}
+
+export function fieldType(node: TreeNode) {
+  return String(node.properties.get('type') ?? node.getAttribute('type') ?? '').toLowerCase();
+}
+
+export function isSubmitter(node: TreeNode) {
+  if (node.name === 'button') {
+    const type = fieldType(node);
+    return type !== 'button' && type !== 'reset';
+  }
+  return (node.name === 'input' || node.name === 'n-input' || node.name === 'n-button') && fieldType(node) === 'submit';
+}
+
+// Resolve only on activation, never once per button per rendered frame. An
+// explicit form attribute overrides ancestry even when it is empty or stale.
+export function submitOwner(button: TreeNode): TreeNode | null {
+  const doc = button.ownerDocument;
+  if (!doc || !button.isConnected || !isSubmitter(button)) return null;
+  const id = button.getAttribute('form');
+  if (id === null) {
+    const form = button.closest('form');
+    return form?.ownerDocument === doc ? form : null;
+  }
+  if (!id) return null;
+  let match: TreeNode | null = null;
+  // A hidden duplicate or an unrelated element with the same id is ambiguous too.
+  const unique = (node: TreeNode): boolean => {
+    if (node.kind !== 'element' || node.ownerDocument !== doc) return true;
+    if (node.id === id) {
+      if (match || node.name !== 'form') return false;
+      match = node;
+    }
+    for (const child of node.children) if (!unique(child)) return false;
+    return true;
+  };
+  return unique(doc.body) ? match : null;
+}
+
+// Return false only for an invalid owner. A click handler can replace the
+// form synchronously, whereas an explicit requestSubmit must report misuse.
+export function submitIfOwned(form: TreeNode, submitter: TreeNode | null): boolean {
+  if (submitter && submitOwner(submitter) !== form) return false;
+  if (form.isConnected && !form.hiddenInTree && !form.disabled && !submitter?.disabled && !submitter?.hiddenInTree) {
+    form.submitNative?.(submitter);
+  }
+  return true;
 }
 
 function unsupported(operation: string): never {
@@ -125,12 +259,66 @@ export class NativeDocument extends NativeEventTarget {
 export class TreeRenderer implements Renderer2 {
   readonly document: NativeDocument;
   readonly data = Object.create(null);
-  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) { this.document = new NativeDocument(host); }
+  private readonly destroyedRoots = new Set<TreeNode>();
+  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) {
+    this.document = new NativeDocument(host);
+    if (host.name === 'form') this.bindForm(host);
+  }
+  // Programmatic submission dispatches only a logical event. Never send a
+  // request, navigate, or synthesize a click. Ignore a recursive submission
+  // of the same form while its handler is running.
+  private bindForm(form: TreeNode) {
+    let submitting = false;
+    form.submitNative = submitter => {
+      if (submitting || form.ownerDocument !== this.document) return;
+      submitting = true;
+      try { this.emit(form, 'submit', {submitter}); }
+      finally { submitting = false; this.changed(); }
+    };
+  }
+  // This renderer is shared by every component. Angular calls destroy() per component.
   destroy() {}
-  destroyNode(node: TreeNode) { node.listeners.clear(); node.eventListeners.clear(); node.focusNative = null; if (this.document.activeElement === node) this.document.activeElement = null; }
+  destroyNode(node: TreeNode) {
+    // Angular can report only a view root, before its ngOnDestroy hooks run.
+    // removeChild alone also occurs for moves and detachable views.
+    if (!this.destroyedRoots.size) Promise.resolve().then(() => this.flushDestroyed());
+    this.destroyedRoots.add(node);
+  }
+  flushDestroyed() {
+    for (const node of this.destroyedRoots) {
+      if (node === this.host || !this.host.contains(node)) this.clearSubtree(node);
+    }
+    this.destroyedRoots.clear();
+  }
+  private clearSubtree(node: TreeNode) {
+    for (const child of node.children) this.clearSubtree(child);
+    node.children.length = 0;
+    node.parent = null;
+    node.ownerDocument = null;
+    node.focusNative = null;
+    node.submitNative = null;
+    if (node.name === 'select') node.clearSelectionReference();
+    if (this.document.activeElement === node) this.document.activeElement = null;
+    node.listeners.clear();
+    node.eventListeners.clear();
+    node.properties.clear();
+    node.attributes.clear();
+    node.styles.clear();
+    if (node.kind !== 'element') node.value = '';
+  }
+  dispose() {
+    this.flushDestroyed();
+    this.clearSubtree(this.host);
+    this.document.activeElement = null;
+    this.document.eventListeners.clear();
+    this.document.defaultView.eventListeners.clear();
+  }
   createElement(name: string, namespace?: string | null) {
     if (namespace) unsupported('element namespace ' + namespace);
-    const node = new TreeNode('element', name); node.ownerDocument = this.document; return node;
+    const node = new TreeNode('element', name);
+    node.ownerDocument = this.document;
+    if (name === 'form') this.bindForm(node);
+    return node;
   }
   createText(value: string) { return new TreeNode('text', '', value); }
   createComment(value: string) { return new TreeNode('comment', '', value); }
@@ -184,7 +372,8 @@ export class TreeRenderer implements Renderer2 {
     if (['innerHTML', 'outerHTML', 'className', 'style', 'textContent'].includes(name)) {
       unsupported('property ' + name);
     }
-    node.properties.set(name, value);
+    if (name === 'hidden') node.hidden = Boolean(value);
+    else node.properties.set(name, value);
     this.changed();
   }
   setValue(node: TreeNode, value: string) { node.value = value; this.changed(); }
@@ -198,32 +387,44 @@ export class TreeRenderer implements Renderer2 {
   }
   setStyle(node: TreeNode, name: string, value: unknown) { node.styles.set(name, String(value)); this.changed(); }
   removeStyle(node: TreeNode, name: string) { node.styles.delete(name); this.changed(); }
+  observes(target: TreeNode, name: string) {
+    if (this.document.eventListeners.has(name) || this.document.defaultView.eventListeners.has(name)) return true;
+    for (let node: TreeNode | null = target; node; node = node.parent) {
+      if (node.listeners.has(name) || node.eventListeners.has(name)) return true;
+    }
+    return false;
+  }
   listen(target: NativeEventTarget | string, name: string, callback: Listener) {
     const parts = name.split('.');
     name = parts.shift()!;
-    const modifiers = parts;
+    const modifiers = parts.map(part => part.toLowerCase());
     if (typeof target === 'string') {
       const global = target === 'window' ? this.document.defaultView : target === 'document' ? this.document : target === 'body' ? this.host : null;
       if (!global) return unsupported('global event target ' + target);
-      const handler = (event: any) => { if (modifiers.includes('prevent')) event.preventDefault(); return callback(event); };
-      global.addEventListener(name, handler);
-      return () => global.removeEventListener(name, handler);
+      target = global;
     }
-    if (!(target instanceof TreeNode)) {
-      if (!(target instanceof NativeEventTarget)) return unsupported('event target ' + name);
-      target.addEventListener(name, callback);
-      return () => target.removeEventListener(name, callback);
-    }
+    if (!(target instanceof NativeEventTarget)) return unsupported('event target ' + name);
+    const keys = modifiers.filter(part => !['self','prevent','stop','capture','zoneless','once','passive','control','alt','shift','meta'].includes(part));
+    const keyboard = name === 'keydown' || name === 'keyup';
     const original = callback;
     callback = (event: any) => {
       if (modifiers.includes('self') && event.target !== target) return;
+      if (keys.length) {
+        const key = String(event.key ?? '').toLowerCase();
+        if (!keys.includes(key === ' ' ? 'space' : key === '.' ? 'dot' : key)) return;
+      }
+      for (const key of ['control','alt','shift','meta']) {
+        const required = modifiers.includes(key);
+        if ((required || (keyboard && keys.length)) && required !== !!event[key === 'control' ? 'ctrlKey' : key + 'Key']) return;
+      }
       if (modifiers.includes('prevent')) event.preventDefault();
       if (modifiers.includes('stop')) event.stopPropagation();
-      const keys = modifiers.filter(part => !['self','prevent','stop','capture','zoneless','once','passive','control','alt','shift','meta'].includes(part));
-      if (keys.length && !keys.includes(String(event.key ?? '').toLowerCase())) return;
-      for (const key of ['control','alt','shift','meta']) if (modifiers.includes(key) && !event[key === 'control' ? 'ctrlKey' : key + 'Key']) return;
       return original(event);
     };
+    if (!(target instanceof TreeNode)) {
+      target.addEventListener(name, callback);
+      return () => target.removeEventListener(name, callback);
+    }
     const listeners = target.listeners.get(name) ?? new Set<Listener>();
     target.listeners.set(name, listeners);
     listeners.add(callback);
@@ -233,6 +434,7 @@ export class TreeRenderer implements Renderer2 {
     };
   }
   focus(target: TreeNode | null) {
+    if (target?.hiddenInTree) return;
     const previous = this.document.activeElement;
     if (previous === target) return;
     this.document.activeElement = target;
@@ -240,15 +442,20 @@ export class TreeRenderer implements Renderer2 {
     if (target) { this.emit(target, 'focus', {relatedTarget: previous}); this.emit(target, 'focusin', {relatedTarget: previous}); }
   }
   emit(target: TreeNode, name: string, event: unknown = {}) {
+    return this.dispatch(target, name, event).count;
+  }
+  dispatch(target: TreeNode, name: string, event: unknown = {}) {
+    if (target.hiddenInTree) return {count: 0, defaultPrevented: false};
     const path: NativeEventTarget[] = [];
     for (let node: TreeNode | null = target; node; node = node.parent) path.push(node);
     path.push(this.document, this.document.defaultView);
     let stopped = false;
-    const input = Object.assign({target, type: name, defaultPrevented: false,
+    const input = Object.assign({target, type: name, currentTarget: null as NativeEventTarget | null, defaultPrevented: false,
       composedPath: () => [...path], preventDefault() { this.defaultPrevented = true; },
       stopPropagation() { stopped = true; }}, event);
     let count = 0;
     for (const node of path) {
+      input.currentTarget = node;
       node.deliver(name, input);
       if (node instanceof TreeNode) {
         for (const listener of [...(node.listeners.get(name) ?? [])]) {
@@ -258,6 +465,7 @@ export class TreeRenderer implements Renderer2 {
       }
       if (stopped) break;
     }
-    return count;
+    input.currentTarget = null;
+    return {count, defaultPrevented: input.defaultPrevented};
   }
 }

@@ -11,11 +11,11 @@ class DeskControl {}
     <n-column deskControl [gap]="4">
     <ng-content />
     <input deskControl placeholder="Название" [value]="draft.title"
-      (input)="change.emit({title: $any($event.target).value})" />
+      (input)="draftChange.emit({title: $any($event.target).value})" />
     <p deskControl>{{ store.error() || ((draft.closed ? 'Закрыта' : 'Открыта') + ' · ' + (draft.urgent ? 'Срочный' : 'Обычный')) }}</p>
     <n-row deskControl [gap]="6">
-    <button deskControl (click)="change.emit('closed')">Статус</button>
-    <button deskControl (click)="change.emit('urgent')">Приоритет</button>
+    <button deskControl (click)="draftChange.emit('closed')">Статус</button>
+    <button deskControl (click)="draftChange.emit('urgent')">Приоритет</button>
     <button deskControl (click)="save.emit()">Сохранить</button>
     <button deskControl (click)="cancel.emit()">Отмена</button>
     </n-row>
@@ -25,7 +25,7 @@ class DeskControl {}
 export class TicketEditor {
   readonly store = inject(TicketStore);
   @Input({required: true}) draft!: Ticket;
-  @Output() change = new EventEmitter<'closed' | 'urgent' | {title: string}>();
+  @Output() draftChange = new EventEmitter<'closed' | 'urgent' | {title: string}>();
   @Output() save = new EventEmitter<void>();
   @Output() cancel = new EventEmitter<void>();
 }

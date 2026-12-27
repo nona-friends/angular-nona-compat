@@ -20,7 +20,7 @@
 <button deskControl [disabled]="store.page() === store.pages()" (click)="store.page.set(store.page() + 1)">Далее</button>
 </n-row>
 @if (store.draft(); as draft) {
-  <ticket-editor [draft]="draft" (change)="store.updateDraft($event)"
+  <ticket-editor [draft]="draft" (draftChange)="store.updateDraft($event)"
     (save)="store.save()" (cancel)="store.draft.set(null)">
     <p deskControl>{{ draft.id ? 'Редактор №' + draft.id : 'Новая заявка' }}</p>
   </ticket-editor>

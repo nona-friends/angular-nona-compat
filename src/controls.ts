@@ -1,0 +1,73 @@
+import { Component, Directive, ElementRef, Input, Renderer2, ViewChild, booleanAttribute, inject, model,
+  type OnChanges, type SimpleChanges } from '@angular/core';
+
+export type NativeWidth = number | 'auto' | 'fill';
+export type NativeTextAlign = 'start' | 'center' | 'end';
+
+// Angular validates host property expressions against its DOM schema.
+// Forward only the declared component inputs to the active native renderer.
+@Directive({standalone: true})
+export abstract class NativeBindings implements OnChanges {
+  private readonly renderer = inject(Renderer2);
+  private readonly host = inject(ElementRef);
+  ngOnChanges(changes: SimpleChanges) {
+    for (const key of Object.keys(changes)) {
+      this.renderer.setProperty(this.host.nativeElement, key, changes[key].currentValue);
+    }
+  }
+}
+
+@Directive({standalone: true})
+export abstract class NativeLayout extends NativeBindings {
+  @Input() width: NativeWidth | null | undefined;
+  @Input() gap: number | null | undefined;
+  @Input() padding: number | null | undefined;
+}
+
+@Component({ selector: 'n-column', standalone: true, template: '<ng-content />' })
+export class NColumn extends NativeLayout {}
+
+@Component({ selector: 'n-row', standalone: true, template: '<ng-content />' })
+export class NRow extends NativeLayout {}
+
+@Component({selector: 'n-text', standalone: true, template: '<ng-content />'})
+export class NText extends NativeBindings {
+  @Input() width: NativeWidth | null | undefined;
+  @Input() height: number | null | undefined;
+  @Input() padding: number | null | undefined;
+  @Input() radius: number | null | undefined;
+  @Input() fontSize: number | null | undefined;
+  @Input() lineHeight: number | null | undefined;
+  @Input() textAlign: NativeTextAlign | null | undefined;
+  @Input() color: string | null | undefined;
+  @Input() background: string | null | undefined;
+}
+
+@Component({selector: 'n-button', standalone: true, template: '<ng-content />'})
+export class NButton extends NativeBindings {
+  @Input({transform: booleanAttribute}) disabled = false;
+  @Input({transform: booleanAttribute}) autofocus = false;
+}
+
+// Keep the inner entry on Angular's custom renderer instruction path even
+// with the Angular 22 compiler's optimization for directive-free templates.
+@Directive({selector: 'input[nonaEntry]', standalone: true})
+export class NativeEntry {}
+
+@Component({
+  selector: 'n-input', standalone: true, imports: [NativeEntry],
+  host: { 'data-nona-field': 'text' },
+  template: `
+    <input nonaEntry #entry type="text" [value]="value()" [disabled]="disabled" [autofocus]="autofocus"
+      [placeholder]="placeholder" (input)="value.set(entry.value)">
+    @if (placeholder && !value()) { <span>{{ placeholder }}</span> }
+  `,
+})
+export class NInput {
+  readonly value = model('');
+  @Input() placeholder = '';
+  @Input({transform: booleanAttribute}) disabled = false;
+  @Input({transform: booleanAttribute}) autofocus = false;
+  @ViewChild('entry', {static: true}) private entry!: ElementRef<{focus(): void}>;
+  focus() { this.entry.nativeElement.focus(); }
+}
