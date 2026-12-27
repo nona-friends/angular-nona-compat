@@ -324,8 +324,10 @@ export class Scene {
     if (!form || form.hiddenInTree || form.disabled) return;
     // Forms with an id can own both fields and submitters outside their
     // subtree. Count fields in the same pass as the default button search.
-    // Resolve explicit ids only for the initiating entry and chosen button.
+    // Explicit references to this id all share one result. An entry using
+    // ancestry can still submit when an ambiguous external field has no owner.
     const id = form.id;
+    let uniqueOwner: boolean | undefined = node.getAttribute('form') === null ? undefined : true;
     let fields = 0, hasSubmitter = false;
     const visit = (parent: TreeNode, inside: boolean, hidden: boolean): TreeNode | null => {
       for (const child of parent.children) {
@@ -343,7 +345,8 @@ export class Scene {
         if (belongs && !invisible && (child.name === 'input' || child.name === 'n-input')) {
           // A form field can join the logical tree before its first GTK frame.
           const kind = controlKind(child);
-          if (kind === 'entry' || kind === 'password') fields++;
+          if ((kind === 'entry' || kind === 'password') &&
+              (target === null || (uniqueOwner ??= formOwner(child) === form))) fields++;
         }
         const found = visit(child, local, invisible);
         if (found) return found;

@@ -270,8 +270,8 @@ a submit button owned by the form sets `$event.submitter`. Another
 form's button is an error. Hidden or disabled buttons, hidden or
 detached forms and recursive calls on the same form are ignored.
 Programmatic submission does not click a button. The application owns
-validation, persistence and any network request. External editable
-inputs, browser form serialization and navigation are outside this API.
+validation, persistence and any network request. Browser form
+serialization and navigation are outside this API.
 
 Observe keys on focused controls with `(keydown.escape)` or
 `(keyup.control.k)`. Matching includes modifiers. Events travel through
