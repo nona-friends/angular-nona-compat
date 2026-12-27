@@ -173,6 +173,7 @@ jobs:
           NONA_COMPAT_ARCHIVE=out/bitwarden/angular-nona-compat-0.2.0.tgz npm run build:bitwarden -- out/upstream
           npm run test:bitwarden | tee out/bitwarden/receipts/consumer.log
           npm run test:profiles | tee out/bitwarden/receipts/profile.log
+          npm run test:profiles -- --history | tee out/bitwarden/receipts/generator-history.log
           npm run test:profiles -- --ssh | tee out/bitwarden/receipts/ssh-profile.log
           npm run test:profiles -- --change-password | tee out/bitwarden/receipts/change-password.log
           python3 ci/bitwarden-hint.test.py 2>&1 | tee out/bitwarden/receipts/hint.log
@@ -191,6 +192,7 @@ jobs:
           npm run test:server -- --new-device --authenticator | tee out/bitwarden/receipts/device-authenticator.log
           npm run test:server -- --new-device --authenticator --switch-challenge | tee out/bitwarden/receipts/switch-challenge.log
           npm run test:server -- --new-device --close-after-submit | tee out/bitwarden/receipts/device-close.log
+          npm run test:server -- --history | tee out/bitwarden/receipts/generator-session.log
           npm run test:server -- --ssh | tee out/bitwarden/receipts/ssh-server.log
           npm run test:server -- --devices | tee out/bitwarden/receipts/sessions.log
           npm run test:server -- --background | tee out/bitwarden/receipts/background-sync.log

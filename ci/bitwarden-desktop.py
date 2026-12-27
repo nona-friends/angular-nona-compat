@@ -672,6 +672,30 @@ def check_ssh_request():
     print("Verified SSH generation, cancelled replacement and both test request decisions")
 
 
+def check_generator_history():
+    # Check role transitions and confirmation controls without reading the generated value.
+    click("Generator history")
+    field = "History password 1"
+    find(field, pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+    click("Reveal password 1")
+    find(field, pyatspi.ROLE_TEXT, sensitive=False)
+    click("Hide password 1")
+    find(field, pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+    click("Copy password 1")
+    find("Copy once")
+    click("Cancel")
+    click("Clear history")
+    click("Cancel")
+    find(field, pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+    click("Clear history")
+    click("Confirm clear")
+    find("No generated values", pyatspi.ROLE_LABEL, sensitive=False)
+    disabled("Clear history")
+    click("Back to generator")
+    find("Generated password", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+    print("Verified native generator history masking, copy cancellation and clear")
+
+
 def sample_session():
     find("Vault workspace", pyatspi.ROLE_HEADING, sensitive=False)
     click("Start sample session")
@@ -681,6 +705,7 @@ def sample_session():
     find("Password", pyatspi.ROLE_PASSWORD_TEXT)
     click("Generate password")
     find("Generated password", pyatspi.ROLE_PASSWORD_TEXT, sensitive=False)
+    check_generator_history()
     click("Use password")
     find("Password", pyatspi.ROLE_PASSWORD_TEXT)
     print("Verified protected AT-SPI PASSWORD_TEXT role")

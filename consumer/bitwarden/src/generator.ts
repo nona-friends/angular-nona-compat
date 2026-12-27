@@ -1,9 +1,11 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, output, signal } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, inject, output, signal } from '@angular/core';
 import { EFFLongWordList } from '@bitwarden/common/platform/misc/wordlist';
 import { DefaultPassphraseBoundaries } from '@bitwarden/generator/data/default-passphrase-boundaries';
 import { DefaultPasswordBoundaries } from '@bitwarden/generator/data/default-password-boundaries';
 import { SdkRandomNumberClient, type PassphraseGeneratorRequest, type PasswordGeneratorRequest } from '@bitwarden/sdk-internal';
 import { generateAlias, type AliasMode } from './generator-alias.js';
+import { GeneratorHistory } from './generator-history.js';
+import { GeneratorHistoryView } from './generator-history-view.js';
 import { withGenerator } from './sdk.js';
 
 type GeneratorMode = 'password' | 'passphrase' | 'username';
@@ -34,9 +36,12 @@ function generateUsername(capitalize: boolean, includeDigits: boolean): string {
   selector: 'vault-generator',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [GeneratorHistoryView],
   templateUrl: './generator.html',
 })
 export class GeneratorComponent {
+  private readonly history = inject(GeneratorHistory).session();
+  readonly viewingHistory = signal(false);
   readonly generated = output<string>();
   readonly usernameGenerated = output<string>();
   readonly cancelled = output<void>();
@@ -114,7 +119,23 @@ export class GeneratorComponent {
     };
   }
 
+  openHistory() {
+    this.revealed.set(false);
+    this.viewingHistory.set(true);
+  }
+
   regenerate() {
+    if (this.viewingHistory()) return;
+    this.generate();
+    const value = this.value();
+    if (!value) return;
+    const algorithm = this.mode !== 'username' ? this.mode :
+      this.usernameMode === 'word' ? 'username' : this.usernameMode === 'plus' ? 'subaddress' : 'catchall';
+    try { this.history.track(value, algorithm); }
+    catch { this.error.set('Generated value was not added to history. Reopen the profile.'); }
+  }
+
+  private generate() {
     this.clear();
     this.error.set('');
     try {
@@ -141,6 +162,7 @@ export class GeneratorComponent {
   }
 
   apply() {
+    if (this.viewingHistory()) return;
     const value = this.value();
     if (!value) return;
     this.clear();
@@ -149,6 +171,7 @@ export class GeneratorComponent {
   }
 
   cancel() {
+    if (this.viewingHistory()) return;
     this.clear();
     this.cancelled.emit();
   }

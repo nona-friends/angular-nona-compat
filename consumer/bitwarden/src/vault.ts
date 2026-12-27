@@ -33,6 +33,7 @@ import { profileMenu } from './session-profiles.js';
 import { newId } from './sdk.js';
 import { compileSearch } from './search.js';
 import { prepareCsv } from './csv-import.js';
+import { GeneratorHistory } from './generator-history.js';
 import { GeneratorComponent } from './generator.js';
 import { SshApprovalComponent, type SshPrompt } from './ssh-approval.js';
 import { cancelRequests, selectTestOrigin, testOrigin, testOrigins } from '@bitwarden/sdk-internal/nona-http.js';
@@ -69,7 +70,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
 @Component({
   standalone: true,
   selector: 'vault-desktop',
-  providers: [DesktopLanguage],
+  providers: [DesktopLanguage, GeneratorHistory],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [PageComponent, ItemGroupComponent, CardContentComponent, VaultRemountOnDirective,
     EllipsisPipe, PluralizePipe, ItemEditorComponent, SettingsComponent, BulkComponent, AccountGate, GeneratorComponent,
@@ -82,6 +83,7 @@ const defaults: Preferences = { pageSize: 5, showUsername: true, lockMinutes: 5,
 })
 export class VaultDesktop {
   readonly language = inject(DesktopLanguage);
+  private readonly generatorHistory = inject(GeneratorHistory);
   readonly label = (key: string) => this.language.label(key);
   readonly screen = signal<Screen>('start');
   readonly folders = signal<Folder[]>([]);
@@ -628,6 +630,7 @@ export class VaultDesktop {
           this.configRequest?.abort();
           this.signupState.set('disabled');
           this.profile = profile;
+          this.generatorHistory.open();
           // Account expiry applies even if the user disables the inactivity timer.
           const remaining = profile.sessionRemaining;
           if (!remaining) { this.lock(true); return; }
@@ -722,6 +725,8 @@ export class VaultDesktop {
       }
       const { profile, data } = opened;
       if (this.destroyed) { profile.dispose(); return; }
+      try { this.generatorHistory.open(profile); }
+      catch (error) { profile.dispose(); throw error; }
       this.profile = profile;
       this.alias.set(profile.alias);
       this.pinPrompt.set(false);
@@ -1037,6 +1042,7 @@ export class VaultDesktop {
   }
 
   start() {
+    this.generatorHistory.open();
     this.alert.set('');
     const sample = sampleVault();
     this.items.set(sample.items);
@@ -1054,6 +1060,7 @@ export class VaultDesktop {
   }
 
   end() {
+    this.generatorHistory.close();
     this.clipboardAllowed = false;
     this.navigationOpen.set(true);
     if (this.screen() === 'receive' && this.busy()) cancelRequests('recipient');

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { mkdtempSync, readFileSync, statSync, rmSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createTestGui } from '../../test-gui.mjs'
 import { exerciseBackupData } from './backup-data.test.mjs'
+import { exerciseGeneratorHistory } from './generator-history.test.mjs'
 import { exerciseSwitcher } from './switcher.test.mjs'
 import { exercisePin } from './pin.test.mjs'
 import { exercisePasswordChange } from './change-password.test.mjs'
@@ -98,6 +99,10 @@ async function runProfile() {
   await ui.click('Create profile')
   assert.ok(ui.find('button', 'Lock vault'), 'Failed to open the new SDK profile')
   console.log('PASS SDK local account created')
+  if (process.argv[2] === '--history') {
+    await exerciseGeneratorHistory(ui, alias, secret)
+    return
+  }
   if (process.argv[2] === '--switcher') {
     await ui.click('New item')
     await ui.click('Secure note')

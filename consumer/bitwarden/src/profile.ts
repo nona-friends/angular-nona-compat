@@ -5,6 +5,7 @@ import {
 } from '@bitwarden/sdk-internal';
 import { fromCipherView, toCipherView } from './cipher-map.js';
 import type { Folder, VaultItem } from './model.js';
+import { restoreHistory, type HistoryRecord } from './generator-history.js';
 import { newId } from './sdk.js';
 import type { Preferences } from './settings.js';
 import { type ProfileStorage, validAlias } from './storage.js';
@@ -47,6 +48,7 @@ interface Stored extends Header {
   encrypted: string;
 }
 interface Contents {
+  generatorHistory?: HistoryRecord[];
   id: string;
   alias: string;
   items: Cipher[];
@@ -188,6 +190,27 @@ export class LocalProfile {
     return content;
   }
 
+  readHistory() {
+    if (this.disposed || !this.previous) throw Error('Profile closed');
+    return restoreHistory(this.contents(JSON.parse(this.previous).encrypted).generatorHistory);
+  }
+
+  writeHistory(entries: HistoryRecord[]) {
+    const previous = this.previous;
+    if (this.disposed || !previous) throw Error('Profile closed');
+    const record: Stored = JSON.parse(previous);
+    const content = this.contents(record.encrypted);
+    content.generatorHistory = entries;
+    const crypto = this.client.crypto();
+    try {
+      record.encrypted = crypto.encrypt_with_local_user_data_key(JSON.stringify(content));
+      record.localKeys = [...this.keys.records];
+    } finally { crypto.free(); }
+    const serialized = JSON.stringify(record);
+    this.storage.write(this.alias, previous, serialized);
+    this.previous = serialized;
+  }
+
   verifyPassword(password: string) {
     if (this.disposed || !password) throw Error('Unavailable profile');
     const { wrappedUserKey, kdf } = this.header;
@@ -255,6 +278,7 @@ export class LocalProfile {
         throw Error('Incomplete or mismatched SDK response');
       }
       const contents: Contents = {
+        generatorHistory: this.previous ? this.contents(JSON.parse(this.previous).encrypted).generatorHistory : undefined,
         id: this.header.id, alias: this.alias, items: encrypted.map(row => row.cipher), prefs: data.prefs,
         folders: data.folders.map(folder => folders.encrypt({
           id: folder.id as unknown as FolderId, name: folder.name,

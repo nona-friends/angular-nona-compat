@@ -528,6 +528,24 @@ async function exercise(port) {
       }
       return ssh
     }
+    if (process.argv[2] === '--history') {
+      const session = vault.generatorHistory.session()
+      assert.ok(!session.persistent && !session.list().length)
+      const before = calls.length
+      await click('Generator')
+      await click('Regenerate')
+      await click('Generator history')
+      assert.ok(find('password', 'History password 2'))
+      assert.equal(calls.length, before, 'Generator made a service request')
+      await click('Lock vault')
+      locked()
+      assert.equal(session.list().length, 0)
+      await signIn(password)
+      const fresh = vault.generatorHistory.session()
+      assert.ok(fresh !== session && !fresh.list().length)
+      console.log('PASS generator history stays in this isolated service session and clears on lock')
+      return
+    }
     if (process.argv[2] === '--ssh') {
       const expected = await addItems(['SSH key'])
       assert.equal(await vault.testSshRequest(item(sshName).id), false)

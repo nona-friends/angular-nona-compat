@@ -20,6 +20,9 @@ if (git('rev-parse', 'HEAD').toString().trim() !== revision) {
 }
 
 const modules = {
+  'libs/tools/generator/extensions/history/src/generated-credential.ts': 'upstream/generator/generated-credential.ts',
+  'libs/tools/generator/components/src/credential-generator-history.component.html':
+    'upstream/generator/credential-generator-history.component.html',
   'apps/desktop/src/app/components/avatar.component.ts': 'upstream/avatar/initials.ts',
   'libs/common/src/platform/misc/utils.ts': 'upstream/avatar/colors.ts',
   'apps/desktop/src/locales/en/messages.json': 'upstream/locales/en.ts',
@@ -106,7 +109,7 @@ for (const file of ['new-device-verification.component.html', 'new-device-verifi
   modules['libs/auth/src/angular/new-device-verification/' + file] = 'upstream/new-device-verification/' + file
 }
 for (const file of ['data/default-passphrase-boundaries.ts', 'data/default-password-boundaries.ts',
-  'engine/email-calculator.ts', 'engine/data.ts', 'engine/types.ts']) {
+  'engine/email-calculator.ts', 'engine/data.ts', 'engine/types.ts', 'metadata/data.ts']) {
   modules['libs/tools/generator/core/src/' + file] = 'upstream/generator/' + file
 }
 for (const file of ['components/import-source-select/picker-vendor-data.ts', 'models/import-options.ts',
@@ -287,6 +290,17 @@ async function compile() {
     const destination = resolve(project, 'src', target)
     await mkdir(dirname(destination), { recursive: true })
     let source = git('show', revision + ':' + path)
+    if (target === 'upstream/generator/generated-credential.ts') {
+      // Resolve the two type-only references against the pinned serialiser
+      // and algorithm metadata. Keep construction and JSON conversion intact.
+      const original = source.toString('utf8')
+      const marker = '/** A credential generation result */'
+      if (!original.includes(marker) || !original.includes('jsonValue: Jsonify<GeneratedCredential>') ||
+          !original.includes('readonly algorithm?: string')) throw Error('Review generator history format')
+      source = '// Bitwarden GPL-3.0. Modified for Nona on 2026-12-27. Type dependencies only.\n' +
+        'type CredentialType = keyof typeof import("./metadata/data.js").Type;\n' +
+        original.slice(original.indexOf(marker)).replace('Jsonify<GeneratedCredential>', 'ReturnType<GeneratedCredential["toJSON"]>')
+    }
     if (target === 'upstream/avatar/initials.ts') {
       // Local aliases contain no spaces or emoji. Retain Desktop's original
       // single-word fallback without importing its image renderer.

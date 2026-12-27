@@ -33,6 +33,7 @@ npm run test:profiles
 npm run test:profiles -- --change-password
 npm run test:profiles -- --switcher
 npm run test:profiles -- --ssh
+npm run test:profiles -- --history
 python3 ci/bitwarden-hint.test.py
 python3 ci/bitwarden-authenticator.test.py
 python3 ci/bitwarden-device.test.py
@@ -50,6 +51,7 @@ npm run test:server -- --new-device --authenticator --switch-challenge
 npm run test:server -- --new-device --close-after-submit
 npm run test:server -- --devices
 npm run test:server -- --ssh
+npm run test:server -- --history
 npm run test:server -- --background
 npm run test:server -- --team-code
 npm run test:server -- --my-items
@@ -749,6 +751,23 @@ email** uses a random name or a manually entered test hostname such as
 Applying a generated username leaves the drafted password intact. The
 generator contacts no provider and sets up no forwarding.
 
+### Generator history
+
+Open **Generator history** in the generator or its embedded editor. Each
+successful generation, including the initial suggestion, adds a masked entry.
+The newest 200 distinct values are retained. Browse three per page, reveal
+an individual entry or confirm a one-time clipboard write. Other applications
+can read the system clipboard. Locking and clearing history leave the clipboard
+untouched. **Confirm clear** removes the history but keeps the current draft.
+
+The client compiles Bitwarden's pinned history list template and uses its
+`GeneratedCredential` model and algorithm metadata. The adapter substitutes
+two type dependencies in the model. The controls, prompts, paging and storage
+are specific to this port. Offline test profiles keep the list in their existing
+SDK-encrypted payload. It is excluded from personal exports. The sample and
+isolated service use memory only, dropping the list at the end of the session.
+The generator makes no network requests. Use synthetic values only.
+
 ### SSH keys and the isolated approval dialog
 
 Choose **New item → SSH key**, enter a test name and press **Generate SSH key**.
@@ -1008,7 +1027,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Desktop navigation | Projected title and account action, collapsible list sidebar, session-specific commands, retained search field and local profile initials | Routed navigation, breadcrumbs, remote avatars and product tour |
 | Individual vault | Sample session, scoped list, sorting, basic and indexed search, paging, favorites, folders, archive, trash, restore, permanent delete, bulk operations, last five changes to passwords and hidden fields | Full search parity, attachments |
 | Items | Encryption and recovery of all eight types, field copying and reprompt, multiple addresses and match modes, note editing, card display, custom fields, SDK verification codes | Conditional clipboard clearing, full field parity and validation, SSH agent, passkeys |
-| Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, failure without randomness | Policies, history and forwarding providers |
+| Generator | SDK password and passphrase, local random username, plus and catch-all aliases, masking, apply, local and session history, failure without randomness | Policies, persistent service history and forwarding providers |
 | Settings | English and Russian window language, section navigation, cross-section search, validation, quick copy, switches, timeout presets, custom minutes and page size | Full translation, appearance and startup controls, persistent global display settings, routed pages, full security and device preferences |
 | Local profiles | Creation, master password change, lock, timeout, wrong password rejection, SDK unlock, damaged data rejection, stale writer rejection, switch, add and forget | Server password updates, biometrics, recovery and concurrent remote sessions |
 | Session PIN | Enroll, change, auto-submit, manual submission, switch to password, disable, end session on the fifth failure | PIN before first unlock, remote accounts and policies |
