@@ -265,7 +265,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sample, offline, remote]
+        suite: [sample, offline, remote, switch]
     steps:
       - uses: actions/checkout@v4
         with:

@@ -9,8 +9,11 @@ import pyatspi
 from bitwarden_desktop_fields import RegistrationProgress
 
 
-def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled):
+def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled,
+             *, phase, create_offline_profile):
     """Use bitwarden-desktop.py's PID-scoped AT-SPI helpers. Finish at the profile list."""
+    if phase not in ("remote", "switch"):
+        raise ValueError("Invalid loopback suite")
     timeout = 300
     hosts = {
         "A": "127.0.0.1:" + os.environ["NONA_BITWARDEN_TEST_PORT"],
@@ -238,8 +241,8 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     def register():
         # Observe the isolated server while the native SDK can block GTK.
         # The fixture itself enforces the original ticket and code lifetimes.
-        other = Path("/receipts/signup-A.log")
-        selected = Path("/receipts/signup-B.log")
+        other = Path(f"/receipts/{phase}-signup-A.log")
+        selected = Path(f"/receipts/{phase}-signup-B.log")
         progress = RegistrationProgress(timeout, print)
 
         def events():
@@ -463,8 +466,7 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
         paste("Profile alias", local)
         test_password("Test password", second=True)
         test_password("Confirm test password", second=True)
-        click("Create profile")
-        ready("Lock vault")
+        create_offline_profile()
         click("Lock vault")
         ready("Back to profiles")
         click("Back to profiles")
@@ -557,6 +559,15 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     ready(note_name)
     print("Verified secure note and manual sync in GTK")
 
+    # The switch job starts with real server data and the same challenge gates.
+    # It owns its own pair of fixtures, profile creation budget and X11 session.
+    if phase == "switch":
+        lock()
+        click("Back to profiles")
+        fixed_environment("Test server · ", "B")
+        check_challenge_switch()
+        return
+
     ready("Send")
     click("Send")
     ready("New text Send")
@@ -631,4 +642,3 @@ def exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_tex
     receive_after_lock()
     print("Verified secure note, hidden Send and final lock after signing in again")
     check_registration_destination()
-    check_challenge_switch()

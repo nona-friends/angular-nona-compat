@@ -553,9 +553,10 @@ if phase == "form":
     xdo("key", "alt+F4")
     sys.exit(0)
 
-if phase == "remote":
+if phase in ("remote", "switch"):
     from bitwarden_desktop_remote import exercise
-    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled)
+    exercise(wait_for, visible, find, click, paste, test_password, xdo, wait_text, type_masked, disabled,
+             phase=phase, create_offline_profile=create_offline_profile)
     xdo("key", "alt+F4")
     sys.exit(0)
 

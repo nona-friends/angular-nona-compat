@@ -99,7 +99,7 @@ See [the report](../../REPORT.md) for the separate execution results.
 The `desktop` job packages the ELF, compat archive, corresponding source archives, notices,
 dependency lock, upstream revision list and SHA-256 checksums as
 `desktop-build-ubuntu-x64`. This is a build artifact. Check the results
-of the three GTK jobs for that same workflow run before relying on it.
+of the four GTK jobs for that same workflow run before relying on it.
 In a clean directory on Ubuntu 24.04 x86-64 with GTK 4.14 or later,
 extract the archive and run the following in a graphical session.
 
@@ -111,11 +111,11 @@ chmod +x desktop
 
 For X11 acceptance, each job verifies the same downloaded artifact.
 `sample` checks the disposable session, `offline` runs two processes
-against the same private directory, and `remote` uses a disposable
-loopback service. Each has a separate `desktop-gtk-<suite>` archive with
+against the same private directory, and `remote` and `switch` each use
+two independent disposable loopback services. Each has a separate `desktop-gtk-<suite>` archive with
 library versions, timing, lifecycle markers and exit status. To reproduce
 one job from the repository root after extracting into `out/native` use
-the following and substitute `offline` or `remote` for `sample` as needed.
+the following and substitute `offline`, `remote` or `switch` for `sample` as needed.
 
 ```sh
 suite=sample
@@ -1076,7 +1076,7 @@ session and its limitations see the [verification report](../../REPORT.md).
 | Data exchange | Source search, verified partial export, staged restore of five personal types, CSV logins and notes, imports to a test account or team | Full-fidelity backups, multi-collection imports, other formats, IPC and OS integrations |
 | Keyboard | Search focus, Escape, settings, generator, note creation, lock and saved login copy actions including a synthetic team code | GTK focus and shortcut verification, system-wide shortcuts |
 
-For the offline X11 scenario the test harness enables
+For the offline and switch X11 scenarios the test harness enables
 `NONA_BITWARDEN_TEST_PROFILE_TRACE=1` in the isolated fixture directory.
 Only four fixed profile creation markers are accepted. They distinguish SDK
 initialization, successful initialization, committed storage and failure.
@@ -1099,10 +1099,10 @@ then export, restore, switch profiles and change the second test
 profile's master password. The driver checks that the PIN is gone and
 only the new password unlocks the saved note.
 
-The remote X11 job distinguishes the selected server's registration receipt,
+Each loopback X11 job distinguishes the selected server's registration receipt,
 the password prelogin step, the first device challenge and the visible GTK
 verification field. The loopback fixtures record only fixed stage names in
-`signup-A.log` and `signup-B.log`. Changing the registration alias discards
+`<suite>-signup-A.log` and `<suite>-signup-B.log`. Changing the registration alias discards
 the first request. The driver expects a second request on B and none on A.
 Rejection, expiry, missing or reordered stages fail the scenario.
 
@@ -1110,7 +1110,7 @@ The test server enforces a 300-second registration ticket starting at issue
 and a 120-second device challenge. The driver allows up to 300 seconds from
 submission to observe acceptance and up to 300 seconds from acceptance to
 observe the challenge. Once issued, GTK has 50 seconds to present the field.
-No request is replayed. The remote suite still has 3,300 seconds in total.
+No request is replayed. Each loopback job has a separate limit of 3,300 seconds.
 
 The remote job tests server registration, a personal note, a hidden
 Send, a team, a shared folder and an organization note. It checks the
@@ -1120,12 +1120,16 @@ verifies both notes and the Send. It also imports a CSV
 note to the team and checks the owner and text across another login.
 It also joins a second team as a member, adds a note to **My items**,
 locks and checks the same filtered view after signing in again.
-After checking the registration destination it switches away from
-device verification and Authenticator to a local profile.
-The X11 driver then copies a synthetic link inside Xvfb, locks the owner,
-pastes it into the masked recipient form and clears the private clipboard.
-It checks the hidden state and revealed fixture text. Each launch requires
-normal teardown and exit 0.
+It copies a synthetic link inside Xvfb, locks the owner, pastes the link into
+the masked recipient form and clears the private clipboard. It checks the
+hidden state, revealed fixture text and selected registration environment.
+
+The switch job registers a separate account, signs in through both challenges,
+creates and syncs a personal note, then locks the account. It creates a local
+profile using the same SDK and storage checks as the offline job. It switches
+away during device verification and Authenticator, verifies that no vault
+controls are exposed, and unlocks the selected local profile. The driver
+checks the file permissions and each process must close normally with exit 0.
 The Windows memory test injects synthetic CSV and backup file sources. It provides
 no evidence for Linux filesystem operations or actual GTK input.
 

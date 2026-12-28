@@ -48,6 +48,33 @@ and assertion remain missing. The connection test uses an in-process
 requester. External native messaging remains unimplemented. These changes
 require a fresh Desktop run before counting any new native result.
 
+### Desktop execution on d761d6b
+
+[Run 52158339676](https://github.com/nona-friends/angular-nona-compat/actions/runs/52158339676)
+built the installed Angular 21.2.27 consumer without platform-browser and
+published the [ELF, source and checksums](https://github.com/nona-friends/angular-nona-compat/actions/runs/52158339676/artifacts/18006943043).
+All three X11 jobs used ELF SHA-256
+`a9c25d1bbcc3695fb41c951c8e1c5117d2c59435c6a81c0dd21a61725962e388`.
+The SDK, transport and four GTK forms passed. One of 25 checks failed.
+
+| X11 session | Observed result |
+| --- | --- |
+| [Sample](https://github.com/nona-friends/angular-nona-compat/actions/runs/52158339676/job/161383022847) | Passed the connection heading and both choices, passkey warnings, generator history, Cyrillic search, locale change and SSH approval. Exit 0. |
+| [Offline](https://github.com/nona-friends/angular-nona-compat/actions/runs/52158339676/job/161383022776) | Passed both launches, encrypted export and restore, profile switching and password change. The two saves took 420.6 and 266.0 seconds. Both exits were 0. |
+| [Loopback](https://github.com/nona-friends/angular-nona-compat/actions/runs/52158339676/job/161383022755) | Registration, both challenges, device removal, shared records, import, My items and Send passed. Creating the local switch target timed out while waiting for Lock vault after 300 seconds. |
+
+The combined loopback driver had spent 2,828 of 3,300 seconds before creating
+the local profile. [The previous run](https://github.com/nona-friends/angular-nona-compat/actions/runs/52119930134/job/161308120426)
+completed both interruption checks. Its [offline job](https://github.com/nona-friends/angular-nona-compat/actions/runs/52119930134/job/161308120389)
+exceeded the 600-second profile bound and its [sample job](https://github.com/nona-friends/angular-nona-compat/actions/runs/52119930134/job/161308120430)
+missed the connection heading. These runs remain separate results.
+
+The new switch job uses the same ELF in an independent X11 session. It
+registers on fresh fixtures, writes a note, syncs and locks before creating
+the local profile. It uses the offline save and readiness checks and still
+requires both challenge interruptions and a real local unlock. Each server
+job has 3,300 seconds. Registration and challenge lifetimes are unchanged.
+
 ### Offline GTK and two incomplete scenarios on ad002c1
 
 [The build](https://github.com/nona-friends/angular-nona-compat/actions/runs/52110567515/job/161155128265) verified the published v0.2.0

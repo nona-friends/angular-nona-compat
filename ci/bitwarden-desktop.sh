@@ -5,8 +5,8 @@ if [[ ${1:-} != --in-xvfb ]]; then
   [[ $# -le 1 ]]
   case "${1:-}" in
     --check-form|--sample) budget=1200 ;;
-    --offline|--remote) budget=3300 ;;
-    "") budget=7800 ;;
+    --offline|--remote|--switch) budget=3300 ;;
+    "") budget=11100 ;;
     *) exit 2 ;;
   esac
   source /etc/os-release
@@ -41,7 +41,8 @@ case "${1:-}" in
   --sample) phases=(sample) ;;
   --offline) phases=(create reopen) ;;
   --remote) phases=(remote) ;;
-  "") phases=(sample create reopen remote) ;;
+  --switch) phases=(switch) ;;
+  "") phases=(sample create reopen remote switch) ;;
   *) exit 2 ;;
 esac
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
@@ -79,14 +80,14 @@ fi
 for phase in "${phases[@]}"; do
 phase_start=$SECONDS
 printf '%s started\n' "$phase" | tee -a /receipts/timing.log
-if [[ $phase == remote ]]; then
+if [[ $phase == remote || $phase == switch ]]; then
   # Both fixtures stay alive throughout this phase. Each binds its own
   # ephemeral loopback port and has independent in-memory registration state.
   ports=()
   for environment in A B; do
     port_file=$(mktemp)
     python3 -u /ci/bitwarden-desktop.server.py --authenticator --new-device \
-      --registration-log "/receipts/signup-$environment.log" > "$port_file" &
+      --registration-log "/receipts/$phase-signup-$environment.log" > "$port_file" &
     fixture=$!
     fixtures+=("$fixture")
     timeout 10 bash -c 'until grep -Eq "^[0-9]{4,5}$" "$2"; do kill -0 "$1" || exit 1; sleep .05; done' _ "$fixture" "$port_file"
@@ -97,10 +98,10 @@ if [[ $phase == remote ]]; then
   [[ ${ports[0]} != "${ports[1]}" ]]
   export NONA_BITWARDEN_TEST_PORT="${ports[0]}" NONA_BITWARDEN_TEST_ALT_PORT="${ports[1]}"
 fi
-# The offline driver observes only fixed creation milestones. A separate
+# Both profile creation paths observe only fixed milestones. A separate
 # stream keeps the existing ready/closed assertion intact.
 unset NONA_BITWARDEN_TEST_PROFILE_TRACE
-if [[ $phase == create || $phase == reopen ]]; then
+if [[ $phase == create || $phase == reopen || $phase == switch ]]; then
   export NONA_BITWARDEN_TEST_PROFILE_TRACE=1
   : >"/receipts/profile-$phase.log"
 fi
@@ -113,7 +114,7 @@ while IFS= read -r event; do
   case "$event" in
     ready|closed) printf '%s\n' "$event" ;;
     profile-init|profile-initialized|profile-saved|profile-failed)
-      if [[ $phase == create || $phase == reopen ]]; then
+      if [[ $phase == create || $phase == reopen || $phase == switch ]]; then
         printf '%s\n' "$event" >>"/receipts/profile-$phase.log"
       fi
       ;;
@@ -140,7 +141,7 @@ wait "$filter"
 printf '%s total_seconds=%s\n' "$phase" "$((SECONDS - phase_start))" | tee -a /receipts/timing.log
 test "$status" -eq 0
 [[ $(cat "$events") == $'ready\nclosed' ]]
-if [[ $phase == remote ]]; then
+if [[ $phase == remote || $phase == switch ]]; then
   for index in "${!fixtures[@]}"; do
     fixture=${fixtures[index]}
     kill "$fixture"
@@ -149,6 +150,12 @@ if [[ $phase == remote ]]; then
     unset 'fixtures[index]'
   done
   unset NONA_BITWARDEN_TEST_PORT NONA_BITWARDEN_TEST_ALT_PORT
+fi
+if [[ $phase == switch ]]; then
+  switched="$NONA_BITWARDEN_TEST_DIR/nona-bitwarden-test-v1-switch-fixture.enc"
+  test -s "$switched"
+  test "$(stat -c %a "$switched")" = 600
+  if grep -qE 'otherFixtureOnly428|desktopFixtureOnly773|Synthetic GTK note body' "$switched"; then exit 1; fi
 fi
 if [[ $phase != create && $phase != reopen ]]; then continue; fi
 test -s "$profile"
