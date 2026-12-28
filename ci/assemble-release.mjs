@@ -95,7 +95,11 @@ async function angularForms() {
     assert.ok(result.major === major && result.core === core && result.commit === process.env.GITHUB_SHA,
       'Forms consumer revision or compiler row mismatch')
     for (const name of ['forms', 'workspace']) {
-      assert.match(result[name], /^[0-9a-f]{64}$/, 'Missing AOT bundle hash for ' + name)
+      const bundle = join(path, name + '.js')
+      const stat = await lstat(bundle)
+      assert.ok(stat.isFile() && stat.size > 0)
+      assert.equal(result[name], await checksum(bundle), 'AOT bundle hash mismatch for ' + name)
+      assert.ok(!entries.includes('./' + row + '/' + name + '.js'), 'AOT bundle included in native evidence')
     }
     for (const [filename, hash, extras] of [
       ['workspace-lock.json', result.workspaceLock, []],

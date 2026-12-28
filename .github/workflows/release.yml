@@ -72,7 +72,7 @@ jobs:
           grep -Fx 'stage=complete' verified/commands/status.txt
           grep -Fx 'exit=0' verified/commands/status.txt
           cmp verified/commands/node.log verified/commands/elf.log
-          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe --exclude=consumer-native --exclude=consumer-forms -C verified .
+          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe --exclude=consumer-native --exclude=consumer-forms --exclude=forms.js --exclude=workspace.js -C verified .
           node ci/assemble-release.mjs angular
           (cd release && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -86,6 +86,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,6 +100,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/21" --jq 'select(.merged and .base.ref == "main" and .head.ref == "codex/angular-0.3.0") | .merge_commit_sha')" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           test "$(git rev-parse "$GITHUB_REF_NAME^{commit}")" = "$GITHUB_SHA"
           (cd release && sha256sum -c SHA256SUMS)
           grep -Eq '^# v0\.2\.0([[:space:]]|$)' CHANGELOG.md

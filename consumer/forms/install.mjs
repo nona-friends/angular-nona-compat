@@ -34,6 +34,9 @@ export async function testInstalledForms({ directory, version, major, npm, run, 
   const receipts = resolve('out', 'forms-row-' + major)
   await mkdir(receipts, {recursive:true})
   const digest = async file => createHash('sha256').update(await readFile(resolve(directory, file))).digest('hex')
+  for (const file of ['forms.js', 'workspace.js']) {
+    await copyFile(resolve(directory, file), resolve(receipts, file))
+  }
   await writeFile(resolve(receipts, 'workspace-lock.json'), coreLock)
   await copyFile(resolve(directory, 'package-lock.json'), resolve(receipts, 'package-lock.json'))
   await writeFile(resolve(receipts, 'results.json'), JSON.stringify({

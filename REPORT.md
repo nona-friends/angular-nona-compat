@@ -7,7 +7,8 @@ accepts a branch creation by the owner at the reviewed merge of PR 21.
 It checks the five push workflows on main before creating the tag, then
 dispatches the full release workflow on that tag. It has no checkout and
 never moves a tag. Direct pushes of the release tag also run the release
-workflow. Only the exact v0.3.0 tag can publish this version.
+workflow. Both paths require the v0.3.0 tag to resolve to the merge
+commit of PR 21 before publishing.
 
 The [external consumer workflow](.github/workflows/consumer.yml) runs
 the core-only project before installing Angular Forms. Each major then
@@ -24,9 +25,10 @@ forms executable and its receipts before publication. The forms ELF is
 a workflow artifact. The native evidence archive includes its checksum,
 system library report and log under `forms/`. Each `forms-row-<major>/`
 includes the tested bundle hashes, the core-only `workspace-lock.json`
-and the Forms `package-lock.json`. The validator
-checks those receipts against the release commit, compiler row and
-package integrity before listing the tested majors. The ticket desk
+and the Forms `package-lock.json`. The validator checks those receipts
+against the release commit, compiler row and package integrity. It
+compares both bundle hashes with the JavaScript files in the workflow
+artifacts. Those JavaScript files stay out of the evidence archive. The ticket desk
 executables are separate release assets. No forms GTK result is implied
 for Angular 19–22 or Wayland. The sections below describe earlier runs.
 

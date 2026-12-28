@@ -38,13 +38,15 @@ const sha = createHash('sha256').update(header).digest('hex')
 const forms = resolve(directory, 'verified/forms')
 const evidence = resolve(directory, 'release/native-evidence.tar.gz')
 const rowPaths = [18,19,20,21,22].map(major => './forms-row-' + major)
-const packForms = (...exclude) => execFileSync('tar', ['-czf', evidence, ...exclude, '-C', dirname(forms), './forms', ...rowPaths])
+const packForms = (...exclude) => execFileSync('tar', ['-czf', evidence, '--exclude=forms.js', '--exclude=workspace.js', ...exclude, '-C', dirname(forms), './forms', ...rowPaths])
 if (archive) {
   await mkdir(forms, {recursive:true})
   for (const [i, path] of rowPaths.entries()) {
     const major = 18 + i
     const target = resolve(dirname(forms), path)
     await mkdir(target)
+    await writeFile(resolve(target, 'forms.js'), header)
+    await writeFile(resolve(target, 'workspace.js'), header)
     const pinned = JSON.parse(await readFile('matrix/' + major + '/package.json', 'utf8'))
     const core = pinned.dependencies['@angular/core']
     const packages = {
@@ -129,6 +131,8 @@ if (archive) {
     reject(reason)
     await writeFile(path, original)
   }
+  await rejectForms('../forms-row-18/forms.js', 'incorrect bundle', /AOT bundle hash mismatch for forms/)
+  await rejectForms('../forms-row-21/workspace.js', 'incorrect bundle', /AOT bundle hash mismatch for workspace/)
   await rejectForms('../forms-row-20/results.json', '{}', /Forms consumer revision or compiler row mismatch/)
   await rejectForms('../forms-row-19/workspace-lock.json', '{}', /Forms consumer lock mismatch/)
   await rejectForms('../forms-row-22/package-lock.json', '{}', /Forms consumer lock mismatch/)
