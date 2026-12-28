@@ -2,6 +2,13 @@
 
 ## v0.3.0 release checks
 
+The [one-version release request](.github/workflows/request-angular-0.3.0.yml)
+accepts a branch creation by the owner at the reviewed merge of PR 21.
+It checks the five push workflows on main before creating the tag, then
+dispatches the full release workflow on that tag. It has no checkout and
+never moves a tag. Direct pushes of the release tag also run the release
+workflow. Only the exact v0.3.0 tag can publish this version.
+
 The [external consumer workflow](.github/workflows/consumer.yml) runs
 the core-only project before installing Angular Forms. Each major then
 builds the [forms example](consumer/forms) with its matching dependencies,
@@ -16,7 +23,8 @@ validator compares 28 package files with the checkout and checks the
 forms executable and its receipts before publication. The forms ELF is
 a workflow artifact. The native evidence archive includes its checksum,
 system library report and log under `forms/`. Each `forms-row-<major>/`
-adds the installed lockfile and tested bundle hashes. The validator
+includes the tested bundle hashes, the core-only `workspace-lock.json`
+and the Forms `package-lock.json`. The validator
 checks those receipts against the release commit, compiler row and
 package integrity before listing the tested majors. The ticket desk
 executables are separate release assets. No forms GTK result is implied

@@ -56,9 +56,14 @@ if (archive) {
     }
     const lock = JSON.stringify({packages})
     await writeFile(resolve(target, 'package-lock.json'), lock)
+    const coreOnly = Object.fromEntries(Object.entries(packages)
+      .filter(([name]) => !['forms','common','platform-browser'].some(peer => name === 'node_modules/@angular/' + peer)))
+    const workspaceLock = JSON.stringify({packages:coreOnly})
+    await writeFile(resolve(target, 'workspace-lock.json'), workspaceLock)
     await writeFile(resolve(target, 'results.json'), JSON.stringify({
       major, core, commit:'a'.repeat(40), forms:sha, workspace:sha,
       lock:createHash('sha256').update(lock).digest('hex'),
+      workspaceLock:createHash('sha256').update(workspaceLock).digest('hex'),
     }))
   }
   await writeFile(resolve(forms, 'consumer-forms'), header)
@@ -125,6 +130,7 @@ if (archive) {
     await writeFile(path, original)
   }
   await rejectForms('../forms-row-20/results.json', '{}', /Forms consumer revision or compiler row mismatch/)
+  await rejectForms('../forms-row-19/workspace-lock.json', '{}', /Forms consumer lock mismatch/)
   await rejectForms('../forms-row-22/package-lock.json', '{}', /Forms consumer lock mismatch/)
   await rejectForms('consumer-forms', Buffer.alloc(64), /ELF header/)
   await rejectForms('SHA256SUMS', '0'.repeat(64) + '  consumer-forms\n', /Angular forms ELF checksum mismatch/)
