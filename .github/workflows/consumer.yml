@@ -39,6 +39,11 @@ jobs:
           path: out/native-commands/receipts/
       - if: matrix.major == 18
         run: npm run test:consumer -- 18 --elf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forms-row-${{ matrix.major }}
+          path: out/forms-row-${{ matrix.major }}/
+          if-no-files-found: error
       - if: matrix.major == 18
         name: Run the installed forms ELF in clean Ubuntu
         shell: bash

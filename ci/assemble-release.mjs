@@ -85,10 +85,39 @@ async function angularForms() {
     const packed = execFileSync('tar', ['-xOzf', archive, member], {maxBuffer: bytes.length + 1024})
     assert.ok(packed.equals(bytes), 'Forms receipt differs from native evidence: ' + name)
   }
-  // The consumer workflow gates the logical and workspace checks on each
-  // pinned major. Only its Angular 18 job supplies a native forms receipt.
+  const checked = []
+  for (const major of majors) {
+    const row = 'forms-row-' + major
+    const path = join(evidence, row)
+    const pinned = JSON.parse(await readFile('matrix/' + major + '/package.json', 'utf8'))
+    const core = pinned.dependencies['@angular/core']
+    const result = JSON.parse(await readFile(join(path, 'results.json'), 'utf8'))
+    assert.ok(result.major === major && result.core === core && result.commit === process.env.GITHUB_SHA,
+      'Forms consumer revision or compiler row mismatch')
+    for (const name of ['forms', 'workspace']) {
+      assert.match(result[name], /^[0-9a-f]{64}$/, 'Missing AOT bundle hash for ' + name)
+    }
+    const lock = join(path, 'package-lock.json')
+    assert.equal(result.lock, await checksum(lock), 'Forms consumer lock mismatch')
+    const packages = JSON.parse(await readFile(lock, 'utf8')).packages
+    for (const name of ['core', 'common', 'forms', 'platform-browser', 'compiler', 'compiler-cli']) {
+      assert.equal(packages['node_modules/@angular/' + name].version, core, 'Forms dependency ' + name)
+    }
+    assert.equal(packages['node_modules/typescript'].version, pinned.devDependencies.typescript)
+    const installed = packages['node_modules/' + packageJson.name]
+    assert.equal(installed.version, packageJson.version)
+    assert.equal(installed.integrity, tarball.integrity, 'Forms package integrity')
+    for (const name of ['results.json', 'package-lock.json']) {
+      const file = await readFile(join(path, name))
+      const member = './' + row + '/' + name
+      assert.ok(entries.includes(member), 'Missing forms row in native evidence')
+      const packed = execFileSync('tar', ['-xOzf', archive, member], {maxBuffer: file.length + 1024})
+      assert.ok(packed.equals(file), 'Mismatched forms row in native evidence')
+    }
+    checked.push(major)
+  }
   return {
-    logical_majors: majors, workspace_majors: majors,
+    logical_majors: checked, workspace_majors: checked,
     native: {result:'pass', framework_major:18, display:'X11/Xvfb', sha256, binary_included:false,
       native_evidence:'native-evidence.tar.gz', receipt_directory:'forms/'}
   }

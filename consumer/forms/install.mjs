@@ -1,7 +1,8 @@
 // Run after the core-only installed consumer has passed. Angular declares
 // platform-browser as a peer of Forms. It must remain outside the bundle.
 import assert from 'node:assert/strict'
-import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { checkForms } from './check.mjs'
 
@@ -27,6 +28,17 @@ export async function testInstalledForms({ directory, version, major, npm, run, 
   assert.match(result, /platform-browser: absent/)
   console.log(result)
   await checkForms(await readFile(resolve(directory, 'forms.js'), 'utf8'))
+  // exerciseWorkspace and checkForms both returned successfully. Record the
+  // exact installed versions and outputs for this row of the release matrix.
+  const receipts = resolve('out', 'forms-row-' + major)
+  await mkdir(receipts, {recursive:true})
+  const digest = async file => createHash('sha256').update(await readFile(resolve(directory, file))).digest('hex')
+  await copyFile(resolve(directory, 'package-lock.json'), resolve(receipts, 'package-lock.json'))
+  await writeFile(resolve(receipts, 'results.json'), JSON.stringify({
+    major: Number(major), core: version, commit: process.env.GITHUB_SHA ?? null,
+    forms: await digest('forms.js'), workspace: await digest('workspace.js'),
+    lock: await digest('package-lock.json'),
+  }, null, 2) + '\n')
   if (elf) {
     console.log(run(process.execPath, [...cli, 'forms-elf', '--no-platform-browser', '--elf'], directory))
     await mkdir('out/forms', {recursive:true})

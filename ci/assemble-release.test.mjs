@@ -37,9 +37,30 @@ header.writeUInt16LE(62,18)
 const sha = createHash('sha256').update(header).digest('hex')
 const forms = resolve(directory, 'verified/forms')
 const evidence = resolve(directory, 'release/native-evidence.tar.gz')
-const packForms = (...exclude) => execFileSync('tar', ['-czf', evidence, ...exclude, '-C', dirname(forms), './forms'])
+const rowPaths = [18,19,20,21,22].map(major => './forms-row-' + major)
+const packForms = (...exclude) => execFileSync('tar', ['-czf', evidence, ...exclude, '-C', dirname(forms), './forms', ...rowPaths])
 if (archive) {
   await mkdir(forms, {recursive:true})
+  for (const [i, path] of rowPaths.entries()) {
+    const major = 18 + i
+    const target = resolve(dirname(forms), path)
+    await mkdir(target)
+    const pinned = JSON.parse(await readFile('matrix/' + major + '/package.json', 'utf8'))
+    const core = pinned.dependencies['@angular/core']
+    const packages = {
+      [pkg]: {version:packageJson.version, integrity:integrity(archive)},
+      'node_modules/typescript': {version:pinned.devDependencies.typescript},
+    }
+    for (const name of ['core','common','forms','platform-browser','compiler','compiler-cli']) {
+      packages['node_modules/@angular/' + name] = {version:core}
+    }
+    const lock = JSON.stringify({packages})
+    await writeFile(resolve(target, 'package-lock.json'), lock)
+    await writeFile(resolve(target, 'results.json'), JSON.stringify({
+      major, core, commit:'a'.repeat(40), forms:sha, workspace:sha,
+      lock:createHash('sha256').update(lock).digest('hex'),
+    }))
+  }
   await writeFile(resolve(forms, 'consumer-forms'), header)
   await writeFile(resolve(forms, 'SHA256SUMS'), sha + '  consumer-forms\n')
   await writeFile(resolve(forms, 'forms.log'), 'Synthetic fixture\nPASS Angular forms GTK X11\n')
@@ -103,6 +124,8 @@ if (archive) {
     reject(reason)
     await writeFile(path, original)
   }
+  await rejectForms('../forms-row-20/results.json', '{}', /Forms consumer revision or compiler row mismatch/)
+  await rejectForms('../forms-row-22/package-lock.json', '{}', /Forms consumer lock mismatch/)
   await rejectForms('consumer-forms', Buffer.alloc(64), /ELF header/)
   await rejectForms('SHA256SUMS', '0'.repeat(64) + '  consumer-forms\n', /Angular forms ELF checksum mismatch/)
   await rejectForms('SHA256SUMS', sha + '  consumer-native\n', /Angular forms ELF checksum mismatch/)

@@ -15,7 +15,10 @@ release commit, run, framework versions and binaries. The release
 validator compares 28 package files with the checkout and checks the
 forms executable and its receipts before publication. The forms ELF is
 a workflow artifact. The native evidence archive includes its checksum,
-system library report and log under `forms/`. The standalone ticket desk
+system library report and log under `forms/`. Each `forms-row-<major>/`
+adds the installed lockfile and tested bundle hashes. The validator
+checks those receipts against the release commit, compiler row and
+package integrity before listing the tested majors. The ticket desk
 executables are separate release assets. No forms GTK result is implied
 for Angular 19–22 or Wayland. The sections below describe earlier runs.
 

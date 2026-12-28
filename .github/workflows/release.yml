@@ -42,6 +42,10 @@ jobs:
           path: verified/consumer
       - uses: actions/download-artifact@v4
         with:
+          pattern: forms-row-*
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
           name: angular-forms-native
           path: verified/forms
       - uses: actions/download-artifact@v4
