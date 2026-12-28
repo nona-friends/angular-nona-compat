@@ -55,5 +55,20 @@ and run the same ELF acceptance before advertising support. Do not duplicate
 the tree or GUI code per row.
 
 Arbitrary HTML/CSS, SSR/hydration, browser libraries, Router, animations, HMR
-and registry publication are outside the initial release. Forms integration
-is optional. Ordinary two-way value binding is required.
+and registry publication are outside the initial release. The optional Angular Forms entry point must support standalone
+NInput and preserve ordinary two-way value binding in projects without Forms.
+
+## Installed forms and workspace acceptance
+
+Run the packed CLI on every pinned major. Check a nested entry point,
+inherited aliases, external templates and the emitted JavaScript used by
+the linker. Reject sources and inherited configurations outside the
+dedicated source tree. Keep the package and its subpaths reserved.
+
+For the optional value accessor, test user edits, programmatic writes,
+validators, reset, disabling, template-driven and reactive controls,
+deferred updates on blur, Enter, explicit submit and teardown. Check
+Angular stability and the applied native scene separately. Reject browser
+platform imports in this consumer. The GTK check uses real X11 input on
+the Angular 18 build. A disabled control cannot accept edits. Removing
+a widget does not promise a final blur event.

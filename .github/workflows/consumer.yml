@@ -14,7 +14,7 @@ concurrency:
 jobs:
   consumer:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 42
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +39,19 @@ jobs:
           path: out/native-commands/receipts/
       - if: matrix.major == 18
         run: npm run test:consumer -- 18 --elf
+      - if: matrix.major == 18
+        name: Run the installed forms ELF in clean Ubuntu
+        shell: bash
+        run: |
+          chmod +x out/forms/consumer-forms
+          (cd out/forms && sha256sum consumer-forms > SHA256SUMS)
+          docker run --rm -v "$PWD/out/forms/consumer-forms:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/forms:/receipts" ubuntu:24.04 bash /ci/forms-desktop.sh 2>&1 | tee out/forms/forms.log
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.major == 18
+        with:
+          name: angular-forms-native
+          path: out/forms/
+          if-no-files-found: error
       - if: matrix.major == 18
         name: Run the installed consumer ELF in clean Ubuntu
         shell: bash

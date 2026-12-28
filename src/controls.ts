@@ -1,4 +1,4 @@
-import { Component, Directive, ElementRef, Input, Renderer2, ViewChild, booleanAttribute, inject, model,
+import { Component, Directive, ElementRef, Input, InjectionToken, Renderer2, ViewChild, booleanAttribute, inject, model,
   type OnChanges, type SimpleChanges } from '@angular/core';
 
 export type NativeWidth = number | 'auto' | 'fill';
@@ -49,6 +49,16 @@ export class NButton extends NativeBindings {
   @Input({transform: booleanAttribute}) autofocus = false;
 }
 
+// The optional forms directive owns the displayed value in forms mode.
+// Keeping this port in core avoids an @angular/forms dependency in other apps.
+export interface TextFieldBinding {
+  text(): string;
+  disabled(): boolean;
+  edit(text: string): void;
+  touch(): void;
+}
+export const TEXT_FIELD_BINDING = new InjectionToken<TextFieldBinding>('NInput forms');
+
 // Keep the inner entry on Angular's custom renderer instruction path even
 // with the Angular 22 compiler's optimization for directive-free templates.
 @Directive({selector: 'input[nonaEntry]', standalone: true})
@@ -58,13 +68,19 @@ export class NativeEntry {}
   selector: 'n-input', standalone: true, imports: [NativeEntry],
   host: { 'data-nona-field': 'text' },
   template: `
-    <input nonaEntry #entry type="text" [value]="value()" [disabled]="disabled" [autofocus]="autofocus"
-      [placeholder]="placeholder" (input)="value.set(entry.value)">
-    @if (placeholder && !value()) { <span>{{ placeholder }}</span> }
+    <input nonaEntry #entry type="text" [value]="displayValue()" [disabled]="disabled || binding?.disabled() === true" [autofocus]="autofocus"
+      [placeholder]="placeholder" (input)="edit(entry.value)" (blur)="binding?.touch()">
+    @if (placeholder && !displayValue()) { <span>{{ placeholder }}</span> }
   `,
 })
 export class NInput {
   readonly value = model('');
+  protected readonly binding = inject(TEXT_FIELD_BINDING, { self: true, optional: true });
+  displayValue() { return this.binding?.text() ?? this.value(); }
+  protected edit(text: string) {
+    if (this.binding) this.binding.edit(text);
+    else this.value.set(text);
+  }
   @Input() placeholder = '';
   @Input({transform: booleanAttribute}) disabled = false;
   @Input({transform: booleanAttribute}) autofocus = false;

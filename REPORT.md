@@ -1,5 +1,24 @@
 # Verification
 
+## v0.3.0 release checks
+
+The [external consumer workflow](.github/workflows/consumer.yml) runs
+the core-only project before installing Angular Forms. Each major then
+builds the [forms example](consumer/forms) with its matching dependencies,
+reinstalls offline, and exercises the Angular application in a test window.
+The Angular 18 row also builds a separate ELF. The GTK driver exercises
+real input, Enter, blur, a checkbox, disabled state, reset and window close
+in a clean Ubuntu container on X11 under Xvfb.
+
+Use the published `test-report.json` and `build-manifest.json` for the
+release commit, run, framework versions and binaries. The release
+validator compares 28 package files with the checkout and checks the
+forms executable and its receipts before publication. The forms ELF is
+a workflow artifact. The native evidence archive includes its checksum,
+system library report and log under `forms/`. The standalone ticket desk
+executables are separate release assets. No forms GTK result is implied
+for Angular 19–22 or Wayland. The sections below describe earlier runs.
+
 ## v0.2.0 release checks
 
 The release candidate reuses the five compiler rows below. The versioned

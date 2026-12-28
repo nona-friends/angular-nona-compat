@@ -1,0 +1,25 @@
+<n-column width="fill" [padding]="20" [gap]="12">
+  <h2>{{ receipt }}</h2>
+  <form [formGroup]="details" #form="ngForm" (ngSubmit)="save()">
+    <n-text>Title {{ title.status }}</n-text>
+    <n-input aria-label="Title" autofocus formControlName="title" (valueChange)="titleEdits = titleEdits + 1" />
+    <n-text>Reviewer {{ reviewer.value }} {{ reviewer.touched ? 'touched' : 'untouched' }}</n-text>
+    <n-input aria-label="Reviewer" [formControl]="reviewer" />
+    <n-text>Alias {{ alias }}</n-text>
+    <n-input aria-label="Alias" [(ngModel)]="alias" [ngModelOptions]="{standalone: true}"
+      (ngModelChange)="aliasEdits = aliasEdits + 1" />
+    <n-row width="fill" [gap]="8">
+      <input type="checkbox" aria-label="Notify" formControlName="notify" />
+      <n-text>Notify {{ notify.value ? 'on' : 'off' }}</n-text>
+    </n-row>
+    <n-row width="fill" [gap]="8">
+      <button type="submit" [disabled]="title.disabled || details.invalid">Save</button>
+      <button type="button" (click)="title.setValue('Preset')">Set title</button>
+      <button type="button" (click)="title.disabled ? title.enable() : title.disable()">
+        {{ title.disabled ? 'Enable title' : 'Disable title' }}
+      </button>
+      <button type="button" (click)="form.resetForm(); reviewer.reset(); alias = 'Guest'">Reset</button>
+    </n-row>
+    <n-text>Title edits {{ titleEdits }}</n-text>
+  </form>
+</n-column>

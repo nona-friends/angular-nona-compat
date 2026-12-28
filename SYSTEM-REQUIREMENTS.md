@@ -1,4 +1,4 @@
-# System requirements for angular-nona-compat v0.2.0
+# System requirements for angular-nona-compat v0.3.0
 
 ## Run a native application
 
@@ -90,3 +90,11 @@ When distributing an ELF, include Nona's
 and [THIRD_PARTY_NOTICES.md](https://github.com/nona-friends/nona/blob/3a785121c27273241c9b92d2efe42c8dbde96958/THIRD_PARTY_NOTICES.md)
 alongside the executable. Include the notices and sources required by
 the application and its dependencies.
+
+## Optional Angular Forms
+
+Install `@angular/forms`, `@angular/common` and the peer dependency
+`@angular/platform-browser` with the exact same version as the chosen
+`@angular/core` row. Keep the updated consumer lockfile. A core-only
+project does not need these packages. The independent forms check rejects
+browser platform code in its runtime bundle.

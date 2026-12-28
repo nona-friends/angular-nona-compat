@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { cp, lstat, mkdir, mkdtemp, readFile, writeFile, rm, copyFile, chmod } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
-import { resolve, basename, dirname, relative, isAbsolute } from 'node:path'
+import { resolve, dirname, relative, isAbsolute } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -10,7 +10,8 @@ const flag = flags.includes('--elf')
 const workspace = flags.includes('--workspace')
 const noBrowser = flags.includes('--no-platform-browser')
 if (!['18','19','20','21','22'].includes(major) || !sourceDirectory || !entry ||
-    basename(entry) !== entry || !entry.endsWith('.ts') || !output ||
+    !entry.endsWith('.ts') || entry.endsWith('.d.ts') || entry.includes('*') ||
+    entry.split(/[/\\]/).includes('..') || !output ||
     flags.some(option => !['--elf', '--workspace', '--compact', '--no-platform-browser'].includes(option))) {
   throw Error('Usage: angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--compact] [--no-platform-browser] [--elf]')
 }
@@ -24,6 +25,85 @@ for (const [name, version] of Object.entries({...manifest.dependencies, ...manif
   const installed = require(name + '/package.json').version
   if (installed !== version) throw Error(name + ': expected ' + version + ', found ' + installed)
 }
+// Every path is evaluated in the symlink-free staging copy. Treat both
+// separator styles consistently before applying the source boundary.
+function inside(source, directory, value, label) {
+  if (typeof value !== 'string' || !value || /[\0:]/.test(value) || /^[/\\]/.test(value)) {
+    throw Error(label + ' must be a relative path inside the source directory')
+  }
+  const file = resolve(directory, value.replaceAll('\\', '/'))
+  const name = relative(source, file).replaceAll('\\', '/')
+  if (isAbsolute(name) || name === '..' || name.startsWith('../')) {
+    throw Error(label + ' outside source directory')
+  }
+  return file
+}
+
+function validObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid workspace ' + label)
+  return value
+}
+
+async function workspaceMappings(source, ts) {
+  // Parse JSONC as data. Never ask TypeScript to discover projects, load
+  // plugins or resolve packages while following an extends chain.
+  const visiting = new Set()
+  const cache = new Map()
+  async function load(file) {
+    const key = ts.sys.useCaseSensitiveFileNames ? file : file.toLowerCase()
+    if (visiting.has(key)) throw Error('Circular workspace extends: ' + relative(source, file))
+    if (cache.has(key)) return cache.get(key)
+    visiting.add(key)
+    const directory = dirname(file)
+    const parsed = ts.parseConfigFileTextToJson(file, await readFile(file, 'utf8'))
+    if (parsed.error) {
+      throw Error(relative(source, file) + ': ' + ts.flattenDiagnosticMessageText(parsed.error.messageText, '\n'))
+    }
+    const config = validObject(parsed.config, 'config')
+    const result = {}
+    if (Object.hasOwn(config, 'extends')) {
+      for (const parent of Array.isArray(config.extends) ? config.extends : [config.extends]) {
+        if (typeof parent !== 'string' || !/^\.\.?[/\\]/.test(parent)) {
+          throw Error('Workspace extends requires a relative config file')
+        }
+        const filename = parent.endsWith('.json') ? parent : parent + '.json'
+        Object.assign(result, await load(inside(source, directory, filename, 'Workspace extends')))
+      }
+    }
+    if (Object.hasOwn(config, 'compilerOptions')) {
+      const options = validObject(config.compilerOptions, 'compilerOptions')
+      if (Object.hasOwn(options, 'baseUrl')) {
+        result.baseUrl = inside(source, directory, options.baseUrl, 'Workspace baseUrl')
+      }
+      if (Object.hasOwn(options, 'paths')) {
+        result.paths = validObject(options.paths, 'paths')
+        result.pathsDirectory = directory
+      }
+    }
+    visiting.delete(key)
+    cache.set(key, result)
+    return result
+  }
+
+  const {baseUrl, pathsDirectory, paths = {}} = await load(resolve(source, 'tsconfig.json'))
+  const mappings = new Map()
+  for (const [alias, targets] of Object.entries(paths)) {
+    const wildcard = alias.indexOf('*')
+    const reserved = alias === 'angular-nona-compat' || alias.startsWith('angular-nona-compat/') ||
+      (wildcard >= 0 && 'angular-nona-compat/'.startsWith(alias.slice(0, wildcard)))
+    if (!alias || alias === '__proto__' || alias.includes('\\') || reserved ||
+        !Array.isArray(targets) || !targets.length) {
+      throw Error('Invalid workspace mapping for ' + alias)
+    }
+    const local = targets.map(target => {
+      const file = inside(source, baseUrl ?? pathsDirectory, target, 'Workspace mapping for ' + alias)
+      return relative(source, file).replaceAll('\\', '/')
+    })
+    mappings.set(alias, local)
+  }
+  return mappings
+}
+
 const staging = await mkdtemp(resolve(consumer, '.nona-build-'))
 function run(command, args) {
   const result = spawnSync(command, args, {cwd:staging, stdio:'inherit'})
@@ -39,6 +119,9 @@ try {
       return true
     }
   })
+  const sourceEntry = inside(source, source, entry, 'Entry')
+  if (!(await lstat(sourceEntry)).isFile()) throw Error('Entry must be a regular TypeScript file')
+  const emittedEntry = relative(source, sourceEntry).replace(/\.ts$/, '.js')
   const compat = resolve(source, 'compat')
   await mkdir(compat)
   for (const name of ['tree.ts','runtime.ts','scene.ts','controls.ts','native.ts']) {
@@ -46,27 +129,21 @@ try {
   }
   await cp(new URL('scheduling.ts', matrix), resolve(compat, 'scheduling.ts'))
   const config = JSON.parse(await readFile(new URL('tsconfig.base.json', root), 'utf8'))
-  config.compilerOptions.paths = {'angular-nona-compat': ['./src/compat/native.ts']}
+  // TypeScript follows explicit imports of this file, but it is never
+  // a root file. A core-only consumer need not install Angular Forms.
+  await cp(new URL('optional/forms.ts', root), resolve(compat, 'forms.ts'))
+  config.exclude = ['src/compat/forms.ts']
+  config.compilerOptions.paths = {
+    'angular-nona-compat': ['./src/compat/native.ts'],
+    'angular-nona-compat/forms': ['./src/compat/forms.ts'],
+  }
   // ngc resolves source files. Its output retains bare workspace imports, which
   // must point at the compiled JS during bundling, never back at undecorated TS.
   const emittedPaths = {}
   if (workspace) {
-    const ts = require('typescript')
-    const project = ts.readConfigFile(resolve(source, 'tsconfig.json'), ts.sys.readFile)
-    if (project.error) throw Error(ts.flattenDiagnosticMessageText(project.error.messageText, '\n'))
-    const {paths = {}, baseUrl = '.'} = project.config.compilerOptions ?? {}
+    const mappings = await workspaceMappings(source, require('typescript'))
     Object.assign(config.compilerOptions, {module: 'ESNext', moduleResolution: 'Bundler'})
-    for (const [alias, targets] of Object.entries(paths)) {
-      if (alias === 'angular-nona-compat' || !Array.isArray(targets) || !targets.length) {
-        throw Error('Invalid workspace mapping for ' + alias)
-      }
-      const local = targets.map(target => {
-        const name = relative(source, resolve(source, baseUrl, target)).replaceAll('\\', '/')
-        if (isAbsolute(name) || name === '..' || name.startsWith('../')) {
-          throw Error('Workspace mapping outside source directory: ' + alias)
-        }
-        return name
-      })
+    for (const [alias, local] of mappings) {
       config.compilerOptions.paths[alias] = local.map(path => './src/' + path)
       emittedPaths[alias] = local.map(path => './aot/' + path.replace(/\.ts$/, '.js'))
     }
@@ -108,9 +185,12 @@ try {
   const js = flag ? resolve(staging, 'out', major, 'probe.js') : destination
   const result = await build({
     ...(workspace ? {tsconfig: resolve(staging, 'bundle.json')} : {}),
-    entryPoints: [resolve(staging, 'aot', entry.replace(/\.ts$/, '.js'))],
+    entryPoints: [resolve(staging, 'aot', emittedEntry)],
     outfile: js, write:false, bundle:true, platform:'neutral', mainFields:['module','main'], target:'es2020', format:'iife',
-    alias: {'angular-nona-compat': resolve(staging, 'aot/compat/native.js')},
+    alias: {
+      'angular-nona-compat/forms': resolve(staging, 'aot/compat/forms.js'),
+      'angular-nona-compat': resolve(staging, 'aot/compat/native.js'),
+    },
     plugins: [linkAngular],
     minifyWhitespace: flags.includes('--compact'),
     define: {ngJitMode:'false', ngDevMode:'false', ngServerMode:'false'}, metafile:true
