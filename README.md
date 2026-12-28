@@ -1,4 +1,4 @@
-# angular-nona-compat v0.2.0
+# angular-nona-compat v0.3.0
 
 Build a standalone Angular application as a native Linux executable with
 [Nona v0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0)
@@ -11,9 +11,21 @@ Electron, Chromium, a WebView or a browser DOM.
 This preview targets Ubuntu 24.04 x86-64 with GTK 4.14+. To run the
 ticket desk without a build, see [System requirements](SYSTEM-REQUIREMENTS.md).
 For the exact scope of recorded runs, see the source checkout's
-[verification report](https://github.com/nona-friends/angular-nona-compat/blob/v0.2.0/REPORT.md).
+[verification report](https://github.com/nona-friends/angular-nona-compat/blob/v0.3.0/REPORT.md).
 
-## Changes since v0.1.0
+## Changes since v0.2.0
+
+- Connect `n-input` to an Angular form with the optional value accessor.
+- Compile a nested entry file and share aliases through local JSONC
+  configuration files with `extends`.
+- Press Enter in a field assigned to a separate form by ID. The same
+  ownership rules now cover ordinary entries and typed `n-input`.
+
+Rebuild from the new archive. A core-only project keeps its original
+Angular dependencies. Projects that use catch-all path mappings should
+replace them with explicit application prefixes.
+
+## Features introduced in v0.2.0
 
 - Import typed standalone controls directly. The example below needs
   neither a marker directive in the application nor `CUSTOM_ELEMENTS_SCHEMA`.
@@ -35,7 +47,7 @@ entry. Use its `value` model and `valueChange` output for edits.
 
 Use Node.js 22.22.3 and npm for the build. The archive contains the
 builder, renderer source and pinned compiler manifests. You can use a
-downloaded `angular-nona-compat-0.2.0.tgz` or create it with `npm pack`
+downloaded `angular-nona-compat-0.3.0.tgz` or create it with `npm pack`
 in this checkout. No registry publication is required.
 
 The following commands start in a fresh consumer directory containing
@@ -43,9 +55,9 @@ the archive. Extract one matching manifest and lockfile before installing.
 Keep the updated `package-lock.json` and the archive together for `npm ci`.
 
 ```sh
-tar -xzf angular-nona-compat-0.2.0.tgz --strip-components=3 \
+tar -xzf angular-nona-compat-0.3.0.tgz --strip-components=3 \
   package/matrix/18/package.json package/matrix/18/package-lock.json
-npm install ./angular-nona-compat-0.2.0.tgz
+npm install ./angular-nona-compat-0.3.0.tgz
 mkdir src
 ```
 
@@ -118,8 +130,10 @@ angular-nona-build <major> <source-dir> <entry.ts> <output> [--workspace] [--com
 ```
 
 Run the CLI from the consumer project root. Give it a dedicated source
-directory, with the entry file directly inside it. The builder copies
-that directory into a temporary project, reserves `compat/` there and
+directory and a relative entry such as `main.ts` or `apps/desktop/main.ts`.
+Use a regular TypeScript file without `..` segments. Both entry forms
+work with or without `--workspace`. The builder copies the directory
+into a temporary project, reserves `compat/` there and
 compiles all its TypeScript files with full AOT and `strictTemplates`.
 Keep symlinks, unrelated test sources and `node_modules` outside that
 directory. The Angular linker processes partial library declarations
@@ -127,7 +141,7 @@ before esbuild bundles the emitted JavaScript.
 
 | Flag | Effect |
 | --- | --- |
-| `--workspace` | Read `compilerOptions.paths` and `baseUrl` from the source directory's `tsconfig.json`. Use Bundler resolution for ngc and map imports to emitted JavaScript for esbuild. |
+| `--workspace` | Read `compilerOptions.paths` and `baseUrl` from the source directory's `tsconfig.json` and its local parents. Use Bundler resolution for ngc and map imports to emitted JavaScript for esbuild. |
 | `--compact` | Remove bundle whitespace while preserving identifier names and leaving syntax minification disabled. |
 | `--no-platform-browser` | Reject runtime imports of `@angular/platform-browser` and its subpaths, including imports in dependencies. |
 | `--elf` | Download and checksum the pinned Linux x64 SDK, compile the bundle and write an executable to the output path. |
@@ -148,10 +162,28 @@ following as `src/tsconfig.json` and add `--workspace` to either command.
 npx --no-install angular-nona-build 18 src main.ts app --workspace --no-platform-browser --elf
 ```
 
-Use relative targets within the source directory. The compat package
-name is reserved. Define the mappings directly in this file. The builder
-does not merge an Angular CLI workspace, inherited configs or arbitrary
-compiler settings. The selected matrix row supplies the remaining settings.
+To share aliases, move this config to `src/config/base.json`, change
+`baseUrl` to `".."` and put `{ "extends": "./config/base" }` in
+`src/tsconfig.json`. An app can now import `@app/data` from a nested entry.
+
+```sh
+npx --no-install angular-nona-build 18 src apps/desktop/main.ts app --workspace --elf
+```
+
+The builder accepts JSON with comments and trailing commas. Each
+`extends` reference starts with `./` or `../` relative to the file
+that declares it. The `.json` suffix is optional. For an array of
+parents, later parents take precedence. A child replaces each option
+it sets, including the entire `paths` object. The effective `baseUrl`
+resolves from its declaring file and supplies the base for alias targets.
+Without it, targets resolve from the file declaring `paths`.
+
+Keep configs, base directories and alias targets inside the source
+directory. Cycles, package-based parents and aliases matching
+`angular-nona-compat` or any of its subpaths are rejected. This includes
+catch-all aliases such as `*`. The builder reads only these mappings.
+It ignores plugins, file lists and other compiler options. The selected
+matrix row supplies the remaining settings.
 
 The browser dependency check runs after TypeScript erases type-only
 imports. It also inspects resolved bundle inputs. A rejected dependency
@@ -214,6 +246,55 @@ the renderer and returns providers.
 - Closing the window or calling `view.close()` tears down Angular, the
   native scene and its window shortcuts. Use a single active application
   per process. Teardown calls Angular's `destroyPlatform()`.
+
+## Angular Forms
+
+For a project using the Angular 18 row, install matching packages in the
+consumer directory and keep the resulting lockfile.
+
+```sh
+npm install --save-exact @angular/forms@18.2.14 @angular/common@18.2.14 @angular/platform-browser@18.2.14
+```
+
+For other rows use the exact version of `@angular/core` in the corresponding
+manifest. The browser package satisfies a build peer dependency. Compile
+the application with `--no-platform-browser` to reject runtime imports.
+
+```ts
+import { Component } from '@angular/core';
+import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
+import { NInput } from 'angular-nona-compat';
+import { NInputValueAccessor } from 'angular-nona-compat/forms';
+
+@Component({
+  selector: 'name-editor',
+  standalone: true,
+  imports: [ReactiveFormsModule, NInput, NInputValueAccessor],
+  template: `
+    <n-input aria-label="Name" [formControl]="name" />
+    @if (name.touched && name.invalid) { <p>Enter a name.</p> }
+    <button type="button" (click)="name.reset()">Clear</button>
+  `,
+})
+export class NameEditor {
+  readonly name = new FormControl('', { validators: Validators.required, updateOn: 'blur' });
+}
+```
+
+Import the directive alongside `NInput` in the standalone component.
+It also matches `formControlName` and `ngModel` with their corresponding
+Angular modules. Choose one value owner per field. For a forms binding
+read the form control for its committed value or `displayValue()` on the
+component for the text currently being edited. The original `value` model
+belongs to the separate `[(value)]` API.
+
+Null resets to an empty entry. Other values must be strings. Disable
+a reactive field with its control. A user edit emits `valueChange` and
+the accessor calls Angular's change callback. Angular decides when to
+commit. Programmatic writes and reset emit no user edit. A real blur
+marks the field touched. Removing or disabling a field does not guarantee
+a blur event. The [example](https://github.com/nona-friends/angular-nona-compat/tree/v0.3.0/consumer/forms)
+covers a group, a checkbox, a standalone model and a field updated on blur.
 
 ## Forms and keyboard input
 

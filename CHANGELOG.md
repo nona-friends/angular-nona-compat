@@ -1,3 +1,12 @@
+# v0.3.0 — Angular Forms and nested workspace builds
+
+- Use `NInputValueAccessor` from `angular-nona-compat/forms` with `FormControl`, `formControlName` or `ngModel`. Angular handles validation, reset, disabled state and deferred updates on blur. Existing `[(value)]` applications can keep their core-only dependencies.
+- Build nested TypeScript entry points and use inherited path mappings in a dedicated source tree. The builder checks source boundaries before compiling.
+- Submit a form by pressing Enter in an external native input or `n-input`. The renderer respects explicit form ownership, disabled submitters and duplicate IDs.
+- The release checks install the package in independent projects on Angular 18–22. The Angular 18 forms example also runs as a GTK 4 ELF in Ubuntu 24.04 on X11 under Xvfb. See `test-report.json` and the forms receipts in `native-evidence.tar.gz` for the exact coverage.
+
+The target remains Nona 0.38.0 on Linux x86-64. The browser package can be installed as a peer of Angular Forms during the build. The new forms example requires its runtime import check to pass with `--no-platform-browser`.
+
 # v0.2.0 — Standalone controls and Angular workspace builds
 
 - Import `NColumn`, `NRow`, `NText`, `NButton` and `NInput` in standalone components. Bind a string signal with `[(value)]` and request focus when a control appears.

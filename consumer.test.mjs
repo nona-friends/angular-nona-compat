@@ -1,3 +1,4 @@
+import { testInstalledForms } from './consumer/forms/install.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile, copyFile, symlink, unlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -62,6 +63,89 @@ void openNative(process.getBuiltinModule('nona:gui'), App, 'consumer-app',
 });
 `)
 const cli = ['node_modules/angular-nona-compat/consumer-cli.mjs', major, 'src', 'main.ts', 'bundle.js']
+// Exercise a separate nested application through the installed binary.
+async function exerciseWorkspace() {
+  const project = resolve(directory, 'workspace')
+  const desktop = resolve(project, 'apps/desktop')
+  const config = resolve(project, 'config')
+  const bundle = resolve(directory, 'workspace.js')
+  const entry = 'apps/desktop/main.ts'
+  const args = (file = entry) => [cli[0], major, 'workspace', file, bundle, '--workspace', '--no-platform-browser']
+  const settings = value => writeFile(resolve(project, 'tsconfig.json'), JSON.stringify(value))
+  const reject = (pattern, file) => assert.match(run(process.execPath, args(file), directory, 1), pattern)
+  await mkdir(desktop, {recursive:true})
+  await mkdir(config)
+  await mkdir(resolve(project, 'lib'))
+  await writeFile(resolve(project, 'lib/label.ts'), "export const label = 'Nested app';")
+  await writeFile(resolve(desktop, 'app.html'), '<p>{{ title }}</p>')
+  await writeFile(resolve(desktop, 'main.ts'), `
+    import { Component } from '@angular/core';
+    import { openNative } from 'angular-nona-compat';
+    import { label } from '@example/label';
+    declare const testGui: Parameters<typeof openNative>[0];
+    @Component({standalone: true, selector: 'nested-app', templateUrl: './app.html'})
+    class NestedApp { readonly title = label; }
+    Object.assign(globalThis, { ready: openNative(testGui, NestedApp, 'nested-app') });
+  `)
+  await writeFile(resolve(config, 'paths.json'), `{
+    // Relative to this file when no baseUrl is set.
+    "compilerOptions": {
+      "paths": { "@example/*": ["../lib/*.ts"] },
+      "plugins": [{ "name": "unavailable-plugin" }],
+      "outDir": "../../ignored",
+    },
+  }`)
+  await writeFile(resolve(config, 'defaults.json'), JSON.stringify({
+    compilerOptions: {paths: {'@example/*': ['../missing/*']}},
+  }))
+  await settings({extends: ['./config/defaults.json', './config/paths']})
+  run(process.execPath, args(), directory)
+  const built = await readFile(bundle, 'utf8')
+  const {all, close} = await openProbe(built)
+  try {
+    assert.equal(all('text')[0].props.text.trim(), 'Nested app')
+  } finally { close() }
+
+  reject(/Usage:/, '../main.ts')
+  reject(/relative path/, resolve(desktop, 'main.ts'))
+  reject(/relative path/, 'C:\\outside\\main.ts')
+  reject(/ENOENT/, 'apps/desktop/missing.ts')
+  if (process.platform !== 'win32') {
+    const link = resolve(desktop, 'link.ts')
+    await symlink('main.ts', link)
+    reject(/Symlinks are unsupported/, 'apps/desktop/link.ts')
+    await unlink(link)
+    const parent = resolve(config, 'link.json')
+    await symlink('paths.json', parent)
+    await settings({extends: './config/link.json'})
+    reject(/Symlinks are unsupported/)
+    await unlink(parent)
+  }
+  for (const parent of ['shared-config', '/outside.json', 'C:\\other.json']) {
+    await settings({extends: parent})
+    reject(/extends requires a relative config file/)
+  }
+  await settings({extends: './config/base.json'})
+  const base = value => writeFile(resolve(config, 'base.json'), JSON.stringify(value))
+  await base({extends: '../tsconfig'})
+  reject(/Circular workspace extends/)
+  await base({extends: '../../outside.json'})
+  reject(/extends outside source directory/)
+  await base({compilerOptions: {baseUrl: '../../outside'}})
+  reject(/baseUrl outside source directory/)
+  await base({compilerOptions: {paths: { '@example/*': ['../../outside/*'] }}})
+  reject(/mapping .*outside source directory/)
+  for (const alias of ['angular-nona-compat', 'angular-nona-compat/forms', 'angular-nona-compat/*', 'angular-*']) {
+    await base({compilerOptions: {paths: {[alias]: ['../lib/*']}}})
+    reject(/Invalid workspace mapping/)
+  }
+  await writeFile(resolve(config, 'base.json'), '{"compilerOptions":')
+  reject(/base\.json/)
+  assert.equal(await readFile(bundle, 'utf8'), built)
+  console.log('PASS installed nested AOT, inherited JSONC mappings, config boundaries and reserved aliases', major)
+}
+await exerciseWorkspace()
+
 const mapping = target => writeFile(resolve(src, 'tsconfig.json'),
   JSON.stringify({ compilerOptions: { paths: { '@example/*': [target] } } }))
 await mapping('../other/*')
@@ -123,6 +207,16 @@ for (const title of ['Первый', 'Второй']) {
     }
   </n-column>`)
   if (title === 'Второй') {
+    // A separate parent supplies baseUrl. Its directory differs from both
+    // the root project and the file replacing the entire paths option.
+    await mkdir(resolve(src, 'config/defaults'), {recursive:true})
+    await writeFile(resolve(src, 'config/defaults/base.json'), JSON.stringify({
+      compilerOptions: {baseUrl: '../../lib', paths: {'@example/*': ['missing/*']}},
+    }))
+    await writeFile(resolve(src, 'config/app.json'), JSON.stringify({
+      extends: './defaults/base', compilerOptions: {paths: {'@example/*': ['./*']}},
+    }))
+    await writeFile(resolve(src, 'tsconfig.json'), JSON.stringify({extends: './config/app.json'}))
     const original = await readFile(resolve(src, 'main.ts'), 'utf8')
     await writeFile(resolve(src, 'main.ts'), "import {initialCount} from '@example/count';\n" +
       original.replace('signal(0)', 'signal(initialCount)'))
@@ -601,3 +695,5 @@ Object.assign(globalThis, { ready: openNative(testGui, FooterProbe, 'footer-prob
 await exerciseFooterSubmit()
 console.log('PASS installed AOT footer form ownership, disabled Enter, submitter and click cancellation', major)
 console.log('PASS installed tarball, offline reinstall, external AOT rebuild and validation', directory)
+await testInstalledForms({ directory, version: manifest.dependencies['@angular/core'], major, npm, run,
+  elf: process.argv.includes('--elf') })

@@ -1,0 +1,60 @@
+name: Request angular-nona-compat v0.3.0
+on:
+  push:
+    branches: ['release/angular-v0.3.0']
+permissions: {}
+concurrency:
+  group: request-angular-v0.3.0
+  cancel-in-progress: false
+
+# An explicit release request at the verified merge of PR 21. A push to
+# main, a release PR or an arbitrary branch cannot start publication.
+jobs:
+  tag:
+    if: >-
+      github.repository == 'nona-friends/angular-nona-compat' &&
+      github.actor == '40oleg' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Require the reviewed merge and successful main workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/pulls/21" --jq 'select(.merged and .base.ref == "main" and .head.ref == "codex/angular-0.3.0") | .merge_commit_sha')" = "$GITHUB_SHA"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          for workflow in elf native desk desk-acceptance consumer; do
+            result=$(gh api "$repo/actions/workflows/$workflow.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')
+            test "$result" = success
+          done
+          # Create only. GitHub rejects an existing ref. A rerun may only
+          # reuse a tag already pointing at this exact commit.
+          tag=tags/v0.3.0
+          if ! gh api --method POST "$repo/git/refs" -f ref="refs/$tag" -f sha="$GITHUB_SHA" --silent; then
+            test "$(gh api "$repo/git/ref/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          fi
+          test "$(gh api "$repo/git/ref/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+
+  dispatch:
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Dispatch the complete release on the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.3.0" --jq .object.sha)" = "$GITHUB_SHA"
+          # Push events from GITHUB_TOKEN do not trigger another workflow.
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref v0.3.0

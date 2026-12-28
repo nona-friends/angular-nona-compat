@@ -18,7 +18,7 @@ const tarball = resolve(directory, 'release', asset)
 const integrity = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
 let archive
 if (framework === 'angular') {
-  assert.equal(packageJson.version, '0.2.0')
+  assert.equal(packageJson.version, '0.3.0')
   await mkdir(resolve(directory, 'release'))
   const npm = process.env.npm_execpath ?? (process.platform === 'win32'
     ? resolve(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js') : null)
@@ -35,6 +35,45 @@ const header = Buffer.alloc(64)
 header.set([0x7f,0x45,0x4c,0x46,2])
 header.writeUInt16LE(62,18)
 const sha = createHash('sha256').update(header).digest('hex')
+const forms = resolve(directory, 'verified/forms')
+const evidence = resolve(directory, 'release/native-evidence.tar.gz')
+const rowPaths = [18,19,20,21,22].map(major => './forms-row-' + major)
+const packForms = (...exclude) => execFileSync('tar', ['-czf', evidence, '--exclude=forms.js', '--exclude=workspace.js', ...exclude, '-C', dirname(forms), './forms', ...rowPaths])
+if (archive) {
+  await mkdir(forms, {recursive:true})
+  for (const [i, path] of rowPaths.entries()) {
+    const major = 18 + i
+    const target = resolve(dirname(forms), path)
+    await mkdir(target)
+    await writeFile(resolve(target, 'forms.js'), header)
+    await writeFile(resolve(target, 'workspace.js'), header)
+    const pinned = JSON.parse(await readFile('matrix/' + major + '/package.json', 'utf8'))
+    const core = pinned.dependencies['@angular/core']
+    const packages = {
+      [pkg]: {version:packageJson.version, integrity:integrity(archive)},
+      'node_modules/typescript': {version:pinned.devDependencies.typescript},
+    }
+    for (const name of ['core','common','forms','platform-browser','compiler','compiler-cli']) {
+      packages['node_modules/@angular/' + name] = {version:core}
+    }
+    const lock = JSON.stringify({packages})
+    await writeFile(resolve(target, 'package-lock.json'), lock)
+    const coreOnly = Object.fromEntries(Object.entries(packages)
+      .filter(([name]) => !['forms','common','platform-browser'].some(peer => name === 'node_modules/@angular/' + peer)))
+    const workspaceLock = JSON.stringify({packages:coreOnly})
+    await writeFile(resolve(target, 'workspace-lock.json'), workspaceLock)
+    await writeFile(resolve(target, 'results.json'), JSON.stringify({
+      major, core, commit:'a'.repeat(40), forms:sha, workspace:sha,
+      lock:createHash('sha256').update(lock).digest('hex'),
+      workspaceLock:createHash('sha256').update(workspaceLock).digest('hex'),
+    }))
+  }
+  await writeFile(resolve(forms, 'consumer-forms'), header)
+  await writeFile(resolve(forms, 'SHA256SUMS'), sha + '  consumer-forms\n')
+  await writeFile(resolve(forms, 'forms.log'), 'Synthetic fixture\nPASS Angular forms GTK X11\n')
+  await writeFile(resolve(forms, 'libraries.txt'), 'libgtk-4.so.1 => fixture\n')
+  packForms('--exclude=consumer-forms')
+}
 const locks = []
 for (const size of [250,1000]) {
   const base = resolve(directory,'verified',framework + '-desk-' + size + '-evidence')
@@ -72,6 +111,12 @@ assert.match(await readFile(resolve(directory,'release','SHA256SUMS'),'utf8'), /
 if (archive) {
   const manifest = JSON.parse(await readFile(resolve(directory, 'release/build-manifest.json'), 'utf8'))
   assert.deepEqual(manifest.tarball, {asset, integrity:integrity(archive)})
+  const report = JSON.parse(await readFile(resolve(directory, 'release/test-report.json'), 'utf8'))
+  assert.deepEqual(report.forms, {
+    logical_majors:[18,19,20,21,22], workspace_majors:[18,19,20,21,22],
+    native: {result:'pass', framework_major:18, display:'X11/Xvfb', sha256:sha, binary_included:false,
+      native_evidence:'native-evidence.tar.gz', receipt_directory:'forms/'}
+  })
   const sums = await readFile(resolve(directory, 'release/SHA256SUMS'), 'utf8')
   assert.ok(sums.includes(createHash('sha256').update(archive).digest('hex') + '  ' + asset + '\n'))
   const reject = reason => {
@@ -79,7 +124,30 @@ if (archive) {
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, reason)
   }
-  env.GITHUB_REF_NAME = 'v0.1.0'
+  const rejectForms = async (name, value, reason) => {
+    const path = resolve(forms, name)
+    const original = await readFile(path)
+    await writeFile(path, value)
+    reject(reason)
+    await writeFile(path, original)
+  }
+  await rejectForms('../forms-row-18/forms.js', 'incorrect bundle', /AOT bundle hash mismatch for forms/)
+  await rejectForms('../forms-row-21/workspace.js', 'incorrect bundle', /AOT bundle hash mismatch for workspace/)
+  await rejectForms('../forms-row-20/results.json', '{}', /Forms consumer revision or compiler row mismatch/)
+  await rejectForms('../forms-row-19/workspace-lock.json', '{}', /Forms consumer lock mismatch/)
+  await rejectForms('../forms-row-22/package-lock.json', '{}', /Forms consumer lock mismatch/)
+  await rejectForms('consumer-forms', Buffer.alloc(64), /ELF header/)
+  await rejectForms('SHA256SUMS', '0'.repeat(64) + '  consumer-forms\n', /Angular forms ELF checksum mismatch/)
+  await rejectForms('SHA256SUMS', sha + '  consumer-native\n', /Angular forms ELF checksum mismatch/)
+  await rejectForms('forms.log', 'missing PASS Angular forms GTK X11\n', /Missing Angular forms GTK X11 success marker/)
+  await rejectForms('libraries.txt', 'libgtk-4.so.1 => not found\n', /Missing or unresolved Angular forms libraries/)
+  await rejectForms('libraries.txt', 'other library\n', /Forms receipt differs from native evidence/)
+  packForms()
+  reject(/Forms ELF included in native evidence/)
+  packForms('--exclude=consumer-forms', '--exclude=forms.log')
+  reject(/Missing native evidence: .*forms\.log/)
+  packForms('--exclude=consumer-forms')
+  env.GITHUB_REF_NAME = 'v0.2.0'
   reject(/Release ref must match package version/)
   env.GITHUB_REF_TYPE = 'branch'
   env.GITHUB_REF_NAME = 'version/test-fixture'
@@ -109,6 +177,11 @@ if (archive) {
     for (const lock of locks) await setIntegrity(lock, bytes)
     reject(reason)
   }
+  const accessor = 'package/optional/forms.ts'
+  await altered(members.filter(name => name !== accessor), /Unexpected or missing Angular package files/)
+  await writeFile(resolve(directory, accessor), 'export {}\n')
+  await altered(members, /Packed file differs from release source: optional\/forms\.ts/)
+  await copyFile('optional/forms.ts', resolve(directory, accessor))
   const controls = 'package/src/controls.ts'
   await altered(members.filter(name => name !== controls), /Unexpected or missing Angular package files/)
   const extra = 'package/consumer/fixture.json'
@@ -116,7 +189,7 @@ if (archive) {
   await writeFile(resolve(directory, extra), '{}')
   await altered([...members, extra], /Unexpected or missing Angular package files/)
   const metadata = resolve(directory, 'package/package.json')
-  await writeFile(metadata, JSON.stringify({...packageJson, version:'0.1.0'}))
+  await writeFile(metadata, JSON.stringify({...packageJson, version:'0.2.0'}))
   await altered(members, /Packed package version mismatch/)
   await copyFile('package.json', metadata)
   await writeFile(resolve(directory, controls), 'export {}\n')
@@ -124,6 +197,7 @@ if (archive) {
   await writeFile(tarball, archive)
   for (const lock of locks) await setIntegrity(lock, archive)
   console.log('PASS offline package contents, release ref and independent desk lock integrity checks')
+  console.log('PASS synthetic Angular forms ELF, receipts, evidence archive and package checks')
 }
 await writeFile(resolve(directory,'verified',framework + '-desk-250-evidence','receipts','SHA256SUMS'),'0'.repeat(64)+'  synthetic-fixture\n')
 const bad = assemble()
