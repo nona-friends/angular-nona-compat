@@ -1,4 +1,4 @@
-"""Drive the original TodoMVC via X11 and observe GTK accessibility state."""
+"""Drive the original TodoMVC or the separate scheduling probe through X11."""
 import subprocess
 import sys
 import time
@@ -60,6 +60,16 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "zone":
+    find(a.ROLE_LABEL, "In zone true")
+    for count in range(2):
+        click(find(a.ROLE_PUSH_BUTTON, f"Count {count}"))
+        find(a.ROLE_PUSH_BUTTON, f"Count {count + 1}")
+    print("PASS zone.js NgModule, two clicks and ordinary field updates after Promise and timer")
+    key("alt+F4")
+    sys.exit(0)
+
+assert sys.argv[3] == "todomvc"
 entry = find(a.ROLE_TEXT)
 for value in ("Первая", "Вторая"):
     click(entry)

@@ -89,6 +89,28 @@ function componentRenderer(css: StyleEngine, renderer: TreeRenderer, host: TreeN
 @NgModule({exports: [CommonModule, ApplicationModule]})
 export class BrowserModule {}
 
+// Native callbacks start outside the registration context. Capture it once,
+// exactly when Angular registers each listener, including listeners on globals.
+function bindEvents(renderer: TreeRenderer) {
+  const zone = (globalThis as any).Zone;
+  if (!zone) return;
+  const listen = renderer.listen.bind(renderer);
+  renderer.listen = (target, name, callback) => {
+    const context = zone.current;
+    if (context === zone.root || name.split('.').includes('zoneless')) return listen(target, name, callback);
+    return listen(target, name, event => {
+      // Angular uses the eventTask boundary for event coalescing. The native
+      // widget already owns the subscription. The task lasts one dispatch.
+      const task = context.scheduleEventTask('Renderer2.' + name, callback, {}, () => {}, () => {});
+      try {
+        return context.runTask(task, undefined, [event]);
+      } finally {
+        context.cancelTask(task);
+      }
+    });
+  };
+}
+
 async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: NativePlatform['start']) {
   const selector = (root as any).ɵcmp?.selectors?.[0]?.[0];
   if (!selector) throw Error('Expected an AOT component with an element selector');
@@ -99,9 +121,10 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
     {provide: Title, useValue: new Title()},
     ...(config?.providers ?? []),
   ], {
-    factory: renderer => ({
-      createRenderer: (host, type) => componentRenderer(css, renderer, host, type),
-    }),
+    factory: renderer => {
+      bindEvents(renderer);
+      return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};
+    },
     presentation: createPresentation(css),
     start,
   });

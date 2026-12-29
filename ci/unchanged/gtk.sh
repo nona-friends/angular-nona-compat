@@ -12,7 +12,7 @@ if [ "${1:-}" != "--xvfb" ]; then
   ldd /native | tee /receipts/libraries.txt
   if grep -Ei 'lib(node|webkit|cef)|not found' /receipts/libraries.txt; then exit 1; fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout 90 dbus-run-session -- xvfb-run -a bash /ci/gtk.sh --xvfb
+  exec timeout 90 dbus-run-session -- xvfb-run -a bash /ci/gtk.sh --xvfb "${1:-todomvc}"
 fi
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
@@ -23,7 +23,7 @@ trap 'status=$?; if [ "$status" != 0 ]; then scrot -o /receipts/failure.png || t
 id=$(timeout 15 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
 xdotool windowactivate "$id"
 timeout 10 bash -c 'until [ "$(xdotool getactivewindow)" = "$1" ]; do sleep .05; done' _ "$id"
-python3 /ci/gtk.py "$pid" "$id"
+python3 /ci/gtk.py "$pid" "$id" "$2"
 wait "$pid"
 test ! -d "/proc/$pid"
-echo 'PASS native GTK X11 TodoMVC input, filtering, cleanup and exit 0'
+echo "PASS native GTK X11 $2 input, cleanup and exit 0"

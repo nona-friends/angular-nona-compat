@@ -24,7 +24,7 @@ verify()
 const profile = buildProfile(json(lock), [
   '@angular/core', '@angular/compiler', '@angular/compiler-cli', '@angular/common', '@angular/forms',
   '@angular/platform-browser', '@angular/router', 'typescript', 'rxjs', 'tslib', 'esbuild', '@babel/core',
-  'todomvc-app-css', 'todomvc-common',
+  'todomvc-app-css', 'todomvc-common', 'zone.js',
 ])
 const compat = json('package.json')
 const archive = compat.name + '-' + compat.version + '.tgz'
@@ -57,7 +57,10 @@ if (stage === 'prepare') {
   assert.equal(result.versions['@angular/core'], '21.2.11')
   assert.deepEqual(result.input, {count:27, sha256:'064abc1f282d3dcc8792b58a38439e79df08e6dcaaf9e6924cd0e15f5d9b7295'})
   assert.deepEqual(result.skippedScripts, [script])
-  assert.deepEqual(result.skippedPolyfills, ['zone.js'])
+  assert.deepEqual(result.skippedPolyfills, [])
+  assert.deepEqual(result.polyfills, ['zone.js'])
+  assert.equal(result.versions['zone.js'], '0.16.1')
+  assert.ok(result.dependencies.includes('node_modules/zone.js/fesm2015/zone.js'))
   assert.equal(result.application.length, 9)
   assert.equal(result.styles.length, 3)
   assert.equal(result.jsSha256, hash(join(tools, 'native/application.js')))

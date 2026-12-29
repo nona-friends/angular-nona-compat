@@ -9,7 +9,7 @@ permissions:
 jobs:
   workspace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +41,16 @@ jobs:
           sha256sum native/application > receipts/SHA256SUMS
           docker run --rm -v "$PWD/native/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh 2>&1 | tee receipts/gtk.log
           sha256sum -c receipts/SHA256SUMS
+      - name: Compile and run the independent NgZone probe in clean Ubuntu
+        shell: bash
+        run: |
+          node ci/unchanged/zone.test.mjs out/workspace --elf --coalesce
+          cd out/workspace
+          mkdir receipts/zone
+          test -x zone-native/application
+          sha256sum zone-native/application > receipts/zone/SHA256SUMS
+          docker run --rm -v "$PWD/zone-native/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" -v "$PWD/receipts/zone:/receipts" ubuntu:24.04 bash /ci/gtk.sh zone 2>&1 | tee receipts/zone/gtk.log
+          sha256sum -c receipts/zone/SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -50,3 +60,4 @@ jobs:
             out/workspace/proof.json
             out/workspace/native/inspection.json
             out/workspace/native/native.json
+            out/workspace/zone-native/native.json

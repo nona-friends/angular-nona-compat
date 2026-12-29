@@ -37,7 +37,7 @@ The native linker resolves the normal platform-browser import to a small
 adapter for standalone bootstrap, one-root NgModule bootstrap, title and
 local navigation. Angular core still owns component creation, DI, views,
 forms, routing and scheduling. Runtime imports of platform-browser, the JIT
-compiler, Electron and Zone.js are rejected. The logical tree supplies
+compiler and Electron are rejected. The logical tree supplies
 focus, form ownership, event targets and limited traversal for controls.
 The runtime exposes four NodeFilter constants, without a global window or
 document. A per-window history stack has no OS back-button integration.
@@ -46,8 +46,20 @@ The native path takes the default build configuration. File replacements,
 arbitrary bundler plugins, page scripts, SSR, shell markup outside the root
 component, asset copying and full CSS layout are outside this preview.
 Only named global scripts can be omitted with repeated `--skip-script path`.
-The CLI reports omissions and uses Angular 21 zoneless scheduling in place
-of the zone.js polyfill. Applications depending on Zone are unsupported.
+The CLI reports script omissions. Angular 21 uses its own default scheduler
+unless the application selects a different provider. A `zone.js` polyfill
+in angular.json or a static `import 'zone.js'` loads the locked ESM runtime
+(0.15.1 or 0.16.1) from the external tools directory. The native renderer
+captures the registration zone of Angular listeners. An explicit
+`provideZoneChangeDetection()` keeps Angular's actual NgZone. Native Angular
+listeners run as event tasks so Angular can coalesce events. The native
+frame follows renderer mutations outside Angular's zone. A long-running
+interval does not block opening the window or painting updates. Promise,
+microtask and timer patches remain enabled. Browser patches for events,
+XHR, observers, frames and custom elements are disabled before Zone loads.
+Zone's common patches also wrap function and object stringification and
+may wrap an existing host fetch. The adapter does not provide fetch.
+Zone plug-ins, Node-specific patches and other polyfills are unsupported.
 The style adapter handles a subset of selectors, component scoping, variables,
 visibility, flex direction, spacing, text size, alignment and hex colors.
 It reports unsupported selectors and rules. Unsupported properties or values

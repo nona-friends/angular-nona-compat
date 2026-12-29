@@ -1,13 +1,33 @@
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
-import {isAbsolute, join, relative, resolve, sep} from 'node:path'
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {inspectGraph} from '../aot-graph.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const inputName = item => typeof item === 'string' ? item : item.input
+
+// Keep Angular's scheduling provider and the application's own Zone runtime.
+// Suppress browser adapters before the ESM entry installs its common patches.
+const disabledPatches = [
+  'legacy', 'requestAnimationFrame', 'blocking', 'EventTarget', 'MutationObserver',
+  'IntersectionObserver', 'FileReader', 'on_property', 'customElements', 'XHR',
+  'geolocation', 'PromiseRejectionEvent',
+]
+
+function zoneRuntime({require, source}, runtime) {
+  const manifest = require.resolve('zone.js/package.json')
+  const {version, module} = JSON.parse(readFileSync(manifest, 'utf8'))
+  const lock = JSON.parse(readFileSync(join(source, 'package-lock.json'), 'utf8'))
+  const pinned = lock.packages['node_modules/zone.js']?.version
+  if (version !== pinned || !['0.15.1', '0.16.1'].includes(version) || module !== './fesm2015/zone.js') {
+    throw Error('Unsupported zone.js runtime: expected ' + pinned + ', installed ' + version)
+  }
+  runtime.zone = join(dirname(manifest), module)
+  return version
+}
 
 function readStyles(options, source, tools) {
   return (options.styles ?? []).map(item => {
@@ -52,7 +72,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const {source, tools} = graphInput
   const major = report.versions['@angular/core'].split('.')[0]
   if (major !== '21') throw Error('The experimental workspace runtime currently targets Angular 21')
-  const blocked = report.externalImports.filter(dep => dep.specifier !== '@angular/platform-browser')
+  const blocked = report.externalImports.filter(dep => !['@angular/platform-browser', 'zone.js'].includes(dep.specifier))
   if (blocked.length || report.globals.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
       ...report.globals.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key)]
@@ -70,19 +90,28 @@ export async function buildNative({graphInput, report, options, values, output, 
   const polyfills = [options.polyfills ?? []].flat()
   for (const item of polyfills) {
     if (item !== 'zone.js') throw Error('Unsupported polyfill: ' + item)
-    console.warn('Angular 21 uses native zoneless scheduling. Skipping zone.js polyfill.')
   }
   const styles = readStyles(options, source, tools)
   const platform = buildBridge(output, ngc, major, styles)
+  const versions = {...report.versions}
+  if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
+    versions['zone.js'] = zoneRuntime(graphInput, platform)
+    if (polyfills.length) {
+      platform.polyfill = join(platform.directory, 'polyfill.js')
+      writeFileSync(platform.polyfill, 'import "zone.js";\n', {flag:'wx'})
+    }
+  }
   const {code, dependencies, application} = await inspectGraph(graphInput, platform)
   const window = {title: report.project, width: 640, height: 640}
+  const preamble = platform.zone ? disabledPatches.map(name =>
+    'globalThis.__Zone_disable_' + name + '=true;\n').join('') : ''
   const js = 'const nativeHost=process.getBuiltinModule("nona:gui");\nconst nativeOptions=' +
-    JSON.stringify(window) + ';\n' + code
+    JSON.stringify(window) + ';\n' + preamble + code
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
-  const result = {project: report.project, versions: report.versions, input: report.input,
+  const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
-    skippedPolyfills: polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
+    skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')
   if (values.elf) {
     const target = join(output, 'out', major)

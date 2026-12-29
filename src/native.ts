@@ -1,4 +1,4 @@
-import { Component, InjectionToken, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
+import { Component, InjectionToken, NgZone, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
 import { NButton, NColumn, NInput, NText } from './controls.js';
 export { NButton, NColumn, NInput, NRow, NText, type NativeTextAlign, type NativeWidth } from './controls.js';
 import { createNativeApplication } from './runtime.js';
@@ -106,16 +106,21 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     clipboardWindow = undefined;
     try { destroy(); } finally { scene.dispose(); }
   }
+  // A zoned application may keep an interval alive for its entire lifetime.
+  // A completed Renderer2 batch can be painted without waiting for that timer.
+  const zone = platform ? app.injector.get(NgZone) : null;
+  const paint = () => {
+    pending = null;
+    if (!closed) scene.commit();
+  };
   request = () => {
     if (closed || !opened || pending) return;
-    pending = Promise.resolve().then(() => app.whenStable()).then(() => {
-      pending = null;
-      if (!closed) scene.commit();
-    });
+    pending = zone ? zone.runOutsideAngular(() => Promise.resolve().then(paint)) :
+      Promise.resolve().then(() => app.whenStable()).then(paint);
   };
   try {
     const instance = platform?.start ? app.components[0].instance : app.bootstrap(component, host.name).instance;
-    await app.whenStable();
+    if (!zone) await app.whenStable();
     scene.open();
     if (!closed) clipboardWindow = scene.window;
     opened = true;
@@ -123,10 +128,11 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
       scrollToStart: () => scene.scrollToStart(),
       addShortcut: (keyval: number, modifiers: number, callback: () => void) =>
         scene.addShortcut(keyval, modifiers, callback),
+      frameApplied: async () => { await pending; },
       applied: async () => {
-      await app.whenStable();
-      await pending;
-    }};
+        await app.whenStable();
+        await pending;
+      }};
   } catch (error) {
     close();
     throw error;

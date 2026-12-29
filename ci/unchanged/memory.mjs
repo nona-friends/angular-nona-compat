@@ -22,15 +22,19 @@ class Window {
 }
 const errors=[];
 const diagnostics=[];
+const marks=new Set();
 const ctx={AbortController,AbortSignal,process:{getBuiltinModule(name){
   assert.equal(name,'nona:gui');
   return {Window,Element,ready:o=>{app=o;}};
 }},
-  console:{...console,warn:m=>diagnostics.push(m),error:(...args)=>{errors.push(args.join(' '));console.error(...args);}},setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask,performance};
+  console:{...console,warn:m=>diagnostics.push(m),error:(...args)=>{errors.push(args.join(' '));console.error(...args);}},setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask,
+  performance:{now:()=>performance.now(),mark:name=>marks.add(name),measure(){}},
+};
 const flatten=n=>n?[n,...n.children.flatMap(flatten)]:[];
 const all=kind=>flatten(win?.root).filter(n=>n.kind===kind);
 const captions=()=>all('text').map(n=>n.props.text);
 const button=name=>all('button').find(n=>n.props.text===name);
+const flush=()=>process.argv[2]==='zone' ? app.frameApplied() : app.applied();
 async function until(test){
   const start=performance.now();
   while(!test()){
@@ -38,7 +42,7 @@ async function until(test){
     if(performance.now()-start>4000)throw Error('Timed out: '+test+' win='+!!win+' app='+!!app+' '+JSON.stringify(flatten(win?.root).map(x=>[x.kind,x.props.text])));
     await new Promise(r=>setImmediate(r));
   }
-  if(app)await app.applied();
+  if(app)await flush();
 }
 async function emit(el,event,detail={}){
   {
@@ -55,13 +59,38 @@ async function emit(el,event,detail={}){
   }
   assert.ok(el?.events.has(event),'No listener '+event+' on '+el?.kind);
   el.events.get(event)(detail);
-  await app.applied();
+  await flush();
 }
 runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
 await until(()=>!!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
 if(process.argv[2]==='module'){
+  assert.equal(typeof ctx.Zone,'undefined');
+  assert.equal(marks.has('Zone'),false);
+} else {
+  assert.equal(typeof ctx.Zone,'function');
+  // The two locked ESM versions mark each patch only when it is installed.
+  const active=[...marks].filter(name=>name.startsWith('Zone:')).sort();
+  assert.deepEqual(active,['Zone:ZoneAwarePromise','Zone:queueMicrotask','Zone:timers','Zone:toString','Zone:util']);
+  assert.equal('EventTarget' in ctx,false);
+  assert.equal('XMLHttpRequest' in ctx,false);
+}
+if(process.argv[2]==='zone'){
+  assert.ok(captions().includes('In zone true'));
+  let idle=false;
+  app.app.whenStable().then(()=>{idle=true;});
+  const first=button('Count 0');
+  for(let i=1;i<=2;i++){
+    await emit(first,'activate');
+    await until(()=>button('Count '+i));
+    assert.equal(button('Count '+i),first);
+    assert.equal(idle,false,'The interval must still be active while painting');
+  }
+  app.close();
+  assert.equal(ctx.destroyed,1);
+  console.log('PASS Angular Zone, native listeners, Promise and timer updates without ticks');
+} else if(process.argv[2]==='module'){
   const first=button('Count 0');
   assert.ok(first);
   await emit(first,'activate');

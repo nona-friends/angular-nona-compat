@@ -90,6 +90,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     platform: 'neutral', target: platform ? 'es2020' : 'es2022',
     format: platform ? 'iife' : 'esm', mainFields: ['module', 'main'],
     minifyWhitespace: !!platform,
+    inject: platform?.polyfill ? [platform.polyfill] : [],
     define: {ngJitMode: 'false', ngDevMode: 'false', ngServerMode: 'false'},
     plugins: [{name: 'inspect-angular-aot', setup(ctx) {
       ctx.onResolve({filter: /.*/}, args => {
@@ -97,6 +98,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
           throw Error('Unexpected native import in ' + display(args.importer) + ': ' + args.path)
         }
         if (platform && args.path === '@angular/platform-browser') return {path: platform.bridge}
+        if (platform?.zone && args.path === 'zone.js' && args.kind === 'import-statement') return {path: platform.zone}
         const kind = platformImport(args.path)
         if (!kind) return
         if (platform) throw Error('Unsupported runtime import ' + args.path + ' in ' + display(args.importer))
@@ -106,7 +108,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
       })
       ctx.onLoad({filter: /.*/}, async ({path}) => {
         if (within(aot, path)) {
-          if (platform && /\.[cm]?js$/.test(path)) {
+          if (platform && !platform.zone && /\.[cm]?js$/.test(path)) {
             const code = readFileSync(path, 'utf8')
             if (code.includes('provideZoneChangeDetection')) {
               const ast = babel.parseSync(code, {configFile:false, babelrc:false, sourceType:'module'})
@@ -146,7 +148,10 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     if (!inputs.includes(platform.bridge)) throw Error('Missing native bootstrap from @angular/platform-browser')
     const dependencies = inputs.filter(file => within(join(tools, 'node_modules'), file)).map(display)
     if (!dependencies.some(p => p.startsWith('node_modules/@angular/core/'))) throw Error('Missing Angular runtime')
-    const forbidden = dependencies.find(p => /node_modules\/(?:electron|zone\.js|@angular\/(?:platform-browser[^/]*|compiler|platform-server))\//.test(p))
+    const allowedZone = platform.zone && display(platform.zone)
+    if (allowedZone && !dependencies.includes(allowedZone)) throw Error('Missing zone.js runtime')
+    const forbidden = dependencies.find(p => p !== allowedZone &&
+      /node_modules\/(?:electron|zone\.js|@angular\/(?:platform-browser[^/]*|compiler|platform-server))\//.test(p))
     if (forbidden) throw Error('Forbidden native dependency: ' + forbidden)
     if (result.outputFiles.length !== 1 || Object.values(result.metafile.outputs).some(o => o.imports.length)) {
       throw Error('Native JS must be self-contained')
