@@ -136,6 +136,12 @@ if(ctx.rejectBootstrap){
     await until(()=>captions().includes('Focused'));
     const entry=page.find('строка');
     assert.ok(entry && entry.isConnected && entry===tree.document.activeElement);
+    assert.equal(button('Disabled').props.enabled,false);
+    assert.equal(button('Remove field').props.enabled,true);
+    await emit(button('Disabled'),'activate');
+    assert.equal(page.unexpected(),false);
+    assert.equal(page.state(),'Focused');
+    assert.equal(tree.document.activeElement,entry);
     const row=page.find('section');
     assert.equal(row.querySelector('input:not([type="hidden"]),button:not([disabled])'),entry);
     assert.equal(row.querySelector('input:not([type="hidden"]),button').name,'button');
