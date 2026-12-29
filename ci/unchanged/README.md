@@ -1,8 +1,8 @@
 # Unchanged Angular application check
 
 The first gate compiles the [open-source Desktop renderer](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop).
-It establishes whether the original project compiles with its pinned Angular
-AOT toolchain. There is no app-specific replacement component or second entry
+It installs the packed compat CLI in a dedicated build directory and tests
+the original project with its pinned Angular AOT toolchain. There is no app-specific replacement component or second entry
 point. The check uses the renderer config selected by the original webpack
 build. It inherits the source TypeScript settings and Angular template checks.
 
@@ -16,6 +16,7 @@ git -C out/desktop-tools/client sparse-checkout set apps/desktop libs
 git -C out/desktop-tools/client checkout --detach 6fdd01bf2bdcee11012e77942ebdff66062b3296
 node ci/unchanged/desktop.mjs prepare
 (cd out/desktop-tools && npm ci --ignore-scripts --no-audit --no-fund)
+node ci/unchanged/inspect.test.mjs
 node ci/unchanged/desktop.mjs compile
 ```
 
@@ -27,7 +28,17 @@ No client postinstall, webpack config, app code, native addon or service runs.
 The source fingerprint includes the checkout's files and directories except
 Git metadata. The job also checks for tracked, untracked and ignored changes.
 
-Only the JSON receipt is uploaded. It records source and output fingerprints,
-compiler versions and exit status. The emitted JavaScript still contains
-browser imports. This baseline does not test the installed compat CLI, CSS
-processing, native linking, application launch or any Desktop routes.
+The driver invokes the following command from out/desktop-tools after
+installing the original type declaration. It checks the checkout fingerprint
+again after the command and verifies the emitted Angular definitions.
+
+```sh
+./node_modules/.bin/angular-nona-inspect client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json
+```
+
+Only two JSON files are uploaded. receipt.json records input and output
+fingerprints, package integrity, compiler versions and exit status.
+build/inspection.json lists partial libraries, external imports and free
+host references in application JS. Angular Linker transforms partial libraries
+in memory. The analysis keeps platform, binary and stylesheet imports external.
+It does not test CSS processing, native linking, application launch or routes.

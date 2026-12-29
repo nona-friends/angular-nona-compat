@@ -31,7 +31,7 @@ async function angularTarball() {
   const tar = (...args) => execFileSync('tar', args, {input: bytes})
   const files = [
     'package.json', 'README.md', 'SPEC.md', 'SYSTEM-REQUIREMENTS.md',
-    'consumer-cli.mjs', 'tsconfig.base.json', 'ci/build-elf.sh',
+    'consumer-cli.mjs', 'inspect-cli.mjs', 'aot-graph.mjs', 'tsconfig.base.json', 'ci/build-elf.sh',
     'src/tree.ts', 'src/runtime.ts', 'src/scene.ts', 'src/native.ts', 'src/controls.ts', 'optional/forms.ts',
     ...majors.flatMap(major => ['package.json', 'package-lock.json', 'scheduling.ts']
       .map(file => 'matrix/' + major + '/' + file)),

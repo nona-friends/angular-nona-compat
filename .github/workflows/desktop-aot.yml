@@ -2,7 +2,7 @@ name: Unchanged Angular Desktop AOT
 on:
   push:
     branches: ['**']
-    paths: ['ci/unchanged/**', '.github/workflows/desktop-aot.yml']
+    paths: ['ci/unchanged/**', '.github/workflows/desktop-aot.yml', 'inspect-cli.mjs', 'aot-graph.mjs', 'package.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,10 +31,14 @@ jobs:
       - name: Install only the external build tools
         working-directory: out/desktop-tools
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Compile the original Angular renderer and check source integrity
+      - name: Check the installed inspector on an independent standalone workspace
+        run: node ci/unchanged/inspect.test.mjs
+      - name: Inspect original Desktop with the installed CLI and check source integrity
         run: node ci/unchanged/desktop.mjs compile
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-aot-receipt
-          path: out/desktop-tools/receipt.json
+          path: |
+            out/desktop-tools/receipt.json
+            out/desktop-tools/build/inspection.json
           if-no-files-found: error

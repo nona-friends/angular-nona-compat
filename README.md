@@ -13,6 +13,34 @@ ticket desk without a build, see [System requirements](SYSTEM-REQUIREMENTS.md).
 For the exact scope of recorded runs, see the source checkout's
 [verification report](https://github.com/nona-friends/angular-nona-compat/blob/v0.3.0/REPORT.md).
 
+## Inspect an existing workspace (unreleased)
+
+The development package adds `angular-nona-inspect` for **build-time analysis**.
+Run it in a separate tools directory with the packed compat archive, esbuild,
+@babel/core, the application's own Angular/TypeScript versions and its build
+dependencies installed there. Keep those tools out of the application's
+manifest. Use trusted local inputs and a fresh output folder.
+
+```sh
+./node_modules/.bin/angular-nona-inspect ../application analysis
+```
+
+The CLI reads angular.json and the npm lock. Select an application in a
+multi-project workspace with `--project name`. Use `--tsconfig relative/file.json`
+when the upstream build chooses a more specific renderer configuration.
+The output folder name must be a single new directory under the tools directory.
+The command copies the workspace excluding Git metadata, node_modules,
+.angular and dist. It rejects symlinks, invokes the matching Angular compiler,
+resolves aliases against emitted JS and runs Angular Linker on partial libraries.
+
+Inspect `analysis/inspection.json` for free host references in participating
+application JS and external imports across the graph. Locations refer to the
+emitted files under `analysis/aot`. The graph includes modules before tree
+shaking. The scan covers selected direct globals and can miss indirect access,
+dynamic imports and host calls inside dependencies. It never runs the app.
+Successful inspection does not imply native compatibility. The command
+does not produce an executable. See the [Desktop integration check](ci/unchanged/README.md).
+
 ## Changes since v0.2.0
 
 - Connect `n-input` to an Angular form with the optional value accessor.

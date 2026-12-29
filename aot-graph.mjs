@@ -1,0 +1,112 @@
+import {readFileSync} from 'node:fs'
+import {isBuiltin} from 'node:module'
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
+import {pathToFileURL} from 'node:url'
+
+const slash = file => file.split(sep).join('/')
+function within(root, file) {
+  const path = relative(root, file)
+  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
+}
+
+// TypeScript paths survive compilation. Resolve aliases only against emitted
+// JS. Sending them back to .ts would bypass Angular's template compiler.
+export function aliasesFor(options, source) {
+  const paths = Object.create(null)
+  for (const [alias, targets] of Object.entries(options.paths ?? {})) {
+    paths[alias] = targets.map(target => {
+      const absolute = resolve(options.baseUrl ?? options.pathsBasePath ?? source, target)
+      if (!within(source, absolute)) throw Error('Alias outside workspace: ' + alias)
+      return './' + slash(relative(source, absolute)).replace(/\.ts$/, '.js')
+    })
+  }
+  return paths
+}
+
+export function platformImport(name) {
+  if (isBuiltin(name)) return 'node'
+  if (/^(?:electron|zone\.js|@angular\/(?:platform-browser(?:-dynamic)?|platform-server|compiler))(?:\/|$)/.test(name)) {
+    return 'platform'
+  }
+  if (/\.(?:css|s[ac]ss|less)$/.test(name)) return 'stylesheet'
+  if (/\.(?:wasm|node)$/.test(name)) return 'binary'
+}
+
+// This is a conservative inventory of free references in participating
+// modules. Binding names, strings and object property names are not globals.
+const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements)$/
+export function globalUses(babel, code, module) {
+  const found = []
+  if (!/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements)\b/.test(code)) return found
+  babel.transformSync(code, {babelrc: false, configFile: false, code: false, ast: false,
+    sourceType: 'unambiguous', plugins: [({types: t}) => ({visitor: {
+      ReferencedIdentifier(path) {
+        const name = path.node.name
+        if (!hostName.test(name) || path.scope.getBinding(name)) return
+        let key = name
+        let cursor = path
+        while ((t.isMemberExpression(cursor.parent) || t.isOptionalMemberExpression(cursor.parent))
+          && cursor.parent.object === cursor.node) {
+          key += cursor.parent.computed ? '[computed]' : '.' + cursor.parent.property.name
+          cursor = cursor.parentPath
+        }
+        const {line, column} = path.node.loc.start
+        found.push({module, line, column: column + 1, key})
+      },
+    }})]})
+  return found
+}
+
+export async function inspectGraph({require, tools, aot, source, emitted, options}) {
+  const {build} = require('esbuild')
+  const babel = require('@babel/core')
+  const linker = (await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)).default
+  const partialLibraries = []
+  const externalImports = []
+  const display = file => {
+    if (!within(tools, file)) throw Error('Unexpected import outside the toolchain')
+    return within(aot, file) ? slash(relative(aot, file)) : slash(relative(tools, file))
+  }
+  const result = await build({
+    absWorkingDir: tools,
+    tsconfigRaw: {compilerOptions: {baseUrl: aot, paths: aliasesFor(options, source)}},
+    entryPoints: [join(aot, emitted)], write: false, bundle: true, metafile: true,
+    platform: 'neutral', target: 'es2022', format: 'esm', mainFields: ['module', 'main'],
+    define: {ngJitMode: 'false', ngDevMode: 'false', ngServerMode: 'false'},
+    plugins: [{name: 'inspect-angular-aot', setup(ctx) {
+      ctx.onResolve({filter: /.*/}, args => {
+        if (/^(?:angular-nona-compat(?:\/|$)|nona:|native-platform:)/.test(args.path)) {
+          throw Error('Unexpected native import in ' + display(args.importer) + ': ' + args.path)
+        }
+        const kind = platformImport(args.path)
+        if (!kind) return
+        externalImports.push({module: display(args.importer), specifier: args.path, kind})
+        // Record, never replace with empty modules. This graph is not executable.
+        return {path: args.path, external: true}
+      })
+      ctx.onLoad({filter: /.*/}, async ({path}) => {
+        if (within(aot, path)) return
+        if (!within(join(tools, 'node_modules'), path)) throw Error('Dependency outside external tools')
+        if (!/\.[cm]?js$/.test(path)) return
+        const code = readFileSync(path, 'utf8')
+        if (!code.includes('ɵɵngDeclare')) return
+        const transformed = await babel.transformAsync(code, {
+          filename: path, configFile: false, babelrc: false, compact: false,
+          sourceMaps: false, plugins: [[linker, {linkerJitMode: false}]],
+        })
+        partialLibraries.push(display(path))
+        return {loader: 'js', resolveDir: dirname(path), contents: transformed.code}
+      })
+    }}],
+  })
+  const inputs = Object.keys(result.metafile.inputs).map(p => resolve(tools, p)).sort()
+  const application = inputs.filter(file => within(aot, file))
+  if (!application.includes(join(aot, emitted))) throw Error('AOT entry missing from JS graph')
+  const globals = []
+  for (const file of application) {
+    if (/\.[cm]?js$/.test(file)) globals.push(...globalUses(babel, readFileSync(file, 'utf8'), display(file)))
+  }
+  externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier))
+  return {applicationModules: application.length, dependencies: inputs.length - application.length,
+    partialLibraries: partialLibraries.sort(), externalImports, globals, jsWarnings: result.warnings.length}
+}
