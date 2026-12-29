@@ -470,8 +470,15 @@ The version check follows the [renderer request](https://github.com/bitwarden/cl
 through the preload and the main service handler. The packaged manifest
 is `apps/desktop/src/package.json`. The full Desktop job checks its
 webpack copy rule, service construction and emitted call site.
-The Linux target does not determine the packaging environment or any
-value selected through a runtime environment variable.
+The launch plan follows the original AppImage, Snap and Flatpak
+predicates. Four renderer reads are checked in the Desktop graph.
+The independent workspace compares all three flags against the original
+pinned helper functions for 108 synthetic combinations. The reference
+test runs only the helper module with a synthetic process object.
+In memory a second read after changing the environment checks that the
+initial values survive. GTK uses the same ELF twice with the variables
+absent and with synthetic packaging values. These are packaging signals
+only. This does not test an actual installation of any package format.
 
 After preparing the Desktop toolchain, run the following on Linux x86-64.
 
@@ -479,10 +486,12 @@ After preparing the Desktop toolchain, run the following on Linux x86-64.
 node ci/unchanged/preload.test.mjs
 node ci/unchanged/target.test.mjs out/desktop-tools out/desktop-tools/client --elf
 dir=out/desktop-tools/target-native
-mkdir -p "$dir/receipts"
-docker run --rm -v "$PWD/$dir/application:/native:ro" \
-  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
-  ubuntu:24.04 bash /ci/gtk.sh target
+for mode in target target-packaged; do
+  mkdir -p "$dir/receipts/$mode"
+  docker run --rm -v "$PWD/$dir/application:/native:ro" \
+    -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts/$mode:/receipts" \
+    ubuntu:24.04 bash /ci/gtk.sh "$mode"
+done
 ```
 
 The isolated fixture compiles the unmodified

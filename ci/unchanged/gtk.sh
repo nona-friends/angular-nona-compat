@@ -44,6 +44,10 @@ openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 if [[ "$2" == major || "$2" == zone-major ]]; then
   /native >/receipts/events.log &
+elif [[ "$2" == target ]]; then
+  env -u APPIMAGE -u SNAP -u SNAP_NAME -u container /native >/receipts/events.log 2>&1 &
+elif [[ "$2" == target-packaged ]]; then
+  APPIMAGE='' SNAP=synthetic SNAP_NAME=bitwarden-beta container=flatpak /native >/receipts/events.log 2>&1 &
 elif [[ "$2" == host-values ]]; then
   LC_ALL= LC_MESSAGES=ru_RU.UTF-8 /native >/receipts/events.log 2>&1 &
 else

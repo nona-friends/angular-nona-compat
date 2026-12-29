@@ -434,9 +434,32 @@ including enum re-exports. Missing, changed, ambiguous or unsupported
 definitions fail the build. Do not use this plan for a different runtime
 target.
 
-Flag reads become verified boolean or integer values during linking.
+Static flag reads become verified boolean or integer values during linking.
 The original emitted files and client sources are unchanged. Inspection
 reports source hashes, flag origins and qualifying reads.
+
+For public Linux packaging predicates the optional `launch` section
+of this plan lists the exact variable names per field. For example,
+
+```json
+{
+  "launch": {
+    "shell.flags.packaged": ["BUNDLE", "BUNDLE_NAME"]
+  }
+}
+```
+
+List the key in `fields` and pin the source of the predicate as usual.
+The check must start with a matching platform guard. Combine direct
+tests with `&&`. Supported tests are `"KEY" in process.env`,
+`process.env.KEY != null` and `names.includes(process.env.KEY ?? "")`
+with a reviewed constant string array. Review the source chain for
+mutations, including in other modules. Extra or missing names,
+dynamic lookups and unsupported checks fail the build. The linker
+records the predicates without any build host values. A generated
+module uses Nona's process environment once at startup. The application
+receives only booleans. This does not validate the origin of a package.
+Use only public packaging signals, never secrets or access decisions.
 
 For an application that exposes its packaged version, list its method
 in `fields` and add an `appVersion` object to the same plan. For example,
@@ -472,8 +495,8 @@ arbitrary program behavior. Unreviewed sources and unsupported flag
 expressions fail validation. Other uses of the exposed global, including
 other calls, aliases, computed access and writes to a field, remain unresolved.
 This is a build-time check for a trusted source chain. It cannot establish
-the absence of mutations in arbitrary third-party code. It supplies no
-values for runtime environment variables, storage or external services.
+the absence of mutations in arbitrary third-party code. Raw environment
+values, storage and external services remain outside the adapter.
 
 ## Inspect an existing workspace (unreleased)
 

@@ -5,6 +5,7 @@ import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {inspectGraph} from '../aot-graph.mjs'
 import {NativeRequirementsError, withLocations} from './requirements.mjs'
+import {launchModule} from './target.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -129,6 +130,13 @@ export async function buildNative({graphInput, report, options, values, output, 
   const platform = buildBridge(output, ngc, major, styles, zone, animations, hostValueSites.length > 0)
   platform.entryCode = prepared.linked
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
+  const start = []
+  const launch = launchModule(report.preload,preloadSites)
+  if (launch) {
+    platform.launch = join(platform.directory,'launch.js')
+    writeFileSync(platform.launch,launch,{flag:'wx'})
+    start.push('import "./launch.js";')
+  }
   const versions = {...report.versions}
   if (animations) {
     platform.animations = join(platform.directory, 'workspace/animations.js')
@@ -137,10 +145,11 @@ export async function buildNative({graphInput, report, options, values, output, 
   if (zone) {
     platform.zone = zone.path
     versions['zone.js'] = zone.version
-    if (polyfills.length) {
-      platform.polyfill = join(platform.directory, 'polyfill.js')
-      writeFileSync(platform.polyfill, 'import "zone.js";\n', {flag:'wx'})
-    }
+    if (polyfills.length) start.push('import "zone.js";')
+  }
+  if (start.length) {
+    platform.polyfill = join(platform.directory, 'polyfill.js')
+    writeFileSync(platform.polyfill,start.join('\n') + '\n',{flag:'wx'})
   }
   const {code, dependencies, application, builtins} = await inspectGraph(graphInput, platform)
   const window = {title: report.project, width: 640, height: 640}

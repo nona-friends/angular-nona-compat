@@ -85,6 +85,10 @@ async function emit(el,event,detail={}){
   el.events.get(event)(detail);
   await flush();
 }
+const packaged=process.argv[2]==='target' && process.argv.includes('--destroy');
+if(process.argv[2]==='target'){
+  ctx.process.env=packaged ? {APPIMAGE:'',SNAP:'synthetic',SNAP_NAME:'bitwarden-beta',container:'flatpak'} : {};
+}
 ctx.rejectBootstrap=process.argv[2]==='reject';
 ctx.failClose=process.argv[2]==='close-error';
 runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
@@ -557,14 +561,19 @@ if(ctx.rejectBootstrap){
   assert.equal(page.macStore,false);
   assert.equal(page.portable,false);
   const labels=['Device 8 / Linux 8','Mac App Store false / Windows portable false'];
-  assert.deepEqual(captions(),[...labels,'Pending','Release Unknown']);
+  const initial=packaged ? 'true/true/true' : 'false/false/false';
+  assert.deepEqual(captions(),[...labels,'Pending','Release Unknown','Package '+initial]);
+  // Preload fields are initial values. Later environment changes cannot
+  // change the value observed by another change detection pass.
+  ctx.process.env=new Proxy({}, {get(){throw Error('late read')},has(){throw Error('late lookup')}});
+  assert.equal(page.packaging(),initial);
   const check=button('Check description');
   await emit(check,'activate');
   await until(()=>captions().includes('runInBackgroundDesc'));
-  assert.deepEqual(captions(),[...labels,'runInBackgroundDesc','Release 2026.12.0']);
+  assert.deepEqual(captions(),[...labels,'runInBackgroundDesc','Release 2026.12.0','Package '+initial]);
   assert.equal(button('Check description'),check);
   assert.equal('ipc' in ctx,false);
-  console.log('PASS Linux device, startup visibility, package flags, description and release',page.version());
+  console.log('PASS Linux device, startup visibility, packaging',initial,'description and release',page.version());
   if(process.argv.includes('--destroy')) app.app.destroy();
   app.close();
   assert.equal(check.events.size,0);

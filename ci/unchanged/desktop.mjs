@@ -171,6 +171,21 @@ if (stage === 'prepare') {
     channel:'appVersion',handler:'apps/desktop/src/services/electron-main-messaging.service.ts',
     handlerLine:19,manifest:'apps/desktop/src/package.json',value:'2026.12.0'})
   const preloadSites = graph.globals.filter(site => site.adapter === 'preload')
+  const launch = json(flags).launch
+  const packaged = preloadSites.filter(site=>Object.hasOwn(launch,site.key))
+  const platformService = 'apps/desktop/src/platform/services/electron-platform-utils.service.js'
+  assert.deepEqual(packaged.map(s=>[s.module,s.key]),[
+    ['apps/desktop/src/auth/login/desktop-login-component.service.js','ipc.platform.isAppImage'],
+    [platformService,'ipc.platform.isAppImage'],[platformService,'ipc.platform.isSnapStore'],
+    [platformService,'ipc.platform.isFlatpak'],
+  ])
+  for (const [key,names] of Object.entries(launch)) {
+    const field = graph.preload.fields[key]
+    assert.equal(field.kind,'launch')
+    assert.ok(!Object.hasOwn(field,'value'))
+    assert.deepEqual(field.checks.map(c=>c.key),names)
+    assert.ok(!missing.globals.some(site=>site.key === key))
+  }
   const versionSites = preloadSites.filter(site => site.key === 'ipc.platform.versions.app')
   assert.deepEqual(versionSites.map(s=>s.module),['apps/desktop/src/platform/services/electron-platform-utils.service.js'])
   assert.ok(!missing.globals.some(site => site.key === 'ipc.platform.versions.app'))
@@ -269,7 +284,8 @@ if (stage === 'prepare') {
   for (const name of new Set([...preloadSites,...eventSites,...treeSites,...mediaSites,...styleSites,
     ...hostValueSites,...navigatorSites].map(site => site.module))) {
     const before = read(join(output,name))
-    const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
+    const linked = hostReferences(babel,before,name,
+      {timers:'./timers.js',viewport:'./viewport.js',launch:'./launch.js'},graph.preload)
     const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
     assert.deepEqual(remaining.globals.map(site => site.key),
       linked.globals.filter(site => !site.adapter).map(site => site.key))

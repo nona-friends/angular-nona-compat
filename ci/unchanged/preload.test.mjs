@@ -150,6 +150,108 @@ function targetPlan(build, extras = {}) {
   return {sources, plan:{...planFor(sources),defines:{},target:'linux-x64'}}
 }
 
+function launchPlan(code, names = ['BUNDLE','BUNDLE_NAME']) {
+  const {sources,plan} = targetPlan(code)
+  plan.launch = {'shell.flags.preview':names}
+  return {sources,plan}
+}
+
+const packaged = [
+  'function linux(){return process.platform === "linux"}',
+  'export const names=["release","beta"];',
+  'export function isPreview(){return linux() && process.env.BUNDLE != null &&',
+  '  names.includes(process.env.BUNDLE_NAME ?? "")}',
+].join('\n')
+
+test('compile public packaging predicates without sampling the build environment', async () => {
+  const {runInNewContext} = await import('node:vm')
+  const {launchModule} = await import('../../workspace/target.mjs')
+  const key = 'shell.flags.preview'
+  const read = (code, keys, env) => {
+    const {sources,plan} = launchPlan(code, keys)
+    const profile = inspect(sources,plan)
+    const field = profile.fields[key]
+    assert.equal(field.kind,'launch')
+    assert.ok(!Object.hasOwn(field,'value'))
+    const linked = hostReferences(babel,'function f(process){ return shell.flags.preview }','case.js',
+      {launch:'./launch.js'},profile)
+    assert.equal(linked.globals[0].adapter,'preload')
+    assert.match(linked.code,/import \{ launchFlags as \w+ \} from "\.\/launch.js"/)
+    assert.doesNotMatch(linked.code,/process\.env/)
+    const output = launchModule(profile,[...linked.globals,...linked.globals])
+    const accesses = []
+    const process = {env:new Proxy(env,{
+      get(obj,name){ accesses.push(name);return obj[name] },
+      has(obj,name){ accesses.push(name);return name in obj },
+      ownKeys(){ throw Error('unexpected enumeration') },
+    })}
+    const record = runInNewContext(output.replace('export const','const') + '\nlaunchFlags',{process})
+    assert.deepEqual(Object.keys(record),[key])
+    return [record[key],accesses]
+  }
+  assert.deepEqual(read(packaged,undefined,{BUNDLE_NAME:'beta'}),[false,['BUNDLE']])
+  for(const [value,expected] of [['release',true],['beta',true],['foreign',false],['',false],[undefined,false]]) {
+    const env = {BUNDLE:'',BUNDLE_NAME:value}
+    assert.deepEqual(read(packaged,undefined,env),[expected,['BUNDLE','BUNDLE_NAME']])
+  }
+  const presence = 'export function isPreview(){return process.platform==="linux" && "IMAGE" in process.env}'
+  assert.deepEqual(read(presence,['IMAGE'],{}),[false,['IMAGE']])
+  assert.deepEqual(read(presence,['IMAGE'],{IMAGE:''}),[true,['IMAGE']])
+})
+
+test('deny unreviewed, ambiguous or mutable launch predicates', () => {
+  for (const code of [
+    packaged.replace('BUNDLE != null','OTHER != null'),
+    packaged.replace('process.env.BUNDLE != null','process.env.BUNDLE'),
+    packaged.replace('BUNDLE != null','BUNDLE === "test"'),
+    packaged.replace('linux() &&','linux() ||'),
+    packaged.replace('linux() &&',''),
+    packaged.replace('"linux"','"win32"'),
+    packaged.replace('BUNDLE != null','BUNDLE != null && custom()'),
+    packaged.replace('process.env.BUNDLE_NAME','process.env[dynamic]'),
+    packaged.replace('?? ""','?? "beta"'),
+    packaged.replace('["release","beta"]','["release",read()]'),
+    packaged.replace('const names','let names'),
+    packaged+'; names.push("other");',
+    packaged+'; const extra = names;',
+    packaged.replace('names.includes','names.some'),
+  ]) {
+    const {sources,plan} = launchPlan(code)
+    assert.throws(()=>inspect(sources,plan),/Preload plan:/,code)
+  }
+  const {sources,plan} = launchPlan(packaged)
+  for (const launch of [null,{}, [], {'shell.unknown':['BUNDLE']},
+    ...[[],['BUNDLE'],['BUNDLE','BUNDLE_NAME','OTHER'],['BUNDLE','BUNDLE_NAME','BUNDLE'],['BUNDLE',42]]
+      .map(names=>({'shell.flags.preview':names}))]) {
+    assert.throws(()=>inspect(sources,{...plan,launch}),/Preload plan:/)
+  }
+  assert.throws(()=>inspect(sources,{...plan,target:undefined}),/Preload plan:/)
+  assert.throws(()=>inspect(sources,{...plan,launch:undefined}),/Preload plan:/)
+})
+
+test('do not ignore changes to launch variables or escaped environment references', () => {
+  for (const change of ['process.env.BUNDLE = "on"', 'process.env["BUNDLE"]++', 'delete process.env.BUNDLE',
+    '({state:process.env.BUNDLE} = data)', 'for(process.env.BUNDLE of items) {}',
+    'Object.assign(process.env, data)', 'const alias=process.env; alias.BUNDLE = "on"']) {
+    const {sources,plan} = launchPlan('function prepare(){' + change + '} prepare();\n' + packaged)
+    assert.throws(()=>inspect(sources,plan),/Preload plan:/,change)
+  }
+})
+
+test('another reviewed module cannot import or re-export the runtime selector list', () => {
+  const {sources,plan} = launchPlan(packaged)
+  for (const extra of [
+    'import {names as values} from "./build"; values.push("foreign");',
+    'import * as build from "./build.js"; build.names.pop();',
+    'export * from "./build";',
+    'export {names as options} from "./build";',
+  ]) {
+    const changed = {...sources,'src/flags.ts':extra + sources['src/flags.ts']}
+    const error = extra.startsWith('import *') ? /additional use of imported export/ : /packaging list/
+    assert.throws(()=>inspect(changed,{...plan,sources:planFor(changed).sources}),error,extra)
+  }
+})
+
 test('a reviewed source must be the same file TypeScript selects', () => {
   const sources = {...files,'src/build.linux.ts':'export function isPreview(){return BUILD_KIND === "release"}'}
   assert.equal(inspect(sources,planFor(files)).fields['shell.flags.preview'].value,true)

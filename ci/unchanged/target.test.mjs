@@ -6,6 +6,7 @@ import {createRequire} from 'node:module'
 import {basename, dirname, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
+import {runInNewContext} from 'node:vm'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const client = resolve(process.argv[3] ?? join(tools,'client'))
@@ -24,6 +25,36 @@ function snapshot(dir) {
     assert.ok(item.isDirectory() || item.isFile())
     return [relative(dir,name),item.isDirectory() ? null : sha(readFileSync(name))]
   }).sort()
+}
+
+// Only the pinned pure helper module runs here with a synthetic environment.
+// The client entry and Electron preload never execute in the reference test.
+function checkLaunch(dir,output) {
+  const helper = 'apps/desktop/src/main/platform-utils.main.ts'
+  const source = readFileSync(join(dir,helper))
+  assert.equal(sha(source),'f22dc5b283d57bc199c4ea43f4a06cb5694f052157046ecf7afccdf35e10e408')
+  const ts = require('typescript')
+  const reference = ts.transpileModule(source.toString('utf8'),{fileName:helper,compilerOptions:{
+    module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
+  }}).outputText
+  const generated = readFileSync(join(output,'platform/out/launch.js'),'utf8')
+  const code = generated.replace('export const','const') + '\nlaunchFlags'
+  let count = 0
+  for (const APPIMAGE of [undefined,'','synthetic']) for (const container of [undefined,'','flatpak'])
+    for (const SNAP of [undefined,'','synthetic']) for (const SNAP_NAME of [undefined,'foreign','bitwarden','bitwarden-beta']) {
+      const env = Object.fromEntries(Object.entries({APPIMAGE,container,SNAP,SNAP_NAME}).filter(([,v])=>v!==undefined))
+      const process = {platform:'linux',env}
+      const api = {}
+      runInNewContext(reference,{exports:api,process})
+      const flags = runInNewContext(code,{process})
+      const expected = ['isAppImage','isFlatpak','isSnapStore']
+      assert.deepEqual(Object.keys(flags).sort(),expected.map(name=>'ipc.platform.' + name))
+      for (const key of expected) assert.equal(flags['ipc.platform.' + key],api[key](),key)
+      count++
+    }
+  assert.equal(count,108)
+  console.log('PASS original Linux packaging helpers and native launch module',count)
+  return count
 }
 
 // Compile the upstream helper and the complete enum barrel in a disposable
@@ -58,6 +89,7 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
     'src/globals.d.ts': [
       'declare const ipc: {platform: {',
       '  isDev: boolean; isWindowsStore: boolean; isWindowsPortable: boolean; isMacAppStore: boolean;',
+      '  isAppImage: boolean; isSnapStore: boolean; isFlatpak: boolean;',
       '  deviceType: import("@bitwarden/common/enums").DeviceType;',
       '  versions: { app(): Promise<string> };',
       '}};',
@@ -74,6 +106,9 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
       '  macStore = ipc.platform.isMacAppStore;',
       '  portable = ipc.platform.isWindowsPortable;',
       '  show = showOpenAtLogin();',
+      '  packaging() {',
+      '    return [ipc.platform.isAppImage, ipc.platform.isSnapStore, ipc.platform.isFlatpak].join("/");',
+      '  }',
       '  description = signal("Pending");',
       '  version = signal("Unknown");',
       '  async check() {',
@@ -91,6 +126,7 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
       '@if (show) { <button (click)="check()">Check description</button> }',
       '<p>{{description()}}</p>',
       '<p>Release {{version()}}</p>',
+      '<p>Package {{packaging()}}</p>',
     ].join('\n'),
   }
   const dir = mkdtempSync(join(tools,'target-test-'))
@@ -117,11 +153,13 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
     assert.ifError(plain.error)
     assert.equal(plain.status,0,plain.stderr.slice(-2400))
     const build = spawnSync(process.execPath,[cli,dir,basename(output),'--preload-plan',plan,...elf ? ['--elf'] : []],
-      {cwd:tools,encoding:'utf8',timeout:elf ? 1000000 : 75000})
+      {cwd:tools,encoding:'utf8',timeout:elf ? 1000000 : 75000,env:{...process.env,
+        APPIMAGE:'build-marker-only',SNAP:'build-marker-only',SNAP_NAME:'build-marker-only',container:'build-marker-only'}})
     assert.deepEqual(snapshot(dir),before)
     assert.ifError(build.error)
     assert.equal(build.status,0,build.stderr.slice(-2400))
     const proof = JSON.parse(readFileSync(join(output,'native.json'),'utf8'))
+    const launchCases = checkLaunch(dir,output)
     const originalAot = snapshot(baseline)
     assert.deepEqual(snapshot(join(output,'aot')),originalAot)
     const request = proof.preload.fields['ipc.platform.versions.app']
@@ -143,10 +181,13 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
     }
     const sites = proof.preloadSites
     const reads = name => sites.filter(site => site.module === name).map(site => site.key).sort()
-    assert.equal(sites.length,7)
+    assert.equal(sites.length,10)
+    assert.doesNotMatch(readFileSync(join(output,'application.js'),'utf8'),/build-marker-only/)
+    assert.doesNotMatch(JSON.stringify(proof),/build-marker-only/)
     assert.deepEqual(reads(emitted),['ipc.platform.isDev','ipc.platform.isWindowsStore'])
     assert.deepEqual(reads('src/main.js'),['ipc.platform.deviceType','ipc.platform.deviceType',
-      'ipc.platform.isMacAppStore','ipc.platform.isWindowsPortable','ipc.platform.versions.app'])
+      'ipc.platform.isAppImage','ipc.platform.isFlatpak','ipc.platform.isMacAppStore','ipc.platform.isSnapStore',
+      'ipc.platform.isWindowsPortable','ipc.platform.versions.app'])
     assert.equal(sha(readFileSync(join(output,'application.js'))),proof.jsSha256)
     if (elf) assert.equal(sha(readFileSync(join(output,'application'))),proof.elf.sha256)
     const exits = []
@@ -160,7 +201,7 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
     }
     assert.deepEqual(snapshot(dir),before)
     const evidence = {file,blob,angular:proof.versions['@angular/core'],js:proof.jsSha256,
-      elf:proof.elf,memoryExits:exits,sites,request,originalAot}
+      elf:proof.elf,memoryExits:exits,sites,request,originalAot,launchCases}
     if (elf || keep) {
       writeFileSync(join(output,'target-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
       console.log('Target ' + basename(output))
