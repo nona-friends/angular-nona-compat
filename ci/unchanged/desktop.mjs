@@ -124,9 +124,24 @@ if (stage === 'prepare') {
   assert.equal(buildFlag.module,'apps/desktop/src/utils.ts')
   assert.equal(buildFlag.name,'isDev')
   assert.equal(buildFlag.value,false)
+  assert.equal(graph.preload.target,'linux-x64')
+  for (const field of ['isMacAppStore','isWindowsPortable','isWindowsStore']) {
+    const flag = graph.preload.fields['ipc.platform.' + field]
+    assert.equal(flag.target,'linux-x64')
+    assert.equal(flag.module,'apps/desktop/src/main/platform-utils.main.ts')
+    assert.equal(flag.value,false)
+  }
+  const device = graph.preload.fields['ipc.platform.deviceType']
+  assert.equal(device.enumModule,'libs/common/src/enums/device-type.enum.ts')
+  assert.equal(device.member,'LinuxDesktop')
+  assert.equal(device.value,8)
   const preloadSites = graph.globals.filter(site => site.adapter === 'preload')
-  assert.equal(preloadSites.length,6)
-  assert.ok(preloadSites.every(site => site.key === 'ipc.platform.isDev'))
+  assert.equal(preloadSites.filter(site => site.key === 'ipc.platform.isDev').length,6)
+  assert.deepEqual(new Set(preloadSites.map(site=>site.key)),new Set(json(flags).fields))
+  assert.ok(preloadSites.some(site => site.key === 'ipc.platform.isWindowsStore' &&
+    site.module === 'apps/desktop/src/app/accounts/settings/general/startup-settings.js'))
+  assert.ok(preloadSites.some(site => site.key === 'ipc.platform.deviceType' &&
+    site.module === 'apps/desktop/src/platform/services/electron-platform-utils.service.js'))
   assert.ok(preloadSites.some(site => site.module === 'apps/desktop/src/app/main.js'))
   const unsupportedDrops = graph.globals.filter(site => !site.adapter && site.module === 'apps/desktop/src/app/main.js' &&
     site.key === 'document.addEventListener')

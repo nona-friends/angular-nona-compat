@@ -82,6 +82,8 @@ jobs:
       - name: Install the pinned workspace dependencies
         working-directory: out/major-${{ matrix.major }}
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check preload imports and Linux selectors with the pinned Babel and TypeScript
+        run: node ci/unchanged/preload.test.mjs out/major-${{ matrix.major }}
       - name: Compile the original entry point to a native ELF
         run: node ci/unchanged/majors.mjs compile ${{ matrix.major }} --elf
       - name: Exercise the workspace ELF on GTK X11 in clean Ubuntu

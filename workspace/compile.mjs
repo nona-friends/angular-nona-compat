@@ -177,7 +177,7 @@ export async function runWorkspace(native) {
       const file = realpathSync(values['preload-plan'])
       if (inside(app,file) || inside(output,file)) throw Error('Keep the preload plan in the external toolchain')
       const {readPreload} = await import('./preload.mjs')
-      graphInput.preload = readPreload(require('@babel/core'),source,file)
+      graphInput.preload = readPreload(require('@babel/core'),source,file,{ts,options:parsed.options})
     }
     const graph = await inspectGraph(graphInput)
     report = {project: name, entry, config, versions, input: before, ngcExit: 0, ...graph,

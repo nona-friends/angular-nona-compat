@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
+import {basename, dirname, join, relative, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {test} from 'node:test'
+
+const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
+const client = resolve(process.argv[3] ?? join(tools,'client'))
+const cli = process.argv[4] && !process.argv[4].startsWith('--') ? resolve(process.argv[4]) :
+  join(tools,'node_modules/angular-nona-compat/workspace-cli.mjs')
+const require = createRequire(join(tools,'package.json'))
+const elf = process.argv.includes('--elf')
+const keep = process.argv.includes('--keep')
+const memory = fileURLToPath(new URL('./memory.mjs',import.meta.url))
+const plan = fileURLToPath(new URL('./desktop-preload.json',import.meta.url))
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+
+function snapshot(dir) {
+  return readdirSync(dir,{recursive:true,withFileTypes:true}).map(item => {
+    const name = join(item.parentPath,item.name)
+    assert.ok(item.isDirectory() || item.isFile())
+    return [relative(dir,name),item.isDirectory() ? null : sha(readFileSync(name))]
+  }).sort()
+}
+
+// Compile the upstream helper and the complete enum barrel in a disposable
+// workspace. Only the build tool reads the pinned Electron preload sources.
+test('Linux target flags and the original Desktop startup settings helpers', () => {
+  const file = 'apps/desktop/src/app/accounts/settings/general/startup-settings.ts'
+  const original = readFileSync(join(client,file))
+  const blob = createHash('sha1').update('blob ' + original.length + '\0').update(original).digest('hex')
+  assert.equal(blob,'e5126f95fb1fb5b839875191d20c53e985ab8584')
+  const planBytes = readFileSync(plan)
+  const {sources} = JSON.parse(planBytes)
+  const enums = Object.keys(sources).filter(name => name.startsWith('libs/common/src/enums/'))
+  assert.equal(enums.length,8)
+  assert.ok(enums.includes('libs/common/src/enums/index.ts'))
+  const clientType = 'libs/client-type/src/index.ts'
+  const pinned = {...sources,[file]:sha(original),
+    [clientType]:'1b0415097e82099724cb72c4aefbe3f78073f1262d2a8d8a97026c1a6b5e2052'}
+  const packages = Object.fromEntries(['@angular/core','@angular/common','@angular/compiler',
+    '@angular/compiler-cli','@angular/platform-browser','typescript'].map(name =>
+      ['node_modules/' + name,{version:require(name + '/package.json').version}]))
+  const fixture = {
+    'angular.json': {projects:{target:{projectType:'application',architect:{build:{
+      options:{browser:'src/main.ts',tsConfig:'tsconfig.json'},
+    }}}}},
+    'package.json': {name:'target-test',private:true},
+    'package-lock.json': {packages},
+    'tsconfig.json': {compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'bundler',
+      strict:true,types:[],skipLibCheck:true,experimentalDecorators:true,paths:{
+        '@bitwarden/common/*':['./libs/common/src/*'],
+        '@bitwarden/client-type':['./libs/client-type/src/index.ts'],
+      }},files:['src/main.ts','src/globals.d.ts'],angularCompilerOptions:{strictTemplates:true}},
+    'src/globals.d.ts': [
+      'declare const ipc: {platform: {',
+      '  isDev: boolean; isWindowsStore: boolean; isWindowsPortable: boolean; isMacAppStore: boolean;',
+      '  deviceType: import("@bitwarden/common/enums").DeviceType;',
+      '}};',
+    ].join('\n'),
+    'src/main.ts': [
+      'import {Component, signal} from "@angular/core";',
+      'import {bootstrapApplication} from "@angular/platform-browser";',
+      'import {DeviceType} from "@bitwarden/common/enums";',
+      'import {showOpenAtLogin, runInBackgroundDescriptionKey} from "../' + file.slice(0,-3) + '";',
+      '@Component({selector:"app-root",standalone:true,templateUrl:"./page.html"})',
+      'class Page {',
+      '  device = ipc.platform.deviceType;',
+      '  linux = DeviceType.LinuxDesktop;',
+      '  macStore = ipc.platform.isMacAppStore;',
+      '  portable = ipc.platform.isWindowsPortable;',
+      '  show = showOpenAtLogin();',
+      '  description = signal("Pending");',
+      '  check() { this.description.set(runInBackgroundDescriptionKey(ipc.platform.deviceType)); }',
+      '  ngOnDestroy() { console.log("PASS target destroyed"); }',
+      '}',
+      'void bootstrapApplication(Page);',
+    ].join('\n'),
+    'src/page.html': [
+      '<p>Device {{device}} / Linux {{linux}}</p>',
+      '<p>Mac App Store {{macStore}} / Windows portable {{portable}}</p>',
+      '@if (show) { <button (click)="check()">Check description</button> }',
+      '<p>{{description()}}</p>',
+    ].join('\n'),
+  }
+  const dir = mkdtempSync(join(tools,'target-test-'))
+  const output = elf ? join(tools,'target-native') : dir + '-build'
+  try {
+    for (const [name,hash] of Object.entries(pinned)) {
+      assert.match(name,/^(?:[\w-]+\/)+[\w.-]+\.ts$/)
+      const data = readFileSync(join(client,name))
+      assert.equal(sha(data),hash,name)
+      mkdirSync(dirname(join(dir,name)),{recursive:true})
+      writeFileSync(join(dir,name),data,{flag:'wx'})
+    }
+    mkdirSync(join(dir,'src'))
+    for (const [name,data] of Object.entries(fixture)) {
+      writeFileSync(join(dir,name),typeof data === 'string' ? data : JSON.stringify(data),{flag:'wx'})
+    }
+    const before = snapshot(dir)
+    const build = spawnSync(process.execPath,[cli,dir,basename(output),'--preload-plan',plan,...elf ? ['--elf'] : []],
+      {cwd:tools,encoding:'utf8',timeout:elf ? 1000000 : 75000})
+    assert.deepEqual(snapshot(dir),before)
+    assert.ifError(build.error)
+    assert.equal(build.status,0,build.stderr.slice(-2400))
+    const proof = JSON.parse(readFileSync(join(output,'native.json'),'utf8'))
+    assert.equal(proof.input.count,Object.keys(fixture).length + Object.keys(pinned).length)
+    const emitted = file.slice(0,-3) + '.js'
+    const modules = [file,clientType,...enums].map(name => name.slice(0,-3) + '.js')
+    assert.deepEqual([...proof.application].sort(),[...modules,'src/main.js'].sort())
+    assert.ok(proof.dependencies.every(d => !/node_modules\/(?:electron|zone\.js|@angular\/platform-browser)\//.test(d)))
+    assert.match(readFileSync(join(output,'aot',emitted),'utf8'),/ipc\.platform\.isWindowsStore/)
+    assert.equal(proof.preload.planSha256,sha(planBytes))
+    assert.deepEqual(proof.preload.sources,sources)
+    for (const [key,value] of Object.entries({isDev:false,isWindowsStore:false,
+      isMacAppStore:false,isWindowsPortable:false,deviceType:8})) {
+      assert.equal(proof.preload.fields['ipc.platform.' + key].value,value,key)
+    }
+    const sites = proof.preloadSites
+    const reads = name => sites.filter(site => site.module === name).map(site => site.key).sort()
+    assert.equal(sites.length,6)
+    assert.deepEqual(reads(emitted),['ipc.platform.isDev','ipc.platform.isWindowsStore'])
+    assert.deepEqual(reads('src/main.js'),['ipc.platform.deviceType','ipc.platform.deviceType',
+      'ipc.platform.isMacAppStore','ipc.platform.isWindowsPortable'])
+    assert.equal(sha(readFileSync(join(output,'application.js'))),proof.jsSha256)
+    if (elf) assert.equal(sha(readFileSync(join(output,'application'))),proof.elf.sha256)
+    const exits = []
+    for (const mode of ['--close','--destroy']) {
+      const run = spawnSync(process.execPath,[memory,'target',mode],{cwd:output,encoding:'utf8',timeout:15000})
+      assert.ifError(run.error)
+      assert.equal(run.status,0,run.stderr.slice(-1800))
+      assert.equal(run.stdout.split(/\r?\n/).filter(s => s === 'PASS target destroyed').length,1)
+      console.log(mode,run.stdout)
+      exits.push(run.status)
+    }
+    assert.deepEqual(snapshot(dir),before)
+    const evidence = {file,blob,angular:proof.versions['@angular/core'],js:proof.jsSha256,
+      elf:proof.elf,memoryExits:exits,sites}
+    if (elf || keep) {
+      writeFileSync(join(output,'target-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
+      console.log('Target ' + basename(output))
+    }
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+    if (!elf && !keep) rmSync(output,{recursive:true,force:true})
+    for (const [name,hash] of Object.entries(pinned)) assert.equal(sha(readFileSync(join(client,name))),hash,name)
+  }
+})

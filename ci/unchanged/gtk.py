@@ -64,6 +64,24 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "target":
+    def startup(nodes):
+        if not (label(nodes, "Device 8 / Linux 8") and
+                label(nodes, "Mac App Store false / Windows portable false") and
+                label(nodes, expected) and not label(nodes, absent)):
+            return None
+        return next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON
+                     and n.name == "Check description"), None)
+
+    expected, absent = "Pending", "runInBackgroundDesc"
+    click(until("Linux startup options", startup))
+    expected, absent = absent, expected
+    until("Linux description key", startup)
+    print("PASS GTK Linux device, package flags and", expected, flush=True)
+    key("alt+F4")
+    sys.exit(0)
+
+
 if sys.argv[3] == "media":
     def responsive(nodes):
         if not label(nodes, expected) or not label(nodes, active) or label(nodes, inactive):

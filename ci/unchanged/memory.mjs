@@ -88,7 +88,7 @@ assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
 assert.equal('MutationObserver' in ctx,false);
-if(['module','major','styles','lookup','media'].includes(process.argv[2])){
+if(['module','major','styles','lookup','media','target'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -239,6 +239,25 @@ if(ctx.rejectBootstrap){
   assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
+} else if(process.argv[2]==='target'){
+  const page=app.instance;
+  assert.equal(page.show,true);
+  assert.equal(page.device,8);
+  assert.equal(page.linux,8);
+  assert.equal(page.macStore,false);
+  assert.equal(page.portable,false);
+  const labels=['Device 8 / Linux 8','Mac App Store false / Windows portable false'];
+  assert.deepEqual(captions(),[...labels,'Pending']);
+  const check=button('Check description');
+  await emit(check,'activate');
+  await until(()=>captions().includes('runInBackgroundDesc'));
+  assert.deepEqual(captions(),[...labels,'runInBackgroundDesc']);
+  assert.equal(button('Check description'),check);
+  assert.equal('ipc' in ctx,false);
+  console.log('PASS Linux device, startup visibility, package flags and original description key');
+  if(process.argv.includes('--destroy')) app.app.destroy();
+  app.close();
+  assert.equal(check.events.size,0);
 } else if(process.argv[2]==='media'){
   assert.equal('matchMedia' in ctx,false);
   const page=app.instance;

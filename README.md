@@ -237,7 +237,19 @@ The resolver follows one direct `contextBridge.exposeInMainWorld` call
 through relative imports and static object literals. It accepts a property
 initialized by calling an imported, zero-argument function with one return
 statement comparing a build string to a literal with `===` or `!==`.
-Only the resulting boolean is substituted during linking. The original
+An optional `"target": "linux-x64"` also enables a limited set of
+platform flags. The compiler uses the requested platform even on a
+different build host. It can follow direct platform comparisons and
+zero-argument helpers, short-circuiting conditions only when the result is
+known. The Windows Store indicator remains unknown. It can appear in a
+local variable only if the result is independent of it. A switch on
+`process.platform` may select an explicitly numbered TypeScript enum member.
+The workspace TypeScript resolver must select the reviewed source files,
+including enum re-exports. Missing, changed, ambiguous or unsupported
+definitions fail the build. Do not use this plan for a different runtime
+target.
+
+Only a verified boolean or integer is substituted during linking. The original
 emitted files and client sources are unchanged. Inspection reports source
 hashes, flag origins and qualifying reads. No preload code executes, no
 bridge object is created and no IPC method is implemented by this option.
@@ -247,6 +259,9 @@ This option does not reproduce initialization side effects or analyze
 arbitrary program behavior. Unreviewed sources and unsupported flag
 expressions fail validation. Other uses of the exposed global, including
 calls, aliases, computed access and writes to a field, remain unresolved.
+This is a build-time check for a trusted source chain. It cannot establish
+the absence of mutations in arbitrary third-party code. It supplies no
+values for runtime environment variables, storage or external services.
 
 ## Inspect an existing workspace (unreleased)
 

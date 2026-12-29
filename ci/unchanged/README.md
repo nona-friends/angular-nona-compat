@@ -84,6 +84,7 @@ node ci/unchanged/majors.mjs prepare "$major"
 dir="out/major-$major"
 (cd "$dir-client" && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
 (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund)
+node ci/unchanged/preload.test.mjs "$dir"
 node ci/unchanged/majors.mjs compile "$major" --elf
 mkdir -p "$dir/receipts"
 docker run --rm -v "$PWD/$dir/build/application:/native:ro" \
@@ -184,6 +185,36 @@ fallback, one-shot blur cleanup, duplicate IDs after tracked reordering,
 disconnection and pending callbacks on both application and window teardown.
 Only receipts for this view are uploaded. The test does not cover the
 Desktop settings route, actual theme colors, transitions or services.
+
+## Original startup settings helpers on a Linux target
+
+The [external plan](desktop-preload.json) pins the preload chain, local
+platform checks and TypeScript enum sources. It specifies a Linux x86-64
+target and a production build. The inspector must link only approved
+field reads. The original renderer still contains unsupported IPC calls.
+The Linux target does not determine the packaging environment or any
+value selected through a runtime environment variable.
+
+After preparing the Desktop toolchain, run the following on Linux x86-64.
+
+```sh
+node ci/unchanged/preload.test.mjs
+node ci/unchanged/target.test.mjs out/desktop-tools out/desktop-tools/client --elf
+dir=out/desktop-tools/target-native
+mkdir -p "$dir/receipts"
+docker run --rm -v "$PWD/$dir/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh target
+```
+
+The isolated fixture compiles the unmodified
+[startup settings functions](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/general/startup-settings.ts)
+and their enum imports. A declaration file provides only the types of
+the selected fields. The external linker supplies the verified values.
+The window checks visibility, package flags and the Linux device value,
+then a button invokes the original description helper. The test never
+attempts to change OS startup settings. Only reports and logs are uploaded.
+It provides no evidence of a running Desktop settings screen.
 
 ## Original responsive utility in an isolated view
 
