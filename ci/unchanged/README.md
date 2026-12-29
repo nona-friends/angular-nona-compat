@@ -185,6 +185,30 @@ disconnection and pending callbacks on both application and window teardown.
 Only receipts for this view are uploaded. The test does not cover the
 Desktop settings route, actual theme colors, transitions or services.
 
+## Original responsive utility in an isolated view
+
+After installing the pinned Desktop toolchain above, run the following
+on Linux x86-64 from the repository root.
+
+```sh
+node ci/unchanged/media.test.mjs out/desktop-tools out/desktop-tools/client --elf
+dir=out/desktop-tools/media-native
+mkdir -p "$dir/receipts"
+docker run --rm -v "$PWD/$dir/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh media
+```
+
+The test checks the upstream Git blob before using the original
+[responsive utility](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/components/src/utils/responsive-utils.ts)
+in a temporary standalone fixture. The module's read and signal helpers,
+an independent RxJS subscription and CSS must agree at the 768 pixel
+boundary. The memory run checks nested CSS without a signal change, duplicate
+sizes, listener removal and both teardown paths. The GTK step requests
+three X11 resizes and waits for accessible content after each change.
+Only receipts and logs are uploaded. This exercises the original utility
+in isolation and gives no Desktop route coverage.
+
 ## NgZone scheduling
 
 The separate `zone.test.mjs` probe uses a normal NgModule and calls

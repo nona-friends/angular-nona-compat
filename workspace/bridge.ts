@@ -12,7 +12,7 @@ import {sheets} from './sheets.js';
 import {moduleProviders, startModule} from './module.js';
 import {disposeTimers} from './timers.js';
 import {stopWatching} from './lookup.js';
-import {attachViewport, captureEvent, disposeViewport, resize, scroll, scrollPosition} from './viewport.js';
+import {attachViewport, captureEvent, disposeViewport, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -120,6 +120,7 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
   const selector = (root as any).ɵcmp?.selectors?.[0]?.[0];
   if (!selector) throw Error('Expected an AOT component with an element selector');
   const css = new StyleEngine(sheets);
+  css.setViewport(nativeOptions.width, nativeOptions.height);
   const opened = await openNative(nativeHost, root, selector, nativeOptions, [
     {provide: PlatformLocation, useValue: new LocalHistory()},
     {provide: ViewportScroller, useValue: new NativeViewport()},
@@ -130,7 +131,14 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
       bindEvents(renderer);
       return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};
     },
-    presentation: {...createPresentation(css), resize, scroll},
+    presentation: {
+      ...createPresentation(css), scroll,
+      resize(width, height) {
+        const changed = css.setViewport(width, height);
+        dispatchResize(width, height);
+        return changed;
+      },
+    },
     dispose,
     start,
   });

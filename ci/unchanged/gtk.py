@@ -64,6 +64,25 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "media":
+    def responsive(nodes):
+        if not label(nodes, expected) or not label(nodes, active) or label(nodes, inactive):
+            return None
+        return next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON
+                     and n.name == "Retained"), None)
+
+    for width, expected, wide in [(None, "Compact 0", False), (880, "Wide 1", True),
+                                  (670, "Compact 2", False), (810, "Wide 3", True)]:
+        active, inactive = ("Wide rules", "Narrow rules") if wide else ("Narrow rules", "Wide rules")
+        if width is not None:
+            subprocess.run(["xdotool", "windowsize", "--sync", wid, str(width), "610"],
+                           check=True, timeout=5)
+        until((active, expected), responsive)
+        print("PASS GTK", expected, active, flush=True)
+    key("alt+F4")
+    sys.exit(0)
+
+
 if sys.argv[3] == "major":
     def counter(nodes):
         if not label(nodes, double):

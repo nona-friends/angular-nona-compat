@@ -35,6 +35,7 @@ async function angularTarball() {
     'workspace-cli.mjs', 'workspace/compile.mjs', 'workspace/native.mjs', 'workspace/styles.mjs',
     'workspace/preload.mjs', 'workspace/lookup.ts',
     'workspace/module-legacy.ts', 'workspace/module-current.ts',
+    'workspace/media-query.mjs',
     'workspace/bridge.ts', 'workspace/css.ts', 'workspace/presentation.ts', 'workspace/timers.ts', 'workspace/viewport.ts',
     'src/tree.ts', 'src/runtime.ts', 'src/scene.ts', 'src/native.ts', 'src/controls.ts', 'optional/forms.ts',
     ...majors.flatMap(major => ['package.json', 'package-lock.json', 'scheduling.ts']

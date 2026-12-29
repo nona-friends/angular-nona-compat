@@ -1,10 +1,12 @@
 // Based on the CSS engine from angular-nona-compat cda92a310f49cba9a1482f7f40abc84197d314cb.
 import type { TreeNode } from '../src/tree.js';
+import {parseMediaQuery} from './media-query.mjs';
 
 type Declaration = { name: string; value: string; important: boolean };
 type Compound = { tests: ((node: TreeNode) => boolean)[]; specificity: number };
 type Selector = { parts: Compound[]; combinators: string[]; specificity: number };
-type Rule = { selector: Selector; declarations: Declaration[] };
+type Media = { test: (width: number, height: number) => boolean; active: boolean };
+type Rule = { selector: Selector; declarations: Declaration[]; media?: Media };
 type Candidate = Declaration & { specificity: number };
 
 // Split only at CSS delimiters outside quoted strings and functional values.
@@ -196,18 +198,40 @@ export class StyleEngine {
   readonly diagnostics = new Set<string>();
   private readonly stylesheets = new Set<string>();
   private readonly rules: Rule[] = [];
+  private readonly media = new Set<Media>();
+  private width = 0;
+  private height = 0;
   private frame?: Map<TreeNode,Map<string,string>>;
   beginFrame(){ this.frame=new Map(); }
   endFrame(){ this.frame=undefined; }
   constructor(sheets: readonly string[] = [], readonly enabled = true) { for (const sheet of sheets) this.add(sheet); }
 
+  setViewport(width: number, height: number): boolean {
+    if (this.width === width && this.height === height) return false;
+    // A component stylesheet can arrive after a resize, even if no existing
+    // rule changed. Evaluate it against the latest native dimensions.
+    this.width = width;
+    this.height = height;
+    let changed = false;
+    for (const media of this.media) {
+      const active = media.test(width, height);
+      if (active !== media.active) {
+        media.active = active;
+        changed = true;
+      }
+    }
+    if (changed) this.frame?.clear();
+    return this.enabled && changed;
+  }
+
   add(sheet: string) {
     if (this.stylesheets.has(sheet)) return;
     this.stylesheets.add(sheet);
     this.parseRules(sheet);
+    this.frame?.clear();
   }
 
-  private parseRules(sheet: string) {
+  private parseRules(sheet: string, media?: Media) {
     const source = sheet.replace(/^\s*@charset\s+(?:"utf-8"|'utf-8')\s*;/i, '')
       .replace(/\/\*[\s\S]*?\*\//g, '');
     let start = 0, open = -1, depth = 0, quote = '';
@@ -222,14 +246,27 @@ export class StyleEngine {
       const header = source.slice(start, open).trim();
       const body = source.slice(open + 1, i);
       start = i + 1;
-      if (header === '@media screen' || header === '@media all') { this.parseRules(body); continue; }
-      if (header === '@media print') continue;
+      if (/^@media(?![\w-])/i.test(header)) {
+        const query = parseMediaQuery(header.slice(6).trim());
+        if (!query) {
+          this.diagnostics.add('Unsupported CSS rule: ' + header);
+          continue;
+        }
+        const test: Media['test'] = media ? (w, h) => media.test(w, h) && query(w, h) : query;
+        this.parseRules(body, {test, active: test(this.width, this.height)});
+        continue;
+      }
       if (header.startsWith('@')) { this.diagnostics.add('Unsupported CSS rule: ' + header); continue; }
       const values = declarations(body);
       for (const raw of split(header, ',')) {
         const selector = parseSelector(raw);
         if (!selector) this.diagnostics.add('Unsupported CSS selector: ' + raw.trim());
-        else this.rules.push({selector, declarations: values});
+        else if (values.length) {
+          // Track only effective conditions attached to rules. An enclosing
+          // query toggling on its own need not invalidate an inactive child.
+          if (media) this.media.add(media);
+          this.rules.push({selector, declarations: values, media});
+        }
       }
     }
     if (depth !== 0) this.diagnostics.add('Unterminated CSS rule');
@@ -247,7 +284,10 @@ export class StyleEngine {
         winners.set(declaration.name, {...declaration, specificity});
       }
     };
-    for (const {selector, declarations} of this.rules) if (matches(node, selector)) for (const item of declarations) offer(item, selector.specificity);
+    for (const {selector, declarations, media} of this.rules) {
+      if (media?.active === false || !matches(node, selector)) continue;
+      for (const item of declarations) offer(item, selector.specificity);
+    }
     for (const [name, value] of node.styles) for (const item of declarations(cssName(name) + ':' + value)) offer(item, Number.MAX_SAFE_INTEGER);
     for (const [name, item] of winners) if (name.startsWith('--')) result.set(name, item.value);
     // Variables are computed where declared, before their values are inherited.
