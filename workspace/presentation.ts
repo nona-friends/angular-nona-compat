@@ -1,6 +1,6 @@
 import type {TreeNode, TreeRenderer} from '../src/tree.js';
 import type {NativeElement, ScenePresentation} from '../src/scene.js';
-import type {StyleEngine} from './css.js';
+import {pixels, type StyleEngine} from './css.js';
 
 function visible(css:StyleEngine, node:TreeNode) {
   const style = css.computed(node);
@@ -32,13 +32,10 @@ function appearance(css:StyleEngine,node:TreeNode,kind:string,props:Record<strin
   const px=(key:string)=>{
     const raw=s.get(key);
     const round=(value:number)=>Math.min(2000,Math.max(key==='font-size' && value>0 ? 1 : 0, Math.round(value)));
-    if (raw && /^(?:0|\d+(?:\.\d+)?px)$/.test(raw)) return round(parseFloat(raw));
-    if (raw && /^(?:\d+\.?\d*|\.\d+)rem$/.test(raw)) {
-      let root=node;
-      while(root.parent) root=root.parent;
-      const base=css.computed(root).get('font-size')||'';
-      const size=/^\d+(?:\.\d+)?px$/.test(base)?parseFloat(base):16;
-      return round(parseFloat(raw)*size);
+    const fixed=pixels(raw ?? '');
+    if (fixed !== undefined) return round(fixed);
+    if (raw && /^(?:\d+(?:\.\d+)?|\.\d+)rem$/i.test(raw)) {
+      return round(parseFloat(raw)*css.rootFontPixels());
     }
     return undefined;
   };

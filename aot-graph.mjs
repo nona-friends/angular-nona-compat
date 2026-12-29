@@ -125,7 +125,7 @@ export function checkLoaders(babel, code, module, bundled = false) {
 
 // This is a conservative inventory of free references in participating
 // modules. Binding names, strings and object property names are not globals.
-const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|Node|Element|HTML\w*Element|customElements)$/
+const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|getComputedStyle|Node|Element|HTML\w*Element|customElements)$/
 // Only static, unbound right operands qualify. A constructor value cannot
 // escape into application code. All supported nodes belong to the HTML tree.
 const nodeTests = new Map([
@@ -334,6 +334,40 @@ function mediaGuard(t, path) {
   }
 }
 
+// A scalar read can use the stylesheet engine without exposing a document,
+// a style object, a pseudo-element or a callable browser API.
+function rootFontRead(t, node, scope) {
+  const member = (expr,name) => t.isMemberExpression(expr,{computed:false}) &&
+    t.isIdentifier(expr.property,{name})
+  if (!member(node,'fontSize') || !t.isCallExpression(node.object)) return
+  const {callee,arguments:args} = node.object
+  const [root] = args
+  if (args.length !== 1 || !member(root,'documentElement') ||
+      !t.isIdentifier(root.object,{name:'document'}) || scope.getBinding('document')) return
+  const owner = member(callee,'getComputedStyle') ? callee.object : callee
+  if (!t.isIdentifier(owner,{name:callee === owner ? 'getComputedStyle' : 'window'}) ||
+      scope.getBinding(owner.name)) return
+  return [owner,root.object]
+}
+
+// Only lower a document availability check guarding this precise read.
+// Other environment tests, callbacks and fallback expressions stay visible.
+function rootFontGuard(t, {node,scope}) {
+  const {test,consequent,alternate} = node
+  if (!t.isBinaryExpression(test) || !['===','!=='].includes(test.operator) ||
+      !t.isUnaryExpression(test.left,{operator:'typeof'}) ||
+      !t.isIdentifier(test.left.argument,{name:'document'}) ||
+      !t.isStringLiteral(test.right,{value:'undefined'})) return
+  const literal = value => t.isNumericLiteral(value) || t.isStringLiteral(value) || t.isNullLiteral(value)
+  const positive = test.operator === '!=='
+  if (!literal(positive ? alternate : consequent)) return
+  let value = positive ? consequent : alternate
+  if (t.isLogicalExpression(value,{operator:'||'}) && literal(value.right)) value = value.left
+  if (t.isCallExpression(value) && value.arguments.length === 1 &&
+      t.isIdentifier(value.callee,{name:'parseFloat'}) && !scope.getBinding('parseFloat')) value = value.arguments[0]
+  if (rootFontRead(t,value,scope)) return test.left.argument
+}
+
 // Inspect literal queries and numeric template slots, including a const
 // binding in the current lexical scope. Validate actual values again at
 // dispatch, without evaluating the application during compilation.
@@ -366,13 +400,14 @@ export function hostReferences(babel, code, module, imports, preload) {
   const edits = []
   const result = {globals:found, timerCalls, scrollSites, code}
   if (!(preload && code.includes(preload.root)) &&
-      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|Node|Element|HTML\w*Element|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|getComputedStyle|Node|Element|HTML\w*Element|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous',
     parserOpts:{tokens:!!imports && code.includes('instanceof')}})
   const t = babel.types
   const aliases = new Map()
   const childSites = new WeakSet()
   const mediaGuards = new WeakSet()
+  const fontSites = new WeakSet()
   const nativeCalls = new WeakMap()
   function noteScroll(node,member,args) {
     const {line,column} = node.loc.start
@@ -399,7 +434,19 @@ export function hostReferences(babel, code, module, imports, preload) {
     },
   })
   babel.traverse(ast, {
-    ConditionalExpression({node}) {
+    MemberExpression(path) {
+      const refs = rootFontRead(t,path.node,path.scope)
+      if (!refs || !propertyRead(t,path)) return
+      for (const ref of refs) fontSites.add(ref)
+      if (imports) edits.push([path.node.start,path.node.end,alias(path,'viewport') + '.rootFontSize'])
+    },
+    ConditionalExpression(path) {
+      const {node} = path
+      const guard = rootFontGuard(t,path)
+      if (guard) {
+        fontSites.add(guard)
+        if (imports) edits.push([guard.start,guard.end,alias(path,'viewport')])
+      }
       const call = optionalMethod(t,node)
       if (!call) return
       if (call.member.property.name === 'focus') nativeCalls.set(call.member,{key:'focus'})
@@ -445,6 +492,10 @@ export function hostReferences(babel, code, module, imports, preload) {
           edits.push([binary.start,binary.start,alias(path,'lookup') + '.isNode(' +
             JSON.stringify(nodeTests.get(name)) + ',('], [operator.start,binary.end,'))'])
         }
+        return
+      }
+      if (fontSites.has(path.node)) {
+        found.push({...site,adapter:'rootFont'})
         return
       }
       if (mediaGuards.has(path.node)) {

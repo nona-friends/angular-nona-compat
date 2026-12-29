@@ -402,9 +402,21 @@ docker run --rm -v "$PWD/$dir/application:/native:ro" \
   ubuntu:24.04 bash /ci/gtk.sh media
 ```
 
-The test checks the upstream Git blob before using the original
+The test checks both upstream Git blobs before using the original
+[root font utility](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/components/src/shared/root-font-size.ts)
+and
 [responsive utility](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/components/src/utils/responsive-utils.ts)
-in a temporary standalone fixture. The module's read and signal helpers,
+in a temporary standalone fixture. With `--elf` or `--keep`, the test first
+installs the locked Angular 21.2.20 dependencies offline in a separate
+consumer directory without compat. It compares the three ordinary ngc
+outputs with the corresponding AOT files from the native command. It also
+checks the entire consumer tree including node_modules and dist.
+
+The original utility reads 14px before bootstrap. At 768px the root size
+becomes 112.5% of 16px. The component and its native label must agree
+on 21px and 27px for 1.5rem, independently of a 13px body rule. The
+memory test checks widget properties, while GTK checks the reported sizes
+through accessible labels. The module's read and signal helpers,
 an independent RxJS subscription and CSS must agree at the 768 pixel
 boundary. The memory run checks nested CSS without a signal change, duplicate
 sizes, listener removal and both teardown paths. The GTK step requests
