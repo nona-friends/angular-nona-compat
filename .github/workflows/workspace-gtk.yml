@@ -1,0 +1,63 @@
+name: Unchanged Angular workspace on GTK
+on:
+  push:
+    branches: ['**']
+    paths: ['ci/unchanged/**', '.github/workflows/workspace-gtk.yml', 'workspace/**', 'workspace-cli.mjs', 'aot-graph.mjs', 'src/**', 'package.json', 'matrix/21/**', 'ci/build-elf.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+      - uses: actions/checkout@v4
+        with:
+          repository: tastejs/todomvc
+          ref: ff43b02e59dfa604386bb382034b2cd07c2bcd8a
+          path: out/workspace/client
+          sparse-checkout: examples/angular
+          persist-credentials: false
+      - run: node ci/unchanged/todomvc.mjs prepare
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: out/workspace
+      - run: node ci/unchanged/module.test.mjs
+      - run: node ci/unchanged/todomvc.mjs compile
+      - name: Run original Angular logic with a memory output device
+        working-directory: out/workspace/native
+        run: node ../../../ci/unchanged/memory.mjs
+      - name: Run the binary on GTK 4 with native X11 input
+        shell: bash
+        run: |
+          cd out/workspace
+          mkdir receipts
+          test -x native/application
+          sha256sum native/application > receipts/SHA256SUMS
+          docker run --rm -v "$PWD/native/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh 2>&1 | tee receipts/gtk.log
+          sha256sum -c receipts/SHA256SUMS
+      - name: Compile and run the independent NgZone probe in clean Ubuntu
+        shell: bash
+        run: |
+          node ci/unchanged/zone.test.mjs out/workspace --elf --coalesce
+          cd out/workspace
+          mkdir receipts/zone
+          test -x zone-native/application
+          sha256sum zone-native/application > receipts/zone/SHA256SUMS
+          docker run --rm -v "$PWD/zone-native/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" -v "$PWD/receipts/zone:/receipts" ubuntu:24.04 bash /ci/gtk.sh zone 2>&1 | tee receipts/zone/gtk.log
+          sha256sum -c receipts/zone/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: angular-workspace-receipts
+          path: |
+            out/workspace/receipts/
+            out/workspace/proof.json
+            out/workspace/native/inspection.json
+            out/workspace/native/native.json
+            out/workspace/zone-native/native.json

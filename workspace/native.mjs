@@ -1,0 +1,127 @@
+import {execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {inspectGraph} from '../aot-graph.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const inputName = item => typeof item === 'string' ? item : item.input
+
+// Keep Angular's scheduling provider and the application's own Zone runtime.
+// Suppress browser adapters before the ESM entry installs its common patches.
+const disabledPatches = [
+  'legacy', 'requestAnimationFrame', 'blocking', 'EventTarget', 'MutationObserver',
+  'IntersectionObserver', 'FileReader', 'on_property', 'customElements', 'XHR',
+  'geolocation', 'PromiseRejectionEvent',
+]
+
+function zoneRuntime({require, source}, runtime) {
+  const manifest = require.resolve('zone.js/package.json')
+  const {version, module} = JSON.parse(readFileSync(manifest, 'utf8'))
+  const lock = JSON.parse(readFileSync(join(source, 'package-lock.json'), 'utf8'))
+  const pinned = lock.packages['node_modules/zone.js']?.version
+  if (version !== pinned || !['0.15.1', '0.16.1'].includes(version) || module !== './fesm2015/zone.js') {
+    throw Error('Unsupported zone.js runtime: expected ' + pinned + ', installed ' + version)
+  }
+  runtime.zone = join(dirname(manifest), module)
+  return version
+}
+
+function readStyles(options, {source, tools, checkPackage}) {
+  return (options.styles ?? []).map(item => {
+    const name = inputName(item)
+    if (item.inject === false || !name?.endsWith('.css') || isAbsolute(name)) {
+      throw Error('Expected a local global CSS file: ' + name)
+    }
+    const pkg = name.startsWith('node_modules/')
+    const base = pkg ? join(tools, 'node_modules') : source
+    const file = realpathSync(resolve(pkg ? tools : source, name))
+    const diff = relative(base, file)
+    if (diff === '..' || diff.startsWith('..' + sep) || isAbsolute(diff)) throw Error('CSS outside project: ' + name)
+    if (pkg) checkPackage(file)
+    const css = readFileSync(file, 'utf8')
+    if (/@import\b/i.test(css.replace(/\/\*[^]*?\*\//g, ''))) throw Error('Unresolved CSS @import in ' + name)
+    return {name, css}
+  })
+}
+
+function buildBridge(output, ngc, major, sheets) {
+  const platform = join(output, 'platform')
+  mkdirSync(join(platform, 'src'), {recursive: true})
+  mkdirSync(join(platform, 'workspace'))
+  for (const file of ['src/controls.ts', 'src/native.ts', 'src/scene.ts', 'src/runtime.ts', 'src/tree.ts',
+    'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts']) {
+    copyFileSync(join(root, file), join(platform, file))
+  }
+  copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), join(platform, 'src/scheduling.ts'))
+  writeFileSync(join(platform, 'workspace/sheets.ts'),
+    'export const sheets: string[] = ' + JSON.stringify(sheets.map(s => s.css)) + ';\n')
+  const config = join(platform, 'tsconfig.json')
+  writeFileSync(config, JSON.stringify({
+    compilerOptions: {strict: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler',
+      experimentalDecorators: true, types: [], skipLibCheck: true, rootDir: '.', outDir: './out'},
+    angularCompilerOptions: {compilationMode: 'full', strictTemplates: true},
+    files: ['workspace/bridge.ts'],
+  }))
+  execFileSync(process.execPath, [ngc, '-p', config], {cwd: platform, stdio: 'inherit'})
+  return {directory: join(platform, 'out'), bridge: join(platform, 'out/workspace/bridge.js')}
+}
+
+export async function buildNative({graphInput, report, options, values, output, ngc}) {
+  const major = report.versions['@angular/core'].split('.')[0]
+  if (major !== '21') throw Error('The experimental workspace runtime currently targets Angular 21')
+  const blocked = report.externalImports.filter(dep => !['@angular/platform-browser', 'zone.js'].includes(dep.specifier))
+  if (blocked.length || report.globals.length) {
+    const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
+      ...report.globals.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key)]
+    throw Error('Unsupported host requirements. See inspection.json\n' + diagnostics.slice(0, 20).join('\n'))
+  }
+  const skipped = new Set(values['skip-script'] ?? [])
+  const scripts = (options.scripts ?? []).map(inputName)
+  for (const name of scripts) {
+    if (!skipped.has(name)) throw Error('Browser script requires an explicit --skip-script ' + name)
+  }
+  for (const name of skipped) {
+    if (!scripts.includes(name)) throw Error('Unknown --skip-script ' + name)
+    console.warn('Skipping browser script:', name)
+  }
+  const polyfills = [options.polyfills ?? []].flat()
+  for (const item of polyfills) {
+    if (item !== 'zone.js') throw Error('Unsupported polyfill: ' + item)
+  }
+  const styles = readStyles(options, graphInput)
+  const platform = buildBridge(output, ngc, major, styles)
+  const versions = {...report.versions}
+  if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
+    versions['zone.js'] = zoneRuntime(graphInput, platform)
+    if (polyfills.length) {
+      platform.polyfill = join(platform.directory, 'polyfill.js')
+      writeFileSync(platform.polyfill, 'import "zone.js";\n', {flag:'wx'})
+    }
+  }
+  const {code, dependencies, application} = await inspectGraph(graphInput, platform)
+  const window = {title: report.project, width: 640, height: 640}
+  const preamble = platform.zone ? disabledPatches.map(name =>
+    'globalThis.__Zone_disable_' + name + '=true;\n').join('') : ''
+  const js = 'const nativeHost=process.getBuiltinModule("nona:gui");\nconst nativeOptions=' +
+    JSON.stringify(window) + ';\n' + preamble + code
+  writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
+  const result = {project: report.project, versions, input: report.input,
+    entry: report.entry, window, application, dependencies,
+    styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
+    skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
+  console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')
+  if (values.elf) {
+    const target = join(output, 'out', major)
+    mkdirSync(target, {recursive: true})
+    copyFileSync(join(output, 'application.js'), join(target, 'probe.js'))
+    execFileSync('bash', [join(root, 'ci/build-elf.sh'), major], {cwd: output, stdio: 'inherit'})
+    const binary = join(output, 'application')
+    copyFileSync(join(target, 'probe'), binary)
+    result.elf = {target: 'linux-x64', sha256: sha(readFileSync(binary))}
+    console.log('Linux x64 ELF:', binary, result.elf.sha256)
+  }
+  return result
+}

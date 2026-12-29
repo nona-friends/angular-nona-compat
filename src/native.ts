@@ -1,10 +1,17 @@
-import { Component, InjectionToken, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
+import { ApplicationRef, Component, ENVIRONMENT_INITIALIZER, inject, InjectionToken, NgZone, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
 import { NButton, NColumn, NInput, NText } from './controls.js';
 export { NButton, NColumn, NInput, NRow, NText, type NativeTextAlign, type NativeWidth } from './controls.js';
 import { createNativeApplication } from './runtime.js';
 import { configurePlatform, scheduling } from './scheduling.js';
 import { TreeNode, TreeRenderer } from './tree.js';
-import { Scene, type Gui, type NativeWindow } from './scene.js';
+import { Scene, type Gui, type NativeWindow, type ScenePresentation } from './scene.js';
+import type { RendererFactory2 } from '@angular/core';
+
+export interface NativePlatform {
+  presentation: ScenePresentation;
+  factory(renderer: TreeRenderer): RendererFactory2;
+  start?: typeof createNativeApplication;
+}
 
 export interface NativeClipboard {
   writeText(text: string): void;
@@ -62,7 +69,8 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   hostName = 'native-demo',
   options: {title: string; width: number; height: number; scroll?: {minWidth: number}} =
     {title: 'Angular native', width: 480, height: 400},
-  providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = []) {
+  providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = [],
+  platform?: NativePlatform) {
   const {scroll, ...windowOptions} = options;
   if (scroll !== undefined && (!scroll || !Number.isFinite(scroll.minWidth) ||
       scroll.minWidth < 0 || scroll.minWidth > 1048576)) {
@@ -87,38 +95,80 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
       write.call(target, text);
     },
   };
-  const {app, destroy} = await createNativeApplication(renderer, scheduling, [
-    ...(typeof providers === 'function' ? providers(renderer) : providers),
-    {provide: NATIVE_CLIPBOARD, useValue: clipboard},
-  ]);
-  const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth);
+  let started: Awaited<ReturnType<typeof createNativeApplication>> | undefined;
+  let scene: Scene;
+  let zone: NgZone | null;
+  let listening = false;
+  function listenForDestroy(app: ApplicationRef) {
+    // Angular stops dispatching destroy listeners when a client hook throws.
+    // Register before the module's root component can add its own listener.
+    app.onDestroy(() => {
+      if (closed || !started) return;
+      closed = true;
+      clipboardWindow = undefined;
+      // Component hooks run synchronously after the application listeners.
+      queueMicrotask(release);
+    });
+    listening = true;
+  }
+  try {
+    started = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
+      // Angular resolves every multi-provider factory before running any
+      // initializer. A client factory can itself register a destroy listener.
+      {provide: ENVIRONMENT_INITIALIZER, multi: true, useFactory: () => {
+        listenForDestroy(inject(ApplicationRef));
+        return () => {};
+      }},
+      ...(typeof providers === 'function' ? providers(renderer) : providers),
+      {provide: NATIVE_CLIPBOARD, useValue: clipboard},
+    ], platform?.factory(renderer));
+    zone = platform ? started.app.injector.get(NgZone) : null;
+    scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth, platform?.presentation);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  const {app} = started;
+  function release() {
+    try { started?.destroy(); } finally {
+      if (scene) scene.dispose();
+      else renderer.dispose();
+    }
+  }
   function close() {
     if (closed) return;
     closed = true;
     clipboardWindow = undefined;
-    try { destroy(); } finally { scene.dispose(); }
+    release();
   }
+  // A custom platform can supply an application without using our providers.
+  if (!listening) listenForDestroy(app);
+  // A zoned application may keep an interval alive for its entire lifetime.
+  // A completed Renderer2 batch can be painted without waiting for that timer.
+  const paint = () => {
+    pending = null;
+    if (!closed) scene.commit();
+  };
   request = () => {
     if (closed || !opened || pending) return;
-    pending = Promise.resolve().then(() => app.whenStable()).then(() => {
-      pending = null;
-      if (!closed) scene.commit();
-    });
+    pending = zone ? zone.runOutsideAngular(() => Promise.resolve().then(paint)) :
+      Promise.resolve().then(() => closed ? undefined : app.whenStable()).then(paint);
   };
   try {
-    const instance = app.bootstrap(component, host.name).instance;
-    await app.whenStable();
-    scene.open();
+    const instance = platform?.start ? app.components[0].instance : app.bootstrap(component, host.name).instance;
+    if (!closed && !zone) await app.whenStable();
+    if (!closed) scene.open();
     if (!closed) clipboardWindow = scene.window;
     opened = true;
     return {app, instance, renderer, close,
       scrollToStart: () => scene.scrollToStart(),
       addShortcut: (keyval: number, modifiers: number, callback: () => void) =>
         scene.addShortcut(keyval, modifiers, callback),
+      frameApplied: async () => { await pending; },
       applied: async () => {
-      await app.whenStable();
-      await pending;
-    }};
+        await app.whenStable();
+        await pending;
+      }};
   } catch (error) {
     close();
     throw error;

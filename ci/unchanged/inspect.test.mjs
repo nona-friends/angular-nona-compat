@@ -1,14 +1,44 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
-import {basename, join, resolve} from 'node:path'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {basename, dirname, join, resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {test} from 'node:test'
 import {emittedOptions, globalUses, platformImport, declarationCount} from '../../aot-graph.mjs'
+import {unstagedDigest} from '../../workspace/compile.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const require = createRequire(join(tools, 'package.json'))
 const cli = process.argv[3] ? resolve(process.argv[3]) : join(tools, 'node_modules/angular-nona-compat/inspect-cli.mjs')
+
+test('installed dependencies, caches and old output are checked even outside the AOT copy', () => {
+  const root = mkdtempSync(join(tools,'unstaged-'))
+  const digest = () => {
+    const check = unstagedDigest()
+    for (const item of readdirSync(root,{withFileTypes:true})) check.visit(join(root,item.name),item)
+    return check.finish()
+  }
+  try {
+    for (const name of ['dist','.angular','node_modules']) {
+      const path = join(root,name)
+      const initial = digest()
+      mkdirSync(path)
+      const empty = digest()
+      assert.notEqual(empty,initial)
+      const data = Buffer.alloc(256 * 1024 + 1)
+      writeFileSync(join(path,'generated'),data)
+      const added = digest()
+      assert.notEqual(added,empty)
+      data[data.length - 1] = 1
+      writeFileSync(join(path,'generated'),data)
+      assert.notEqual(digest(),added)
+      rmSync(join(path,'generated'))
+      assert.equal(digest(),empty)
+    }
+  } finally {
+    rmSync(root,{recursive:true,force:true})
+  }
+})
 
 test('project aliases and platform imports', () => {
   const source = resolve('workspace')
@@ -46,6 +76,120 @@ test('report free references only, including computed and optional access', () =
   assert.ok(sites.every(s => s.module === 'app.js' && s.line === 3))
 })
 
+// The original and staging roots have different parents. Identically named
+// configs above them must never be silently exchanged by the compiler.
+function withProject(check) {
+  const parent = mkdtempSync(join(tools,'inputs-'))
+  const client = join(parent,'project','app')
+  const name = basename(parent)
+  const files = {
+    'angular.json': {projects: {demo: {projectType:'application', targets:{
+      build:{options:{browser:'main.ts',tsConfig:'tsconfig.json'}}}}}},
+    'tsconfig.json': {files:['main.ts'],extends:'./base'},
+    'base.json': {compilerOptions:{module:'ESNext',target:'ES2022',types:[],experimentalDecorators:true,
+      moduleResolution:'bundler',skipLibCheck:true}},
+    'package.json': {name:'demo',private:true},
+    'package-lock.json': {packages:Object.fromEntries(['@angular/core','@angular/common','@angular/compiler',
+      '@angular/compiler-cli','@angular/platform-browser','typescript','rxjs','tslib'].map(dep =>
+      ['node_modules/'+dep,{version:require(dep+'/package.json').version}]))},
+    'main.ts': [
+      'import {Component} from "@angular/core";',
+      'import {bootstrapApplication} from "@angular/platform-browser";',
+      '@Component({standalone:true,selector:"app-root",template:"Hello"}) class App {}',
+      'void bootstrapApplication(App);',
+    ].join('\n'),
+  }
+  const snapshot = () => readdirSync(client,{recursive:true,withFileTypes:true})
+    .map(item=>[item.name,item.isDirectory()?null:readFileSync(join(item.parentPath,item.name))])
+  const outputs = []
+  function run(native = false) {
+    const destination = name + '-' + outputs.length
+    const output = join(tools,destination)
+    outputs.push(output)
+    for (const [file,value] of Object.entries(files)) writeFileSync(join(client,file),
+      typeof value === 'string' ? value : JSON.stringify(value))
+    const before = snapshot()
+    const command = native ? join(dirname(cli),'workspace-cli.mjs') : cli
+    const result = spawnSync(process.execPath,[command,client,destination],{cwd:tools,encoding:'utf8',timeout:60000})
+    assert.deepEqual(snapshot(),before)
+    assert.ifError(result.error)
+    assert.ok(!existsSync(join(output,'source')))
+    return {...result,output}
+  }
+  try {
+    mkdirSync(client,{recursive:true})
+    check({files,run,parent,name})
+  } finally {
+    for (const out of outputs) rmSync(out,{recursive:true,force:true})
+    rmSync(parent,{recursive:true,force:true})
+  }
+}
+
+test('config inheritance stays inside the workspace for both commands', () => withProject(({files,run,parent,name})=>{
+  const outside = '../../'+name+'/shared'
+  mkdirSync(join(parent,name))
+  for (const [path,strict] of [[parent,false],[join(parent,name),true]]) {
+    writeFileSync(join(path,'shared.json'),JSON.stringify({compilerOptions:{strict}}))
+  }
+  files['base.json'].extends = outside
+  for (const native of [false,true]) {
+    const result = run(native)
+    assert.notEqual(result.status,0,'Unexpected acceptance of an external base config')
+    assert.match(result.stderr,/base\.json.*extends outside workspace/)
+    assert.ok(!existsSync(join(result.output,'aot')))
+  }
+  files['base.json'].extends = ['./other',outside]
+  files['other.json'] = '{ /* project defaults */ "compilerOptions": { "strict": true, } }'
+  assert.match(run().stderr,/extends outside workspace/)
+  for (const ref of ['@some/config', join(parent,'shared.json')]) {
+    files['base.json'].extends = ref
+    assert.match(run().stderr,/extends requires a relative configuration path/)
+  }
+  files['base.json'].extends = ['./other']
+  const valid = run()
+  assert.equal(valid.status,0,valid.stderr)
+}))
+
+test('runtime dependency versions follow the application lock', () => withProject(({files,run})=>{
+  files['package-lock.json'].packages['node_modules/rxjs'].version = '0.0.1'
+  const result = run()
+  assert.notEqual(result.status,0,'Unexpected acceptance of a different RxJS')
+  assert.match(result.stderr,/rxjs: expected 0\.0\.1, installed/)
+}))
+
+test('a missing nested runtime dependency cannot fall back to a different root version', () =>
+  withProject(({files,run})=>{
+    const dir = mkdtempSync(join(tools,'node_modules','uses-rxjs-'))
+    try {
+      const name = basename(dir)
+      const key = 'node_modules/'+name
+      writeFileSync(join(dir,'package.json'),JSON.stringify({name,version:'1.0.0',main:'index.js'}))
+      writeFileSync(join(dir,'index.js'),'import {of} from "rxjs"; export const values = of(1);')
+      files['main.ts'] = 'import "'+name+'";\n' + files['main.ts']
+      const packages = files['package-lock.json'].packages
+      packages[key] = {version:'1.0.0',dependencies:{rxjs:'0.0.1'}}
+      packages[key+'/node_modules/rxjs'] = {version:'0.0.1'}
+      const result = run()
+      assert.notEqual(result.status,0,'Unexpected use of the root RxJS')
+      assert.match(result.stderr,/uses-rxjs-[\w-]+\/node_modules\/rxjs.*resolved node_modules\/rxjs/)
+    } finally { rmSync(dir,{recursive:true,force:true}) }
+  }))
+
+test('CSS package versions follow the application lock', () => withProject(({files,run})=>{
+  const module = mkdtempSync(join(tools,'node_modules','theme-'))
+  try {
+    writeFileSync(join(module,'package.json'),JSON.stringify({name:basename(module),version:'1.0.0'}))
+    writeFileSync(join(module,'theme.css'),'app-root { color: #123456; }')
+    const key = 'node_modules/'+basename(module)
+    files['angular.json'].projects.demo.targets.build.options.styles = [key+'/theme.css']
+    files['package-lock.json'].packages[key] = {version:'2.0.0'}
+    const result = run(true)
+    assert.notEqual(result.status,0,'Unexpected acceptance of a different stylesheet package')
+    assert.match(result.stderr,/theme-[a-zA-Z0-9]+: expected 2\.0\.0, installed 1\.0\.0/)
+    assert.ok(!existsSync(join(result.output,'application.js')))
+  } finally { rmSync(module,{recursive:true,force:true}) }
+}))
+
 test('ordinary standalone application, preserved inputs and output, no application execution', () => {
   const dir = mkdtempSync(join(tools, 'inspect-test-'))
   const client = join(dir, 'client')
@@ -55,6 +199,7 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     }}}},
     'package.json': {name: 'sample', private: true},
     'package-lock.json': {packages: Object.fromEntries(['typescript', '@angular/core',
+      '@angular/common', '@angular/platform-browser', 'rxjs', 'tslib',
       '@angular/compiler', '@angular/compiler-cli'].map(dep => ['node_modules/' + dep,
       {version: require(dep + '/package.json').version}]))},
     'tsconfig.json': {compilerOptions: {module: 'ESNext', target: 'ES2022', strict: true, types: [],
@@ -87,6 +232,10 @@ test('ordinary standalone application, preserved inputs and output, no applicati
   }
   try {
     mkdirSync(join(client, 'src/shared'), {recursive: true})
+    for (const name of ['dist','.angular','node_modules']) {
+      mkdirSync(join(client,name))
+      writeFileSync(join(client,name,'outside.ts'),'unrelated previous output')
+    }
     for (const [path, obj] of Object.entries(data)) {
       writeFileSync(join(client, path), typeof obj === 'string' ? obj : JSON.stringify(obj))
     }
@@ -97,6 +246,8 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     const read = path => readFileSync(join(tools, output('result'), path), 'utf8')
     const receipt = read('inspection.json')
     const graph = JSON.parse(receipt)
+    assert.equal(graph.input.count,Object.keys(data).length)
+    assert.ok(!receipt.includes('outside.ts'))
     assert.equal(graph.entry, 'src/main.ts')
     assert.equal(graph.applicationModules, 3)
     assert.ok(graph.partialLibraries.some(lib =>

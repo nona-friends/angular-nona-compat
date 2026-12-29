@@ -13,6 +13,72 @@ ticket desk without a build, see [System requirements](SYSTEM-REQUIREMENTS.md).
 For the exact scope of recorded runs, see the source checkout's
 [verification report](https://github.com/nona-friends/angular-nona-compat/blob/v0.3.0/REPORT.md).
 
+## Build an existing Angular workspace (experimental, unreleased)
+
+Use a separate directory for the toolchain. The workspace keeps its original
+`src/main.ts`, ordinary HTML, component and global CSS, package manifest,
+lockfile and TypeScript configuration. No compat import or special control is
+required. The preview accepts trusted npm workspaces using Angular 21. Install
+the packed development archive, matching build dependencies, esbuild and
+@babel/core in the external directory. Use a new output folder on each run.
+
+Both commands require relative `extends` paths within the workspace, including
+each member of an inheritance array. Config files can use JSONC and omit
+the `.json` suffix on relative references. Keep the full shared config tree
+inside the input directory. External configs are rejected before ngc runs.
+The linker checks installed versions against the original npm lock at each
+resolved package path, including nested runtime dependencies and packages
+supplying global CSS. Direct imports between installed packages also check
+for a missing nearer copy in the lock. An installed root copy cannot stand in
+for a missing nested dependency. Mismatched or absent entries stop the build. These
+version checks do not replace npm's archive integrity verification.
+
+```sh
+./node_modules/.bin/angular-nona ../application native --elf
+./native/application
+```
+
+On Linux x86-64, `--elf` downloads the pinned Nona 0.38.0 compiler, verifies
+its SHA-256 and produces the executable. Omitting the flag stops after linking
+`application.js` for Nona. The CLI writes the inspection report and a separate
+`native.json` with inputs, linked modules, skipped scripts and hashes. Neither
+report certifies execution. See the [reproducible TodoMVC check](ci/unchanged/README.md#todomvc).
+
+The native linker resolves the normal platform-browser import to a small
+adapter for standalone bootstrap, one-root NgModule bootstrap, title and
+local navigation. Angular core still owns component creation, DI, views,
+forms, routing and scheduling. Runtime imports of platform-browser, the JIT
+compiler and Electron are rejected. The logical tree supplies
+focus, form ownership, event targets and limited traversal for controls.
+The runtime exposes four NodeFilter constants, without a global window or
+document. A per-window history stack has no OS back-button integration.
+
+The native path takes the default build configuration. File replacements,
+arbitrary bundler plugins, page scripts, SSR, shell markup outside the root
+component, asset copying and full CSS layout are outside this preview.
+Only named global scripts can be omitted with repeated `--skip-script path`.
+The CLI reports script omissions. Angular 21 uses its own default scheduler
+unless the application selects a different provider. A `zone.js` polyfill
+in angular.json or a static `import 'zone.js'` loads the locked ESM runtime
+(0.15.1 or 0.16.1) from the external tools directory. The native renderer
+captures the registration zone of Angular listeners. An explicit
+`provideZoneChangeDetection()` keeps Angular's actual NgZone. Native Angular
+listeners run as event tasks so Angular can coalesce events. The native
+frame follows renderer mutations outside Angular's zone. A long-running
+interval does not block opening the window or painting updates. Promise,
+microtask and timer patches remain enabled. Browser patches for events,
+XHR, observers, frames and custom elements are disabled before Zone loads.
+Zone's common patches also wrap function and object stringification and
+may wrap an existing host fetch. The adapter does not provide fetch.
+Zone plug-ins, Node-specific patches and other polyfills are unsupported.
+The style adapter handles a subset of selectors, component scoping, variables,
+visibility, flex direction, spacing, text size, alignment and hex colors.
+It reports unsupported selectors and rules. Unsupported properties or values
+may have no effect. Native double-click recognition uses two primary clicks
+within 400 ms and four logical pixels. Treat each upstream application as a
+separate compatibility check. The Angular 18–22 results for the earlier
+`angular-nona-build` command do not cover this new command.
+
 ## Inspect an existing workspace (unreleased)
 
 The development package adds `angular-nona-inspect` for **build-time analysis**.
@@ -29,9 +95,17 @@ The CLI reads angular.json and the npm lock. Select an application in a
 multi-project workspace with `--project name`. Use `--tsconfig relative/file.json`
 when the upstream build chooses a more specific renderer configuration.
 The output folder name must be a single new directory under the tools directory.
-The command copies the workspace excluding Git metadata, node_modules,
-.angular and dist. It rejects symlinks, invokes the matching Angular compiler,
-resolves aliases against emitted JS and runs Angular Linker on partial libraries.
+Both commands use the build target's default configuration for the entry
+and TypeScript configuration. An explicit `--tsconfig` takes precedence.
+The compiler copy excludes Git metadata, node_modules, .angular and dist.
+Before and after compilation the tool also checks the three excluded build
+and dependency directories for changes, including new files, empty folders
+and link destinations. It never follows those links or includes the private
+check in reports. Large installations take additional time to read.
+Links in staged inputs are rejected. The tool invokes the matching Angular
+compiler, resolves aliases against emitted JS and runs Angular Linker on
+partial libraries. Destroying the public Angular application or module
+reference releases the native window after synchronous destroy hooks.
 
 Inspect `analysis/inspection.json` for free host references in participating
 application JS and external imports across the graph. Locations refer to the

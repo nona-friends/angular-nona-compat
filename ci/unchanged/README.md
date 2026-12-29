@@ -42,3 +42,63 @@ build/inspection.json lists partial libraries, external imports and free
 host references in application JS. Angular Linker transforms partial libraries
 in memory. The analysis keeps platform, binary and stylesheet imports external.
 It does not test CSS processing, native linking, application launch or routes.
+
+## TodoMVC
+
+The independent GTK workflow uses the [original Angular example](https://github.com/tastejs/todomvc/tree/ff43b02e59dfa604386bb382034b2cd07c2bcd8a/examples/angular).
+Run these commands from a fresh compat checkout on Ubuntu 24.04 x86-64
+with Node 24.22.2 and Docker. All generated files stay outside the application.
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/tastejs/todomvc.git out/workspace/client
+git -C out/workspace/client sparse-checkout set examples/angular
+git -C out/workspace/client checkout --detach ff43b02e59dfa604386bb382034b2cd07c2bcd8a
+node ci/unchanged/todomvc.mjs prepare
+(cd out/workspace && npm ci --ignore-scripts --no-audit --no-fund)
+node ci/unchanged/module.test.mjs
+node ci/unchanged/todomvc.mjs compile
+(cd out/workspace/native && node ../../../ci/unchanged/memory.mjs)
+mkdir out/workspace/receipts
+docker run --rm -v "$PWD/out/workspace/native/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/out/workspace/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh
+```
+
+The compile step runs the installed `angular-nona client/examples/angular native
+--skip-script node_modules/todomvc-common/base.js --elf` from the external
+tools directory. The browser site's global script is omitted. The original
+Zone polyfill, bootstrap, Angular Forms, Router, components, service
+and three stylesheets remain inputs. The test checks the original 27 files
+and rejects changes including ignored and untracked files. No client source
+or binary is uploaded. The workflow retains receipts and diagnostic logs.
+
+The memory check exercises input, filtering, hover, double-click editing,
+cleanup and widget identity using a test output device. The separate GTK
+test runs only the ELF in Ubuntu, drives Cyrillic input and filtering with
+X11 under Xvfb, observes GTK through AT-SPI and checks exit status. It does
+not cover Wayland. See the actual workflow conclusion for execution status.
+
+## NgZone scheduling
+
+The separate `zone.test.mjs` probe uses a normal NgModule and calls
+`provideZoneChangeDetection()`. The listener increments a plain field
+asynchronously via a Promise and a timer. The test asserts Angular context
+at startup and during those callbacks. An interval stays active until the
+component is destroyed. In memory the test verifies the installed patches,
+the event task type, widget identity across two clicks while Angular has
+pending work, and one component destruction. It waits for the rendered
+state and the native frame separately from ApplicationRef.whenStable().
+The X11 test verifies two rendered count changes and a clean process exit.
+The probe runs against the
+Desktop profile (Angular 21.2.20, zone.js 0.15.1) and against the TodoMVC
+profile (21.2.11, 0.16.1, event coalescing enabled). This synthetic probe
+measures scheduling only.
+
+```sh
+node ci/unchanged/zone.test.mjs out/desktop-tools
+node ci/unchanged/zone.test.mjs out/workspace --elf --coalesce
+mkdir -p out/workspace/receipts/zone
+docker run --rm -v "$PWD/out/workspace/zone-native/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/out/workspace/receipts/zone:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh zone
+```
