@@ -447,6 +447,23 @@ The desk uses 250 synthetic tickets, supports filtering, sorting, paging,
 editing and undo, and discards data on exit. Press Ctrl+R to sort while
 editing a search query.
 
+## Desktop vault consumer
+
+The [Bitwarden Desktop port](consumer/bitwarden/README.md) exercises Angular
+workspace imports, standalone library components, protected and multiline
+entries, and form submission. The pinned Bitwarden SDK handles offline
+profiles and optional V2 sessions with a disposable loopback fixture.
+The new-device screen compiles Bitwarden's original form template with
+Angular Reactive Forms. The native input sends committed text, so the
+component provides `COMPOSITION_BUFFER_MODE` as `false`. This keeps the
+default value accessor independent of browser user-agent detection.
+In that fixture a single synthetic owner can create teams, manage encrypted
+shared folders, transfer a vault item to an organization and import
+records into a selected vault. Personal exports exclude organization records.
+Two instances can exchange a synthetic text Send through the same loopback
+service. The recipient uses the official SDK without signing into the vault.
+Use synthetic values only.
+
 ## Taiga UI settings preview
 
 The separate [settings example](consumer/taiga) combines Angular 18.2.14

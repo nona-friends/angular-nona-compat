@@ -1,0 +1,23 @@
+<form [formGroup]="form" [bitSubmit]="submit">
+  <p>Local test profile only. Use test passwords. This form does not check for data breaches.</p>
+  <label for="input-password-form_current-password">{{ 'currentMasterPass' | i18n }}</label>
+  <input type="password" id="input-password-form_current-password"
+    formControlName="currentPassword" [readOnly]="dialog.busy()" />
+  <label for="input-password-form_new-password">{{ 'newMasterPass' | i18n }}</label>
+  <input type="password" id="input-password-form_new-password"
+    formControlName="newPassword" [readOnly]="dialog.busy()" />
+  <p>Use a different password with 12 to 1023 characters.</p>
+  @if (form.controls.newPassword.hasError('compareInputsError')) {
+    <p>{{ 'yourNewPasswordCannotBeTheSameAsYourCurrentPassword' | i18n }}</p>
+  }
+  <label for="input-password-form_new-password-confirm">{{ 'confirmNewMasterPass' | i18n }}</label>
+  <input type="password" id="input-password-form_new-password-confirm"
+    formControlName="newPasswordConfirm" [readOnly]="dialog.busy()" />
+  @if (form.controls.newPasswordConfirm.value && form.controls.newPasswordConfirm.hasError('compareInputsError')) {
+    <p>{{ 'masterPassDoesntMatch' | i18n }}</p>
+  }
+  <n-row [gap]="8">
+    <button type="submit" [disabled]="dialog.busy() || !form.valid">Save master password</button>
+    <button type="button" [disabled]="dialog.busy()" (click)="cancel()">{{ 'cancel' | i18n }}</button>
+  </n-row>
+</form>

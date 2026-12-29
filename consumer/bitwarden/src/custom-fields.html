@@ -1,0 +1,69 @@
+<n-column [gap]="8">
+  @if (!readOnly()) {
+    <n-row [gap]="8">
+      <button type="button" (click)="add(types.Text)">Add text</button>
+      <button type="button" (click)="add(types.Hidden)">Add hidden</button>
+      <button type="button" (click)="add(types.Boolean)">Add boolean</button>
+      @if (links.length) {
+        <button type="button" (click)="add(types.Linked)">Add linked</button>
+      }
+    </n-row>
+  }
+  @if (fields()[position]; as field) {
+    <n-row [gap]="8">
+      <button type="button" [disabled]="position === 0" (click)="select(position - 1)">Previous field</button>
+      <p>Field {{ position + 1 }} of {{ fields().length }}</p>
+      <button type="button" [disabled]="position + 1 === fields().length" (click)="select(position + 1)">Next field</button>
+    </n-row>
+    <n-row [gap]="8">
+      <label for="custom-name">Field name</label>
+      <input [readOnly]="readOnly()" id="custom-name" type="text" aria-label="Field name" [value]="field.name"
+        (input)="update({name: $any($event.target).value})" />
+    </n-row>
+    @switch (field.type) {
+      @case (types.Text) {
+        <n-row [gap]="8">
+          <label for="custom-text">Field value</label>
+          <input [readOnly]="readOnly()" id="custom-text" type="text" aria-label="Field value" [value]="field.value"
+            (input)="update({value: $any($event.target).value})" />
+        </n-row>
+      }
+      @case (types.Hidden) {
+        <n-row [gap]="8">
+          <label for="custom-secret">Field value</label>
+          @if (revealed) {
+            <input [readOnly]="readOnly()" id="custom-secret" type="text" aria-label="Field value" [value]="field.value"
+              (input)="update({value: $any($event.target).value})" />
+          } @else {
+            <input [readOnly]="readOnly()" id="custom-secret" type="password" aria-label="Field value" [value]="field.value"
+              (input)="update({value: $any($event.target).value})" />
+          }
+          <button type="button" (click)="revealed = !revealed">{{ revealed ? 'Hide value' : 'Show value' }}</button>
+        </n-row>
+      }
+      @case (types.Boolean) {
+        <input type="checkbox" [disabled]="readOnly()" aria-label="Field value" [checked]="field.value === 'true'"
+          (change)="update({value: $any($event.target).checked ? 'true' : 'false'})" />
+      }
+      @case (types.Linked) {
+        <n-row [gap]="8">
+          <label for="custom-link">Linked field</label>
+          <select [disabled]="readOnly()" id="custom-link" aria-label="Linked field" (change)="link($any($event.target).value)">
+            @for (option of links; track option.id) {
+              <option [value]="option.id" [selected]="field.linkedId === option.id">{{ option.label }}</option>
+            }
+          </select>
+        </n-row>
+      }
+    }
+    @if (!readOnly()) {
+      <n-row [gap]="8">
+        <button type="button" [disabled]="position === 0" (click)="move(-1)">Move up</button>
+        <button type="button" [disabled]="position + 1 === fields().length" (click)="move(1)">Move down</button>
+        <button type="button" (click)="remove()">Remove field</button>
+      </n-row>
+    }
+  } @else {
+    <p>No custom fields.</p>
+  }
+</n-column>

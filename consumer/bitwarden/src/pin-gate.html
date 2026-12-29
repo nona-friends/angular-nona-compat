@@ -1,0 +1,16 @@
+<form #form (submit)="submit(code)">
+  <h2>{{ setup() ? 'Set a test PIN' : 'Unlock local profile' }}</h2>
+  <p>This PIN unlocks only the local profile {{ alias() }} until you close the app. After restarting, you must enter your profile password.</p>
+  @if (setup()) {
+    <p>Use at least four characters. Letters are allowed. The PIN cannot consist only of spaces.</p>
+  } @else {
+    <p>Submitting automatically when complete. Attempts remaining {{ remaining() }} of 5. After five errors, use your profile password.</p>
+  }
+  <label for="test-pin">{{ setup() ? 'New test PIN' : 'Test PIN' }}</label>
+  <input #code id="test-pin" type="password" [disabled]="busy() || (!setup() && remaining() <= 0)"
+    [value]="pin()" (input)="inputPin(code.value, form)" />
+  <n-row [gap]="8">
+    <button type="submit" [disabled]="!valid()">{{ setup() ? 'Set PIN' : 'Unlock with PIN' }}</button>
+    <button type="button" [disabled]="busy()" (click)="cancel()">{{ setup() ? 'Cancel' : 'Use password' }}</button>
+  </n-row>
+</form>
