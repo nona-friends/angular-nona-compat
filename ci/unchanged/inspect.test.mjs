@@ -124,7 +124,13 @@ test('map only exact columns inside the staged application', () => {
   }
 })
 
-test('ordinary standalone application, preserved inputs and output, no application execution', () => {
+// Importing Electron brings in ambient Node declarations even with types: [].
+// Keep the standalone aliases and the Electron runtime refusal in independent
+// workspaces so each application is valid input to Angular's type checker.
+test('standalone project aliases, preserved inputs and output, no application execution', () => inspectStandalone(false))
+test('standalone Electron import, exact native diagnostics and preserved inputs', () => inspectStandalone(true))
+
+function inspectStandalone(electron) {
   const dir = mkdtempSync(join(tools, 'inspect-test-'))
   const client = join(dir, 'client')
   const data = {
@@ -146,8 +152,8 @@ test('ordinary standalone application, preserved inputs and output, no applicati
       'import {bootstrapApplication} from "@angular/platform-browser";',
       'import {title} from "@shared/value";',
       'import {suffix} from "shared/suffix";',
-      'import {title as mapped} from "path";',
-      'import {local} from "events";',
+      electron ? 'import {title as mapped} from "./value";' : 'import {title as mapped} from "path";',
+      electron ? 'import {local} from "./events";' : 'import {local} from "events";',
       '@Component({standalone:true, imports:[UpperCasePipe], selector:"app-root", templateUrl:"./page.html",styleUrl:"./page.css"})',
       'class App { title = title + suffix + mapped + local; }',
       'if (typeof document === "undefined") throw new Error("Do not run this application");',
@@ -156,7 +162,7 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     ].join('\n'),
     'src/page.html': '<main>{{ title | uppercase }}</main>',
     'src/page.css': 'main { padding: 12px; }',
-    'src/value.ts': ['export const title = "Пример";', 'import "electron";',
+    'src/value.ts': ['export const title = "Пример";', electron ? 'import "electron";' : '',
       ...Array(22).fill('  window.print();')].join('\r\n'),
     'src/shared/suffix.ts': 'export const suffix = "!";',
     'src/events.ts': 'export const local = "local";',
@@ -183,6 +189,7 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     assert.equal(graph.entry, 'src/main.ts')
     assert.equal(graph.applicationModules, 4)
     assert.ok(!graph.externalImports.some(dep => ['path','events'].includes(dep.specifier)))
+    assert.equal(graph.externalImports.some(dep => dep.specifier === 'electron'),electron)
     assert.ok(graph.partialLibraries.some(lib =>
       lib.module.startsWith('node_modules/@angular/common/') && lib.declarations > 0))
     assert.ok(graph.globals.some(r => r.key === 'document'))
@@ -198,13 +205,12 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     assert.ifError(attempt.error)
     assert.equal(attempt.status, 2, attempt.stderr)
     assert.match(attempt.stderr, /src\/main\.ts:11:1 document\.addEventListener\("drop"\)/)
-    assert.equal(attempt.stderr.match(/window\.print/g)?.length, 17)
+    assert.equal(attempt.stderr.match(/window\.print/g)?.length, electron ? 17 : 18)
     const blocked = join(tools, output('blocked'))
     const problem = JSON.parse(readFileSync(join(blocked,'requirements.json'), 'utf8'))
     assert.equal(problem.entry,'src/main.ts')
     assert.equal(problem.elfRequested,false)
-    assert.equal(problem.imports.length, 1)
-    assert.equal(problem.imports[0].specifier, 'electron')
+    assert.deepEqual(problem.imports.map(dep => dep.specifier),electron ? ['electron'] : [])
     assert.equal(problem.globals.length, 24)
     assert.equal(problem.globals.filter(s => s.key === 'window.print').length, 22)
     assert.deepEqual(problem.globals.at(-1).source,{file:'src/value.ts', line:24, column:3})
@@ -230,4 +236,4 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     }
     rmSync(dir, {recursive: true, force: true})
   }
-})
+}

@@ -108,6 +108,8 @@ if (stage === 'prepare') {
   const webpack = join(client,'apps/desktop/webpack.base.js')
   assert.equal(hash(webpack),'56245bc4788dabd4d8e79ec6e54d5a66b2c060376477f77f31a9464983dc06cb')
   assert.match(read(webpack), /BIT_ENVIRONMENT: JSON\.stringify\(NODE_ENV\)/)
+  assert.ok(read(webpack).includes('path.resolve(__dirname, "src/package.json")'))
+  assert.ok(read(join(client,'apps/desktop/src/main.ts')).includes('new ElectronMainMessagingService(this.windowMain, this.shell)'))
   assert.deepEqual(json(flags).defines, {BIT_ENVIRONMENT:'production'})
   const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config,
     '--style-plan', plan, '--preload-plan', flags, '--elf', '--source-locations'],
@@ -164,7 +166,14 @@ if (stage === 'prepare') {
   assert.equal(device.enumModule,'libs/common/src/enums/device-type.enum.ts')
   assert.equal(device.member,'LinuxDesktop')
   assert.equal(device.value,8)
+  const version = graph.preload.fields['ipc.platform.versions.app']
+  assert.deepEqual(version,{kind:'appVersion',module:'apps/desktop/src/platform/preload.ts',line:118,
+    channel:'appVersion',handler:'apps/desktop/src/services/electron-main-messaging.service.ts',
+    handlerLine:19,manifest:'apps/desktop/src/package.json',value:'2026.12.0'})
   const preloadSites = graph.globals.filter(site => site.adapter === 'preload')
+  const versionSites = preloadSites.filter(site => site.key === 'ipc.platform.versions.app')
+  assert.deepEqual(versionSites.map(s=>s.module),['apps/desktop/src/platform/services/electron-platform-utils.service.js'])
+  assert.ok(!missing.globals.some(site => site.key === 'ipc.platform.versions.app'))
   assert.equal(preloadSites.filter(site => site.key === 'ipc.platform.isDev').length,6)
   assert.deepEqual(new Set(preloadSites.map(site=>site.key)),new Set(json(flags).fields))
   assert.ok(preloadSites.some(site => site.key === 'ipc.platform.isWindowsStore' &&

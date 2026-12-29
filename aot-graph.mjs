@@ -522,7 +522,7 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
       const left = path.node.left
       if (t.isVariableDeclaration(left)) return
       for (const [key,targets] of Object.entries(t.getBindingIdentifiers(left,true))) {
-        if (!['window','document','navigator'].includes(key) || path.scope.getBinding(key)) continue
+        if (!['window','document','navigator',preload?.root].includes(key) || path.scope.getBinding(key)) continue
         for (const node of targets) {
           writes.add(node)
           const {line,column} = node.loc.start
@@ -695,9 +695,16 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
           if (method === 'addEventListener' && callback && !t.isNullLiteral(callback)) site.subscribes = true
         } else if (inputEvents.has(site.event)) site.adapter = 'event'
       }
-      if (exposed && plain && Object.hasOwn(preload.fields,key) && propertyRead(t,cursor)) {
+      const field = exposed && plain && Object.hasOwn(preload.fields,key) ? preload.fields[key] : undefined
+      if (field?.kind === 'appVersion') {
+        if (call && !cursor.parent.arguments.length && !path.scope.getBinding('Promise') && name !== 'Promise') {
+          site.adapter = 'preload'
+          if (imports) edits.push([cursor.parent.start, cursor.parent.end,
+            '(Promise.resolve(' + JSON.stringify(field.value) + '))'])
+        }
+      } else if (field && propertyRead(t,cursor)) {
         site.adapter = 'preload'
-        if (imports) edits.push([cursor.node.start, cursor.node.end, '(' + preload.fields[key].value + ')'])
+        if (imports) edits.push([cursor.node.start, cursor.node.end, '(' + field.value + ')'])
       } else if (site.adapter && imports) {
         const exported = site.adapter === 'timer' ? 'timers' : site.adapter === 'lookup' ? 'lookup' :
           name === 'document' ? 'documentEvents' : 'viewport'

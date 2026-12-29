@@ -18,7 +18,8 @@ function inspect(sources = files, plan = planFor(sources), options = {}) {
     for (const [name,code] of Object.entries(sources)) writeFileSync(join(dir,name),code)
     const path = join(dir,'review.json')
     writeFileSync(path,JSON.stringify(plan))
-    return readPreload(babel,dir,path,{ts, options:{moduleResolution:ts.ModuleResolutionKind.Bundler,...options}})
+    return readPreload(babel,dir,path,{ts, options:{moduleResolution:ts.ModuleResolutionKind.Bundler,
+      ...(options.paths ? {baseUrl:dir} : {}),...options}})
   } finally {
     rmSync(dir,{recursive:true,force:true})
   }
@@ -38,6 +39,102 @@ test('follow renamed imports through a preload without loading Electron or execu
     assert.equal(out.globals[0].line,2)
     assert.equal(out.code,'const local = shell => shell.flags.preview;\nif (!(' + field.value + ')) report();')
     assert.deepEqual(hostReferences(babel,out.code,'a.js',{},plan).globals,[])
+  }
+})
+
+function versionPlan(changes = {}) {
+  const sources = {...files,
+    'src/flags.ts':'import {ipcRenderer as client} from "electron";' +
+      'export default {info: {release: (): Promise<string> => client.invoke("release-number")}};',
+    'src/main.ts':'import {app as application, ipcMain as server} from "electron";' +
+      'server.handle("release-number", () => { return application.getVersion(); });',
+    'src/package.json':JSON.stringify({version:'3.7.5-rc.1+42'}),
+    ...changes,
+  }
+  const field = 'shell.flags.info.release'
+  delete sources['src/build.ts']
+  const plan = {...planFor(sources),fields:[field],defines:{},
+    appVersion:{field,handler:'src/main.ts',manifest:'src/package.json'}}
+  return {sources,plan}
+}
+
+test('link a reviewed application version request to the packaged manifest as a Promise', async () => {
+  const {sources,plan} = versionPlan()
+  const profile = inspect(sources,plan)
+  const {field} = plan.appVersion
+  const request = profile.fields[field]
+  assert.equal(request.kind,'appVersion')
+  assert.equal(request.channel,'release-number')
+  assert.equal(request.value,'3.7.5-rc.1+42')
+  const linked = hostReferences(babel,'const key = '+field+'();','info.js',{},profile)
+  assert.equal(linked.globals[0].adapter,'preload')
+  assert.equal(linked.code,'const key = (Promise.resolve("3.7.5-rc.1+42"));')
+  assert.deepEqual(hostReferences(babel,linked.code,'info.js',undefined,profile).globals,[])
+  const {runInNewContext} = await import('node:vm')
+  const result = runInNewContext(linked.code+' key;', {Promise})
+  assert.ok(result instanceof Promise)
+  assert.equal(await result,request.value)
+  const alternate = {...sources,'src/mock.ts':'export const app = {getVersion: () => "overridden"}'}
+  assert.throws(()=>inspect(alternate,plan,{paths:{electron:['src/mock.ts']}}),/TypeScript selected/)
+  for (const assign of ['shell = replacement;', '[shell] = items;', 'for (shell of items) {}']) {
+    const out = hostReferences(babel,assign+field+'();','info.js',{},profile)
+    assert.deepEqual(out.globals.map(s=>[s.key,s.adapter]),[['shell',undefined],[field,'preload']])
+    const local = 'function f(shell) { '+assign+field+'(); }'
+    assert.deepEqual(hostReferences(babel,local,'local.js',{},profile).globals,[])
+  }
+  for (const js of [field, field+'(42)', field+'?.()', field+'.call(null)', 'new '+field+'()',
+    'const Promise = {}; '+field+'()', 'shell.flags["info"].release()', field+' = fn',
+    'const fn = '+field+';', 'shell.flags.info.other()', 'shell?.flags.info.release()']) {
+    const out = hostReferences(babel,js,'info.js',{},profile)
+    assert.equal(out.code,js)
+    assert.equal(out.globals.length,1,js)
+    assert.equal(out.globals[0].adapter,undefined,js)
+  }
+})
+
+test('require pinned inputs and an unambiguous, side-effect-free version channel', () => {
+  const {sources,plan} = versionPlan()
+  const main = sources['src/main.ts']
+  const flags = sources['src/flags.ts']
+  for (const name of ['src/package.json','src/main.ts','src/flags.ts']) {
+    assert.throws(()=>inspect({...sources,[name]:sources[name]+' '},plan),/hash mismatch/)
+  }
+  for (const appVersion of [null,{}, {...plan.appVersion,field:'shell.flags.missing'},
+    {...plan.appVersion,manifest:'../package.json'}, {...plan.appVersion,value:'3.7.5'}]) {
+    assert.throws(()=>inspect(sources,{...plan,appVersion}),/Preload plan:/)
+  }
+  for (const [name,variants] of [
+    ['src/package.json',['{}','{"version":10}','{"version":""}']],
+    ['src/main.ts',[
+      main.replace('release-number','other'),main.replace('getVersion','getName'),
+      main.replace('return ','sideEffect(); return '),main.replace('application.getVersion()','"3.7.5"'),
+      main.replace('server.handle','if (enabled) server.handle'),
+      main.replace('server.handle','server.on'),main.replace('electron','./electron'),
+      main.replace('app as','type app as'),main.replace('() =>','(application) =>'),
+      main.replace('server.handle','function init(server) { server.handle')+'}',
+      main+'server.handle("release-number", () => "duplicate");',
+      main+'server.removeHandler("release-number");',main+'application.setVersion("different");',
+      main+'application.getVersion = fake;',main+'const alias = server;',
+      main+'import {default as ns} from "electron"; ns.app.setVersion("9.0.0");',
+      main+'import * as e from "electron"; e.ipcMain.removeHandler("release-number");',
+      main+'import e from "electron"; e.app.setVersion("9.0.0");',
+      main+'import {ipcMain as other} from "electron/main"; other.removeHandler("release-number");',
+      main+'import {"ipcMain" as other} from "electron"; other.removeHandler("release-number");',
+      main+'require("electron").app.setVersion("9.0.0");',
+      main+'import("electron").then(e => e.ipcMain.removeHandler("release-number"));',
+      main.replace('server.handle','class Host {constructor() {if (disabled) return; server.handle')+'}}',
+    ]],
+    ['src/flags.ts',[
+      flags.replace('invoke','send'),flags.replace('electron','./local'),
+      flags.replace('():','(id):'),flags.replace('"release-number"','channel'),
+      flags.replace('"release-number"','"release-number", "extra"'),
+      flags.replace('client.invoke','(sideEffect(),client).invoke'),
+      flags+'client.invoke = replacement;',flags+'const ref = client;',
+      flags+'import e from "electron"; e.ipcRenderer.invoke = fake;',
+    ]],
+  ]) for (const value of variants) {
+    const reason = versionPlan({[name]:value})
+    assert.throws(()=>inspect(reason.sources,reason.plan),/Preload plan:/,value)
   }
 })
 

@@ -6,12 +6,20 @@
     "ipc.platform.isMacAppStore",
     "ipc.platform.isWindowsPortable",
     "ipc.platform.isWindowsStore",
-    "ipc.platform.deviceType"
+    "ipc.platform.deviceType",
+    "ipc.platform.versions.app"
   ],
+  "appVersion": {
+    "field": "ipc.platform.versions.app",
+    "handler": "apps/desktop/src/services/electron-main-messaging.service.ts",
+    "manifest": "apps/desktop/src/package.json"
+  },
   "defines": {
     "BIT_ENVIRONMENT": "production"
   },
   "sources": {
+    "apps/desktop/src/package.json": "67e1df962c77bef721c1fdd77b6aff2ee340c45dea68fd5e93b23eeeaefcba30",
+    "apps/desktop/src/services/electron-main-messaging.service.ts": "5f8f0dd2027aabc4534be76be79d549704f8c991a2325149d071b1c455822783",
     "apps/desktop/src/preload.ts": "f91eb8d53ed4dabc6c9c31641ee59973c1d72b9f0b7246d0500ab1bb0f505533",
     "apps/desktop/src/preload.base.ts": "1eae72f6ea72cdc2290bf35f050b10588a858dd5983ff16981c9c112c7a6355f",
     "apps/desktop/src/platform/preload.ts": "9fe369f2b986fef1d982449ddccb0c41e2bc003aacd8301db68f408d06825482",

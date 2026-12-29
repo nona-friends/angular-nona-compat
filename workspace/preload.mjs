@@ -8,6 +8,82 @@ const identifier = /^[a-zA-Z_$][\w$]*$/
 const record = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj)
 const fail = message => { throw Error('Preload plan: ' + message) }
 
+// A version lookup has a known result only for a reviewed, immutable build.
+// Verify both ends of the request without evaluating either Electron module.
+function versionRequest(t, mod, method, load, spec, source) {
+  const {handler,manifest} = spec.appVersion
+  if (typeof handler !== 'string' || typeof manifest !== 'string' ||
+      !/^(?:[\w.-]+\/)*package\.json$/.test(manifest) ||
+      manifest.split('/').some(s => s === '.' || s === '..') || !Object.hasOwn(spec.sources,manifest)) {
+    fail('expected a pinned handler and package.json')
+  }
+  const data = readFileSync(join(source,manifest))
+  if (sha(data) !== spec.sources[manifest]) fail('source hash mismatch for ' + manifest)
+  const pkg = JSON.parse(data)
+  if (!record(pkg) || !Object.hasOwn(pkg,'version') || typeof pkg.version !== 'string' ||
+      !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(pkg.version)) {
+    fail('expected a packaged application version in ' + manifest)
+  }
+  function body(fn) {
+    if (!t.isArrowFunctionExpression(fn) || fn.async || fn.params.length) fail('expected a zero-argument arrow')
+    if (!t.isBlockStatement(fn.body)) return fn.body
+    const statements = fn.body.body
+    if (fn.body.directives.length || statements.length !== 1 || !t.isReturnStatement(statements[0])) {
+      fail('expected only a single return in version channel')
+    }
+    return statements[0].argument
+  }
+  function calls(owner, name, allowed) {
+    const imports = owner.body.filter(s => t.isImportDeclaration(s) && s.source.value === 'electron' &&
+      s.importKind !== 'type').flatMap(s => s.specifiers.filter(item =>
+        t.isImportSpecifier(item) && item.importKind !== 'type' && item.imported.name === name))
+    if (imports.length !== 1) fail('expected one Electron import of ' + name)
+    const binding = owner.scope.getBinding(imports[0].local.name)
+    if (!unwrittenImport(binding)) fail('mutable import of ' + name)
+    return binding.referencePaths.map(ref => {
+      const member = ref.parentPath
+      const call = member.parentPath
+      if (!member.isMemberExpression() || member.node.computed || member.node.object !== ref.node ||
+          !allowed.includes(member.node.property.name) || !call.isCallExpression() ||
+          call.node.callee !== member.node) fail('unsupported use of ' + name + ' in ' + owner.name)
+      return call
+    })
+  }
+  const invoke = body(method)
+  const renderer = calls(mod,'ipcRenderer',['invoke','send','on','addListener','removeListener'])
+  if (!renderer.some(call => call.node === invoke) || invoke.callee.property.name !== 'invoke' ||
+      invoke.arguments.length !== 1 || !t.isStringLiteral(invoke.arguments[0]) || !invoke.arguments[0].value) {
+    fail('expected a direct ipcRenderer.invoke with a single literal channel')
+  }
+  const channel = invoke.arguments[0].value
+  const main = load(handler)
+  const matches = calls(main,'ipcMain',['handle']).filter(call => {
+    const key = call.node.arguments[0]
+    if (!t.isStringLiteral(key)) fail('dynamic handler registration in ' + handler)
+    return key.value === channel
+  })
+  if (matches.length !== 1 || matches[0].node.arguments.length !== 2) fail('expected one handler for ' + channel)
+  const registration = matches[0]
+  const statement = registration.parentPath
+  const container = statement.parentPath
+  const ctor = container.parentPath
+  const owner = ctor?.parentPath?.parentPath
+  const parent = owner?.parentPath
+  const inConstructor = container.isBlockStatement() && ctor.isClassMethod({kind:'constructor'}) &&
+    ctor.node.body === container.node && container.node.body[0] === statement.node && owner.isClassDeclaration() &&
+    (parent.isProgram() || (parent.isExportNamedDeclaration() && parent.parentPath.isProgram()))
+  if (!statement.isExpressionStatement() || !(container.isProgram() || inConstructor)) {
+    fail('expected version registration at module scope or first in a constructor')
+  }
+  const result = body(registration.node.arguments[1])
+  const app = calls(main,'app',['getVersion'])
+  if (app.length !== 1 || app[0].node !== result || result.arguments.length) {
+    fail('expected a direct app.getVersion() result in ' + handler)
+  }
+  return {kind:'appVersion',module:mod.name,line:invoke.loc.start.line,channel,handler,
+    handlerLine:registration.node.loc.start.line,manifest,value:pkg.version}
+}
+
 // Follow one reviewed contextBridge exposure through local import bindings.
 // Evaluate reviewed build and target flags. Never load application modules,
 // execute a preload, read process.env or provide a global IPC object.
@@ -17,11 +93,16 @@ export function readPreload(babel, source, file, compiler) {
   if (!record(spec) || !record(spec.sources) || !record(spec.defines) ||
       !Array.isArray(spec.fields) || !spec.fields.length || typeof spec.entry !== 'string' ||
       ('target' in spec && spec.target !== 'linux-x64') ||
-      Object.keys(spec).some(key => !['entry','sources','defines','fields','target'].includes(key))) {
+      Object.keys(spec).some(key => !['entry','sources','defines','fields','target','appVersion'].includes(key))) {
     fail('expected entry, sources, defines and fields')
   }
+  if ('appVersion' in spec && (!record(spec.appVersion) || !spec.fields.includes(spec.appVersion.field) ||
+      Object.keys(spec.appVersion).some(key => !['field','handler','manifest'].includes(key)))) {
+    fail('expected a listed appVersion field with handler and manifest')
+  }
   const t = babel.types
-  if (spec.target && !compiler) fail('target validation needs the workspace TypeScript configuration')
+  const validateImports = !!(spec.target || spec.appVersion)
+  if (validateImports && !compiler) fail('validation needs the workspace TypeScript configuration')
   const modules = new Map()
   const used = new Set()
   const enumSources = new Set()
@@ -37,16 +118,16 @@ export function readPreload(babel, source, file, compiler) {
       sourceType:'module', parserOpts:{plugins:['typescript']}})
     let scope
     babel.traverse(ast, {
-      Program(path) { scope = path.scope; if (!spec.target) path.stop() },
+      Program(path) { scope = path.scope; if (!validateImports) path.stop() },
       enter(path) {
-        if (spec.target && ['Import','ImportExpression','TSImportEqualsDeclaration'].includes(path.node.type)) {
+        if (validateImports && ['Import','ImportExpression','TSImportEqualsDeclaration'].includes(path.node.type)) {
           fail('unsupported dynamic or indirect import in ' + name)
         }
       },
       Identifier(path) {
-        if (!spec.target) return
         const key = path.node.name
         if (key === 'require' && path.isReferencedIdentifier()) fail('unreviewed require in ' + name)
+        if (!spec.target) return
         if (!['process','global','globalThis'].includes(key)) return
         if (path.parentPath.isMemberExpression() && path.parent.property === path.node && !path.parent.computed) return
         if (key !== 'process' || !path.getFunctionParent()?.isFunctionDeclaration() ||
@@ -188,9 +269,30 @@ export function readPreload(babel, source, file, compiler) {
       if (t.isIdentifier(value)) [mod,value] = follow(mod,value)
       value = member(mod,value,part)
     }
-    fields[field] = comparison(mod,value)
+    fields[field] = spec.appVersion?.field === field ?
+      versionRequest(t,mod,value,load,spec,source) : comparison(mod,value)
   }
-  if (used.size !== Object.keys(spec.defines).length || modules.size !== Object.keys(spec.sources).length) {
+  if (spec.appVersion) {
+    // Validate all reviewed modules, including the ones visited after the
+    // version field. An extra namespace import can mutate the same APIs.
+    const request = fields[spec.appVersion.field]
+    const roles = new Map([['app',request.handler],['ipcMain',request.handler],['ipcRenderer',request.module]])
+    for (const mod of modules.values()) for (const node of mod.body) {
+      if (!t.isImportDeclaration(node) || node.importKind === 'type' ||
+          !/^electron(?:\/|$)/.test(node.source.value)) continue
+      const runtime = node.specifiers.filter(item => item.importKind !== 'type')
+      if (node.specifiers.length && !runtime.length) continue
+      if (node.source.value !== 'electron' || runtime.some(item => !t.isImportSpecifier(item) ||
+          !t.isIdentifier(item.imported) || item.imported.name === 'default' ||
+          (roles.has(item.imported.name) && roles.get(item.imported.name) !== mod.name))) {
+        fail('unexpected Electron import in ' + mod.name)
+      }
+      const selected = sourceName(compiler,source,mod,'electron')
+      if (selected !== undefined) fail('TypeScript selected ' + selected + ' instead of Electron')
+    }
+  }
+  const pinned = modules.size + (spec.appVersion ? 1 : 0)
+  if (used.size !== Object.keys(spec.defines).length || pinned !== Object.keys(spec.sources).length) {
     fail('unused defines or sources')
   }
   if (spec.target && !Object.values(fields).some(field=>field.target)) fail('unused target')
