@@ -106,11 +106,36 @@ if sys.argv[3] == "guards":
     check_activation()
     entry = find(a.ROLE_TEXT)
     click(entry)
+    def selected(nodes):
+        text = entry.queryText()
+        return (entry.getState().contains(a.STATE_FOCUSED) and text.getNSelections() == 1
+                and tuple(text.getSelection(0)) == (0, text.characterCount)
+                and entry_value(entry) == "gen")
+
     for query, expected in (("gen", "Generator / Key generator / Tools"), ("zzz", "No matches")):
-        key("ctrl+a")
+        if query == "zzz":
+            click(find(a.ROLE_PUSH_BUTTON, "Select search"))
+            until("selection from a different control", selected)
+            key("Home")
+            until("collapsed", lambda _: entry.queryText().getNSelections() == 0)
+            key("F6")
+            until("repeat selection on the active input", selected)
+            key("F7")
+            until("retained selection", lambda nodes: label(nodes, "Neighbor 1") and selected(nodes))
+            print("PASS GTK input selection and neighboring change", flush=True)
+            key("F8")
+            other = until("mounted leading field", lambda nodes: next((
+                n for n in nodes if n.getRole() == a.ROLE_TEXT and entry_value(n) == "Сосед"), None))
+            key("Home")
+            until("collapsed after insertion", lambda _: entry.queryText().getNSelections() == 0)
+            key("F6")
+            until("select the second retained entry", selected)
+            assert other.queryText().getNSelections() == 0
+            print("PASS GTK selection after inserting a preceding field", flush=True)
         subprocess.run(["xdotool", "type", query], check=True, timeout=5)
         until(expected, lambda nodes: entry_value(entry) == query and label(nodes, expected))
         print("PASS GTK input guards", expected, flush=True)
+    assert entry_value(other) == "Сосед"
     click(find(a.ROLE_PUSH_BUTTON, "Clear"))
     until("clear", lambda nodes: entry_value(entry) == "" and label(nodes, "Ready"))
     click(entry)

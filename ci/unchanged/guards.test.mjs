@@ -139,10 +139,19 @@ test('Angular page classes, event targets, settings search and focus after remov
       '      this.waiting = true; field.focus({preventScroll:true});',
       '    }, {injector:this.injector});',
       '  }',
+      '  redirect = signal(false);',
       '  focused(field: HTMLInputElement) {',
+      '    if (this.redirect()) document.querySelector<HTMLInputElement>("#alternate")?.focus();',
       '    if (!this.waiting) return;',
       '    if (isNothingFocused() || document.activeElement !== field) throw Error("Focus was not restored");',
       '    this.waiting = false; this.restored.set(true);',
+      '  }',
+      '  neighbor = signal(0); leading = signal(false);',
+      '  selectSearch() { document.querySelector<HTMLInputElement>("section #search")?.select(); }',
+      '  @HostListener("window:keydown", ["$event"]) key(e: KeyboardEvent) {',
+      '    if (e.key === "F6") { const el = this.input; el?.focus(); el?.select(); }',
+      '    if (e.key === "F7") this.neighbor.update(n=>n+1);',
+      '    if (e.key === "F8") this.leading.set(true);',
       '  }',
       '  query = signal("");',
       '  results = computed(() => searchSettings(entries, this.query(), (key: string) => key));',
@@ -187,10 +196,14 @@ test('Angular page classes, event targets, settings search and focus after remov
     ].join('\n'),
     'src/page.html':[
       '<div><section role="group" [class.concealed]="hidden()">',
+      '  @if (leading()) { <input value="Сосед"> }',
       '  <input id="search" #field type="search" placeholder="Search" [value]="query()" (input)="search($event, field)" (focus)="focused(field)">',
       '  <button (click)="clear($event, field)">Clear</button>',
       '  @if (query()) { <p>{{summary()}}</p> } @else { <p class="ready">Ready</p> }',
       '  @if (show()) { <button #row (click)="remove(row,field)">Remove row</button> }',
+      '  <button (click)="selectSearch()">Select search</button>',
+      '  @if (redirect()) { <input id="alternate" value="Other"> }',
+      '  <p>Neighbor {{neighbor()}}</p>',
       '  @if (restored()) { <p>Restored</p> }',
       '  <p>{{active() ? "Active" : "Inactive"}}</p>',
       '</section></div>',
@@ -253,6 +266,9 @@ test('Angular page classes, event targets, settings search and focus after remov
       ['document.documentElement','document.body','document.activeElement'])
     assert.ok(proof.treeSites.some(s => s.key === 'document.hasFocus'))
     assert.equal(proof.eventSites.filter(s=>s.event==='focus').length,2)
+    assert.deepEqual(proof.selectSites.map(s=>[s.module,s.key]),[['src/main.js','select'],['src/main.js','select']])
+    assert.ok(proof.treeSites.some(s=>s.key==='document.querySelector' && s.adapter==='lookup'))
+    assert.match(readFileSync(join(output,'application.js'),'utf8'),/gtk_editable_select_region/)
     for (const name of ['src/main.js','src/search-settings.js','src/focus.js']) {
       aot[name] = hash(join(dir,'dist',name))
       assert.equal(hash(join(output,'aot',name)),aot[name],name)
@@ -272,7 +288,8 @@ test('Angular page classes, event targets, settings search and focus after remov
       const evidence = {file,blob,helperSha256:sha(helper),origin:elf ? 'Desktop AOT' : 'ts.transpileModule',
         layout,layoutBlob,predicateSha256:sha(predicate),unchangedEntries:before.length,
         versions:proof.versions,input:proof.input,inputLock:hash(join(dir,'package-lock.json')),
-        aot,styleSites:proof.styleSites,buildExit:build.status,js:proof.jsSha256,elf:proof.elf,memoryExit:run.status,destroy}
+        aot,styleSites:proof.styleSites,selectSites:proof.selectSites,buildExit:build.status,
+        js:proof.jsSha256,elf:proof.elf,memoryExit:run.status,destroy}
       writeFileSync(join(output,'guards-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
       console.log('Target ' + basename(output))
     }

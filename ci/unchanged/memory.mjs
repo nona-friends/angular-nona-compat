@@ -91,7 +91,37 @@ if(process.argv[2]==='target'){
 }
 ctx.rejectBootstrap=process.argv[2]==='reject';
 ctx.failClose=process.argv[2]==='close-error';
-runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
+let source=readFileSync('application.js','utf8');
+let selections=0,owners=0;
+if(process.argv[2]==='guards'){
+  const ffi="import {define} from 'nona:ffi'";
+  assert.ok(source.includes(ffi));
+  source=source.replace(ffi,'');
+  // Model only the native output boundary. The X11 job checks actual
+  // selection ranges, replacement typing and the identity of the field.
+  const fields=()=>Array.from(app.renderer.host.querySelectorAll('input'));
+  const api={
+    gtk_window_get_toplevels:()=>[win],
+    g_list_model_get_n_items:items=>items.length,
+    g_list_model_get_item:(items,index)=>{ owners++;return items[index]; },
+    g_object_unref:owner=>{ assert.equal(owner,win);owners--; },
+    gtk_window_get_focus:owner=>{ assert.equal(owner,win);return app.renderer.document.activeElement; },
+    gtk_text_get_type:()=>'text',
+    gtk_entry_get_type:()=>'entry',
+    gtk_widget_get_ancestor:node=>node,
+    gtk_widget_get_last_child:node=>node===win?fields().at(-1):null,
+    gtk_widget_get_prev_sibling:node=>fields()[fields().indexOf(node)-1],
+    g_type_check_instance_is_a:(node,type)=>node.name==='input' && ['entry','text'].includes(type),
+    gtk_text_get_visibility:node=>node.getAttribute('type')!=='password',
+    gtk_editable_select_region:(node,start,end)=>{
+      assert.equal(node,app.instance.input);
+      assert.deepEqual([start,end],[0,-1]);
+      selections++;
+    },
+  };
+  ctx.define=(_lib,name)=>{ assert.ok(Object.hasOwn(api,name),name);return api[name]; };
+}
+runInNewContext(source,ctx,{filename:'application.js'});
 await until(()=>ctx.rejectBootstrap ? ctx.rejected : !!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
@@ -280,7 +310,7 @@ if(ctx.rejectBootstrap){
   const page=app.instance;
   const entry=all('entry')[0], clear=button('Clear');
   assert.ok(entry && clear);
-  assert.deepEqual(captions(),['Ready','Inactive']);
+  assert.deepEqual(captions(),['Ready','Neighbor 0','Inactive']);
   const host=app.renderer.host;
   const caption=()=>all('text').find(node=>node.props.text==='Ready');
   const ready=caption();
@@ -350,6 +380,40 @@ if(ctx.rejectBootstrap){
   await until(()=>captions().includes('Active'));
   assert.equal(field,app.renderer.document.activeElement);
   assert.equal(entry.props.text,'gen');
+  const select=button('Select search');
+  select.focus();
+  await emit(select,'activate');
+  await until(()=>selections===1);
+  assert.equal(app.renderer.document.activeElement,field);
+  await emit(entry,'keydown',{keyval:0xffc3});
+  await until(()=>selections===2);
+  assert.equal(owners,0);
+  assert.throws(()=>field.closest('section').select(),/select\(\)/);
+  page.selectSearch();
+  clear.focus();
+  field.focus();
+  await app.frameApplied();
+  assert.equal(selections,2,'a later focus request cancels a pending selection');
+  page.redirect.set(true);
+  await until(()=>all('entry').length===2);
+  const other=field.parentElement.querySelector('#alternate');
+  select.focus();
+  await emit(select,'activate');
+  await until(()=>app.renderer.document.activeElement===other);
+  assert.equal(selections,2,'a reentrant focus handler must not select a different input');
+  const focusNative=field.focusNative;
+  field.focusNative=()=>{};
+  page.selectSearch();
+  await app.frameApplied();
+  assert.equal(app.renderer.document.activeElement,other);
+  assert.equal(selections,2,'denied focus must not select the previously active field');
+  assert.equal(owners,0);
+  field.focusNative=focusNative;
+  page.redirect.set(false);
+  await until(()=>all('entry').length===1);
+  field.focus();
+  assert.equal(page.inputs,1);
+  assert.equal(entry.props.text,'gen');
   assert.ok(field.matches(':scope'));
   assert.ok(field.matches('section[role="group"] > input:is(#search,.another)'));
   assert.equal(field.closest('section, #search'),field);
@@ -394,6 +458,11 @@ if(ctx.rejectBootstrap){
   assert.equal(await page.hideGroup(),true,'CSS-hidden ancestor in afterNextRender');
   await flush();
   assert.equal(all('entry').length,0);
+  field.select();
+  await app.frameApplied();
+  assert.equal(selections,2);
+  assert.equal(owners,0);
+  console.log('PASS input selection, registration cleanup and hidden field');
   assert.equal(doc.activeElement,null);
   assert.equal(page.hasDay(),true);
   page.hidden.set(false);

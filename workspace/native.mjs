@@ -161,7 +161,10 @@ export async function buildNative({graphInput, report, options, values, output, 
   const preamble = platform.zone ? disabledPatches.map(name =>
     'globalThis.__Zone_disable_' + name + '=true;\n').join('') : ''
   const policy = dropPolicy ? readFileSync(join(root,'workspace/gtk-drop-policy.mjs'),'utf8') + '\n' : ''
-  const js = policy + 'const nativeHost=process.getBuiltinModule("nona:gui");\nconst nativeOptions=' +
+  const selectSites = report.selectSites
+  let selection = selectSites.length ? readFileSync(join(root,'workspace/gtk-select.mjs'),'utf8') + '\n' : ''
+  if (policy && selection) selection = selection.replace("import {define} from 'nona:ffi'",'')
+  const js = policy + selection + 'const nativeHost=process.getBuiltinModule("nona:gui");\nconst nativeOptions=' +
     JSON.stringify(window) + ';\n' + preamble + code
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   report.nativeLink = 'linked'
@@ -169,7 +172,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     entry: report.entry, window, application, dependencies, builtins, timerCalls: report.timerCalls, viewportSites,
     preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites, styleSites,
     ...(dropPolicy ? {dropPolicy, dropSites} : {}),
-    hostValueSites, navigatorSites,
+    hostValueSites, navigatorSites, selectSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')
@@ -177,8 +180,9 @@ export async function buildNative({graphInput, report, options, values, output, 
     report.elfBuild = 'building'
     const target = join(output, 'out', major)
     mkdirSync(target, {recursive: true})
-    copyFileSync(join(output, 'application.js'), join(target, dropPolicy ? 'probe.mjs' : 'probe.js'))
-    execFileSync('bash', [join(root, 'ci/build-elf.sh'), major, ...(dropPolicy ? ['module'] : [])],
+    const esm = !!(policy || selection)
+    copyFileSync(join(output, 'application.js'), join(target, esm ? 'probe.mjs' : 'probe.js'))
+    execFileSync('bash', [join(root, 'ci/build-elf.sh'), major, ...(esm ? ['module'] : [])],
       {cwd: output, stdio: 'inherit'})
     const binary = join(output, 'application')
     copyFileSync(join(target, 'probe'), binary)

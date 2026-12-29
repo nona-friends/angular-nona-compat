@@ -29,6 +29,7 @@ export interface Gui {
 export type SceneListener = Parameters<NativeElement['on']>[1];
 export interface ScenePresentation {
   dropPolicy?: {attach():void; refresh():void; dispose():void};
+  selectText?(index: number, count: number): void;
   // Return true if the presentation needs a frame independently of Angular.
   resize?(width: number, height: number): boolean | void;
   scroll?(x: number, y: number): void;
@@ -302,6 +303,7 @@ export class Scene {
   private scrollY = 0;
   private opened = false;
   private focusOnMount: TreeNode | null = null;
+  private readonly entryOrder: TreeNode[] = [];
   private closed = false;
   private readonly shortcuts = new Set<() => void>();
   readonly window: NativeWindow;
@@ -612,6 +614,9 @@ export class Scene {
       node.focusPending = false;
       this.focusOnMount = node;
     }
+    // Nona 0.38 serializes leaf controls in layout order. Include disabled
+    // and clipped entries. Map insertion order goes stale after tracked moves.
+    if (kind === 'entry' && this.presentation?.selectText) this.entryOrder.push(node);
     seen.add(node);
     return entry.widget;
   }
@@ -658,7 +663,22 @@ export class Scene {
     }
     if (focus && focus.target.isConnected && this.live.has(focus.target) && !focus.target.disabled) {
       const node = focus.target;
-      if (node.focusNative) node.focusNative(focus.preventScroll);
+      if (focus.select) {
+        const entry = this.live.get(node)!;
+        if (!entry.props.enabled || node.hiddenInTree) return;
+        if (entry.kind !== 'entry' || !node.focusNative || !this.presentation?.selectText) {
+          throw Error('Native input selection unavailable for ' + node.name);
+        }
+        // Nona delivers focus via its event queue. GTK has to verify the
+        // actual field synchronously, even when focus() appeared to succeed.
+        const index = this.entryOrder.indexOf(node);
+        if (index < 0) return;
+        node.focusNative(false);
+        if (!this.closed && node.isConnected && this.live.get(node) === entry &&
+            !doc.pendingFocus && !node.disabled && !node.hiddenInTree && this.entryOrder[index] === node) {
+          this.presentation.selectText(index,this.entryOrder.length);
+        }
+      } else if (node.focusNative) node.focusNative(focus.preventScroll);
       else if (node.hasTabIndex && this.scroller?.focus) {
         if (!focus.preventScroll) this.reveal(this.live.get(node)!.widget);
         this.scroller.focus();
@@ -683,6 +703,7 @@ export class Scene {
   }
   private commitFrame() {
     this.controlsChanged = false;
+    this.entryOrder.length = 0;
     this.focusOnMount = null;
     this.renderer.flushDestroyed();
     this.detachMoves();
@@ -749,6 +770,7 @@ export class Scene {
     this.closed = true;
     this.stopScroll?.();
     this.stopScroll = undefined;
+    this.entryOrder.length = 0;
     this.focusOnMount = null;
     for (const off of Array.from(this.shortcuts)) off();
     for (const [node, record] of this.live) {

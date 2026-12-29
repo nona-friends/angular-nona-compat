@@ -318,6 +318,24 @@ snapshot with indexed reads, `length`, `item(index)` and iteration. A saved
 snapshot retains the original handles across a tracked move or removal.
 This provides no browser globals, DOM constructors or live collections.
 
+Use `document.querySelector<HTMLInputElement>("section input")?.select()`
+or call `select()` on a field reference. The renderer queues focus and
+selection until the next frame so that the latest bound value has reached
+the widget. A later focus request supersedes an earlier selection. Detached,
+hidden and disabled fields cannot take focus. Supported single-line inputs
+are text (including omitted type), search, URL and telephone. Passwords,
+multiline controls, selection offsets, document selection and clipboard
+access are outside this operation.
+
+The linker lists possible zero-argument `.select()` calls in `selectSites`.
+This is a syntactic inventory. A method on an unrelated object retains
+its implementation. Bundles with candidates include a Linux GTK 4 FFI
+binding that selects the focused text field without reading its contents.
+Nona 0.38 orders ordinary GTK entries in layout order. The binding compares
+the number of entries and the focused entry's position against the current
+frame. A mismatch cancels selection. Check this ordering again when changing
+the native SDK.
+
 In application code, the linker recognizes direct `instanceof` tests against
 unbound `Node`, `Element`, `HTMLElement` and the HTML constructors for inputs,
 buttons, forms, labels, selects, text areas, anchors, spans and divs. These

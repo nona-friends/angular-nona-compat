@@ -91,7 +91,7 @@ test('free constructor guards preserve evaluation order and local bindings', () 
     'x instanceof HTMLVideoElement', 'use(document.querySelector("input").closest)',
     'document.querySelector("input")?.closest("form")?.innerHTML',
     'document.querySelectorAll("input")[0].closest("form").innerHTML = "x"',
-    'document.getElementById("x").closest("div").closest("form").select()']) {
+    'document.getElementById("x").closest("div").closest("form").select(1)']) {
     assert.equal(link(code).code,code)
     assert.ok(link(code).globals.some(site => !site.adapter),code)
   }
@@ -288,6 +288,8 @@ test('workspace selectors are direct calls with a single argument and supported 
   for (const source of [
     'const el=document.querySelector(name); if (el) el.focus()',
     'document.querySelector("main")?.focus()',
+    'document.querySelector("section input")?.select()',
+    'document.querySelectorAll("input")[0]?.select()', 'document.querySelectorAll("input").item(0)?.select()',
     'document.querySelector(".row")?.scrollIntoView({block:"end"})',
     'const width=document.querySelector(".row").offsetWidth',
     'const height=document.querySelector(".row")?.offsetHeight',
@@ -307,12 +309,13 @@ test('workspace selectors are direct calls with a single argument and supported 
   for (const source of [
     'const query=document.querySelector', 'document.querySelector(...args)', 'document.querySelectorAll()',
     'document.querySelector("x", null)', 'document.querySelector?.("x")','document?.querySelector("x")',
-    'document["querySelector"]("input")', 'document.querySelector("input")?.select()',
+    'document["querySelector"]("input")', 'document.querySelector("input")?.select(false)',
     'document.querySelector("x").offsetHeight = 10','document.querySelector("x").offsetWidth++',
     'document.querySelectorAll("x").length = 1','document.querySelectorAll("x")[0] = other',
     'document.querySelectorAll("x")[member]', 'document.querySelectorAll("x").item',
     'document.querySelectorAll("x").item()', 'document.querySelector("x").focus = fn',
-    'document.querySelectorAll("x")[0]?.select()', 'document.querySelectorAll("x").item(0)?.select()',
+    'document.querySelectorAll("x")[0]?.select', 'document.querySelectorAll("x").item(0)?.select(1)',
+    'document.querySelector("x").select = f', 'document.querySelector("x")["select"]()',
     'document.querySelectorAll("x").item(0).innerHTML', 'document.querySelector("x")()',
     'document.querySelectorAll("x")[0]?.scrollIntoView({behavior:"smooth"})',
     'document.querySelector("x").innerHTML', 'document.querySelectorAll("x").focus()',
@@ -325,6 +328,15 @@ test('workspace selectors are direct calls with a single argument and supported 
   assert.equal(link('function read(document){return document.querySelectorAll(q)}').globals.length,0)
 })
 
+test('selection calls remain receiver-bound and never turn reads into calls', () => {
+  const source = 'const el = field.nativeElement; el?.focus(); el?.select()'
+  const out = link(source)
+  assert.equal(out.code,source)
+  assert.deepEqual(out.globals,[])
+  assert.deepEqual(out.selectSites.map(s=>s.key),['select'])
+  assert.deepEqual(link('const save = el.select; el.select(1); select();').selectSites,[])
+})
+
 test('TypeScript ES2016 optional chains preserve the receiver and blocked operations', () => {
   const ts = createRequire(join(tools,'package.json'))('typescript')
   const emit = source => ts.transpileModule(source,{
@@ -335,23 +347,25 @@ test('TypeScript ES2016 optional chains preserve the receiver and blocked operat
     'document.querySelectorAll("input")?.item(0)',
     'document.querySelector("input")?.closest("form")',
     'document.querySelectorAll("input")[0].closest("div")?.closest("form")']) {
-    const input = emit(value+'?.select()')
+    const input = emit(value+'?.select(1)')
     assert.ok(!input.includes('?.'))
     const out = link(input)
     assert.equal(out.code,input)
     assert.match(out.globals[0].reason,/operation select/)
-    for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.offsetHeight', '?.scrollIntoView({block:"nearest"})',
+    for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.select()', '?.select?.()', '.select?.()',
+      '?.offsetHeight', '?.scrollIntoView({block:"nearest"})',
       '?.scrollIntoView?.({block:"nearest"})', '.scrollIntoView?.({block:"nearest"})']) {
       const good = link(emit(value + suffix))
       assert.equal(good.globals[0].adapter,'lookup',good.code)
       assert.equal(link(good.code).globals.length,0)
       if (suffix.includes('scrollIntoView')) assert.deepEqual(good.scrollSites.map(s=>s.block),['nearest'])
+      if (suffix.includes('select')) assert.deepEqual(good.selectSites.map(s=>s.key),['select'])
     }
     for (const op of ['?.','.']) {
       const bad = link(emit(value+op+'scrollIntoView?.({behavior:"smooth"})'))
       assert.equal(bad.globals[0].adapter,undefined)
       assert.match(bad.globals[0].reason,/scrollIntoView/)
-      assert.match(link(emit(value+op+'select?.()')).globals[0].reason,/operation select/)
+      assert.match(link(emit(value+op+'select?.(1)')).globals[0].reason,/operation select/)
     }
   }
   const helper = emit('function reveal(row: HTMLElement) { row.scrollIntoView?.({block:"center"}) }')
