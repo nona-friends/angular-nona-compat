@@ -21,6 +21,29 @@ test('id lookup and focus are limited to direct reads from the active logical tr
   assert.equal(link('function local(document){return document.getElementById(id)}').globals.length,0)
 })
 
+test('ES2016 lookup receivers keep unsupported operations visible before native linking', () => {
+  const ts = createRequire(join(tools,'package.json'))('typescript')
+  const emit = suffix => ts.transpileModule('document.getElementById(id)' + suffix,{
+    compilerOptions:{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.ES2020},
+  }).outputText
+  for (const suffix of ['?.scrollIntoView({block:"nearest"})','?.scrollIntoView?.({block:"nearest"})',
+    '.scrollIntoView?.({block:"nearest"})','?.scrollIntoView?.({behavior:"smooth"})',
+    '?.select()', '?.select?.()', '?.[key]()', '?.focus', '?.()']) {
+    const input = emit(suffix)
+    assert.ok(!input.includes('?.'))
+    const out = link(input)
+    assert.equal(out.globals.length,1)
+    assert.equal(out.globals[0].adapter,undefined,input)
+    assert.match(out.globals[0].reason,/unsupported getElementById result operation/)
+    assert.equal(out.code,input)
+  }
+  for (const suffix of ['', '?.focus()', '?.focus?.()', '.focus?.()']) {
+    const out = link(emit(suffix))
+    assert.equal(out.globals[0].adapter,'lookup',out.code)
+    assert.equal(link(out.code).globals.length,0)
+  }
+})
+
 test('only notifications for structural changes can be linked without mutation records', () => {
   const source = 'const o = new MutationObserver(() => { if (document.getElementById("row")) o.disconnect() });' +
     'o.observe(document.body,{subtree:true,childList:true});'
