@@ -17,7 +17,10 @@ git -C out/desktop-tools/client checkout --detach 6fdd01bf2bdcee11012e77942ebdff
 node ci/unchanged/desktop.mjs prepare
 (cd out/desktop-tools && npm ci --ignore-scripts --no-audit --no-fund)
 node ci/unchanged/inspect.test.mjs
+node ci/unchanged/timers.test.mjs
+node ci/unchanged/preload.test.mjs
 node ci/unchanged/styles.test.mjs
+node ci/unchanged/zone.test.mjs
 node ci/unchanged/desktop.mjs compile
 ```
 
@@ -37,8 +40,18 @@ installing the original type declaration. It checks the checkout fingerprint
 again after the command and verifies the emitted Angular definitions.
 
 ```sh
-./node_modules/.bin/angular-nona-inspect client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json --style-plan ../../ci/unchanged/desktop-styles.json
+./node_modules/.bin/angular-nona-inspect client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json --style-plan ../../ci/unchanged/desktop-styles.json --preload-plan ../../ci/unchanged/desktop-preload.json
 ```
+
+The [preload plan](desktop-preload.json) pins the original exposure, object
+exports, platform module and build flag function. The driver checks the
+webpack configuration digest and selects the production build string
+which that configuration passes to DefinePlugin. It verifies all six
+`ipc.platform.isDev` reads in emitted modules using the installed linker
+in memory. The source entry retains its production-mode branch and its
+two document listeners. They still block native linking. A separate
+synthetic application exercises a different exposure and build flag,
+including execution without Electron, a preload or a global bridge.
 
 Only three JSON files are uploaded. receipt.json records input and output
 fingerprints, package integrity, compiler versions and exit status.

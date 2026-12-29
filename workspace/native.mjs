@@ -59,6 +59,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
       i.module === dep.module && i.specifier === dep.specifier)))
   const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
+  const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
@@ -81,7 +82,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const styles = prepared.sheets
   const platform = buildBridge(output, ngc, major, styles)
   platform.entryCode = prepared.linked
-  platform.hostModules = new Set([...report.timerCalls,...viewportSites].map(site => site.module))
+  platform.hostModules = new Set([...report.timerCalls,...viewportSites,...preloadSites].map(site => site.module))
   const versions = {...report.versions}
   if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
     versions['zone.js'] = zoneRuntime(graphInput, platform)
@@ -99,6 +100,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls, viewportSites,
+    preload:report.preload, preloadSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')

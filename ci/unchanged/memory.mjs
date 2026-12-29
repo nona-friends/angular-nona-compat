@@ -67,6 +67,8 @@ runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application
 await until(()=>ctx.rejectBootstrap ? ctx.rejected : !!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
+assert.equal('shell' in ctx,false);
+assert.equal('ipc' in ctx,false);
 if(['module','styles'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);

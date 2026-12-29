@@ -57,7 +57,7 @@ export function globalUses(babel, code, module) {
 
 const timer = /^(?:set|clear)(?:Timeout|Interval)$/
 
-function dimensionRead(t, path) {
+function propertyRead(t, path) {
   const {node,parent} = path
   if (!path.isReferenced() || t.isUpdateExpression(parent) ||
       t.isUnaryExpression(parent, {operator:'delete'})) return false
@@ -69,24 +69,28 @@ function dimensionRead(t, path) {
 
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
-export function hostReferences(babel, code, module, imports) {
+export function hostReferences(babel, code, module, imports, preload) {
   const found = []
   const timerCalls = []
   const edits = []
   const result = {globals:found, timerCalls, code}
-  if (!/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+  if (!(preload && code.includes(preload.root)) &&
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
   const t = babel.types
   const aliases = new Map()
   babel.traverse(ast, {
     ReferencedIdentifier(path) {
       const name = path.node.name
-      if (!(hostName.test(name) || timer.test(name) || name === 'globalThis') || path.scope.getBinding(name)) return
+      const exposed = name === preload?.root
+      if (!(exposed || hostName.test(name) || timer.test(name) || name === 'globalThis') || path.scope.getBinding(name)) return
       let key = name
+      let plain = true
       let cursor = path
       while ((t.isMemberExpression(cursor.parent) || t.isOptionalMemberExpression(cursor.parent))
         && cursor.parent.object === cursor.node) {
         key += cursor.parent.computed ? '[computed]' : '.' + cursor.parent.property.name
+        if (cursor.parent.computed || !t.isMemberExpression(cursor.parent)) plain = false
         cursor = cursor.parentPath
       }
       const {line, column} = path.node.loc.start
@@ -102,7 +106,7 @@ export function hostReferences(babel, code, module, imports) {
       if (name === 'window' && direct) {
         const parent = cursor.parent
         const dimension = method === 'innerWidth' || method === 'innerHeight'
-        if (dimension && dimensionRead(t, cursor)) {
+        if (dimension && propertyRead(t, cursor)) {
           site.adapter = 'viewport'
         }
         if (call && (method === 'addEventListener' || method === 'removeEventListener') &&
@@ -110,7 +114,10 @@ export function hostReferences(babel, code, module, imports) {
           site.adapter = 'viewport'
         }
       }
-      if (site.adapter && imports) {
+      if (exposed && plain && Object.hasOwn(preload.fields,key) && propertyRead(t,cursor)) {
+        site.adapter = 'preload'
+        if (imports) edits.push([cursor.node.start, cursor.node.end, '(' + preload.fields[key].value + ')'])
+      } else if (site.adapter && imports) {
         const exported = site.adapter === 'timer' ? 'timers' : 'viewport'
         if (!aliases.has(exported)) {
           const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
@@ -118,7 +125,7 @@ export function hostReferences(babel, code, module, imports) {
         }
         edits.push([cursor.node.start, cursor.node.end, aliases.get(exported) + '.' + method])
       }
-      if (hostName.test(name)) found.push(site)
+      if (hostName.test(name) || exposed) found.push(site)
       if (!site.adapter && timer.test(name)) found.push(site)
       if (!site.adapter && name === 'globalThis') {
         const access = path.parent
@@ -128,7 +135,8 @@ export function hostReferences(babel, code, module, imports) {
           found.push(site)
         } else {
           const first = access.computed ? access.property.value : access.property.name
-          if (first === undefined || first === 'globalThis' || timer.test(first) || hostName.test(first)) found.push(site)
+          if (first === undefined || first === 'globalThis' || first === preload?.root ||
+              timer.test(first) || hostName.test(first)) found.push(site)
         }
       }
     },
@@ -148,7 +156,7 @@ export function hostReferences(babel, code, module, imports) {
   return result
 }
 
-export async function inspectGraph({require, tools, aot, source, emitted, options}, platform) {
+export async function inspectGraph({require, tools, aot, source, emitted, options, preload}, platform) {
   const {build} = require('esbuild')
   const babel = require('@babel/core')
   const linker = (await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)).default
@@ -202,7 +210,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
             const linked = hostReferences(babel, code, display(path), {
               timers:slash(join(platform.directory,'workspace/timers.js')),
               viewport:slash(join(platform.directory,'workspace/viewport.js')),
-            })
+            }, preload)
             if (linked.globals.some(site => !site.adapter)) throw Error('Unresolved host access in ' + display(path))
             return {contents:linked.code, loader:'js', resolveDir:dirname(path)}
           }
@@ -248,7 +256,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   const timerCalls = []
   for (const file of application) {
     if (!/\.[cm]?js$/.test(file)) continue
-    const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file))
+    const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file), undefined, preload)
     globals.push(...refs.globals)
     timerCalls.push(...refs.timerCalls)
   }
