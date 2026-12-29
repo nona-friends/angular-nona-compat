@@ -557,14 +557,14 @@ if(ctx.rejectBootstrap){
   assert.equal(page.macStore,false);
   assert.equal(page.portable,false);
   const labels=['Device 8 / Linux 8','Mac App Store false / Windows portable false'];
-  assert.deepEqual(captions(),[...labels,'Pending']);
+  assert.deepEqual(captions(),[...labels,'Pending','Release Unknown']);
   const check=button('Check description');
   await emit(check,'activate');
   await until(()=>captions().includes('runInBackgroundDesc'));
-  assert.deepEqual(captions(),[...labels,'runInBackgroundDesc']);
+  assert.deepEqual(captions(),[...labels,'runInBackgroundDesc','Release 2026.12.0']);
   assert.equal(button('Check description'),check);
   assert.equal('ipc' in ctx,false);
-  console.log('PASS Linux device, startup visibility, package flags and original description key');
+  console.log('PASS Linux device, startup visibility, package flags, description and release',page.version());
   if(process.argv.includes('--destroy')) app.app.destroy();
   app.close();
   assert.equal(check.events.size,0);

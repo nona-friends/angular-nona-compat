@@ -59,6 +59,7 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
       'declare const ipc: {platform: {',
       '  isDev: boolean; isWindowsStore: boolean; isWindowsPortable: boolean; isMacAppStore: boolean;',
       '  deviceType: import("@bitwarden/common/enums").DeviceType;',
+      '  versions: { app(): Promise<string> };',
       '}};',
     ].join('\n'),
     'src/main.ts': [
@@ -74,7 +75,12 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
       '  portable = ipc.platform.isWindowsPortable;',
       '  show = showOpenAtLogin();',
       '  description = signal("Pending");',
-      '  check() { this.description.set(runInBackgroundDescriptionKey(ipc.platform.deviceType)); }',
+      '  version = signal("Unknown");',
+      '  async check() {',
+      '    const value = await ipc.platform.versions.app();',
+      '    this.version.set(value);',
+      '    this.description.set(runInBackgroundDescriptionKey(ipc.platform.deviceType));',
+      '  }',
       '  ngOnDestroy() { console.log("PASS target destroyed"); }',
       '}',
       'void bootstrapApplication(Page);',
@@ -84,13 +90,15 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
       '<p>Mac App Store {{macStore}} / Windows portable {{portable}}</p>',
       '@if (show) { <button (click)="check()">Check description</button> }',
       '<p>{{description()}}</p>',
+      '<p>Release {{version()}}</p>',
     ].join('\n'),
   }
   const dir = mkdtempSync(join(tools,'target-test-'))
   const output = elf ? join(tools,'target-native') : dir + '-build'
+  const baseline = mkdtempSync(join(tools,'plain-ngc-'))
   try {
     for (const [name,hash] of Object.entries(pinned)) {
-      assert.match(name,/^(?:[\w-]+\/)+[\w.-]+\.ts$/)
+      assert.match(name,/^(?:[\w-]+\/)+(?:[\w.-]+\.ts|package\.json)$/)
       const data = readFileSync(join(client,name))
       assert.equal(sha(data),hash,name)
       mkdirSync(dirname(join(dir,name)),{recursive:true})
@@ -101,12 +109,26 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
       writeFileSync(join(dir,name),typeof data === 'string' ? data : JSON.stringify(data),{flag:'wx'})
     }
     const before = snapshot(dir)
+    const compiler = require.resolve('@angular/compiler-cli/package.json')
+    const ngc = resolve(dirname(compiler),JSON.parse(readFileSync(compiler,'utf8')).bin.ngc)
+    const plain = spawnSync(process.execPath,[ngc,'-p','tsconfig.json','--rootDir',dir,'--outDir',baseline],
+      {cwd:dir,encoding:'utf8',timeout:75000})
+    assert.deepEqual(snapshot(dir),before)
+    assert.ifError(plain.error)
+    assert.equal(plain.status,0,plain.stderr.slice(-2400))
     const build = spawnSync(process.execPath,[cli,dir,basename(output),'--preload-plan',plan,...elf ? ['--elf'] : []],
       {cwd:tools,encoding:'utf8',timeout:elf ? 1000000 : 75000})
     assert.deepEqual(snapshot(dir),before)
     assert.ifError(build.error)
     assert.equal(build.status,0,build.stderr.slice(-2400))
     const proof = JSON.parse(readFileSync(join(output,'native.json'),'utf8'))
+    const originalAot = snapshot(baseline)
+    assert.deepEqual(snapshot(join(output,'aot')),originalAot)
+    const request = proof.preload.fields['ipc.platform.versions.app']
+    assert.equal(request.kind,'appVersion')
+    assert.equal(request.value,'2026.12.0')
+    assert.equal(request.channel,'appVersion')
+    assert.match(readFileSync(join(output,'aot/src/main.js'),'utf8'),/ipc\.platform\.versions\.app\(\)/)
     assert.equal(proof.input.count,Object.keys(fixture).length + Object.keys(pinned).length)
     const emitted = file.slice(0,-3) + '.js'
     const modules = [file,clientType,...enums].map(name => name.slice(0,-3) + '.js')
@@ -121,10 +143,10 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
     }
     const sites = proof.preloadSites
     const reads = name => sites.filter(site => site.module === name).map(site => site.key).sort()
-    assert.equal(sites.length,6)
+    assert.equal(sites.length,7)
     assert.deepEqual(reads(emitted),['ipc.platform.isDev','ipc.platform.isWindowsStore'])
     assert.deepEqual(reads('src/main.js'),['ipc.platform.deviceType','ipc.platform.deviceType',
-      'ipc.platform.isMacAppStore','ipc.platform.isWindowsPortable'])
+      'ipc.platform.isMacAppStore','ipc.platform.isWindowsPortable','ipc.platform.versions.app'])
     assert.equal(sha(readFileSync(join(output,'application.js'))),proof.jsSha256)
     if (elf) assert.equal(sha(readFileSync(join(output,'application'))),proof.elf.sha256)
     const exits = []
@@ -138,12 +160,13 @@ test('Linux target flags and the original Desktop startup settings helpers', () 
     }
     assert.deepEqual(snapshot(dir),before)
     const evidence = {file,blob,angular:proof.versions['@angular/core'],js:proof.jsSha256,
-      elf:proof.elf,memoryExits:exits,sites}
+      elf:proof.elf,memoryExits:exits,sites,request,originalAot}
     if (elf || keep) {
       writeFileSync(join(output,'target-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
       console.log('Target ' + basename(output))
     }
   } finally {
+    rmSync(baseline,{recursive:true,force:true})
     rmSync(dir,{recursive:true,force:true})
     if (!elf && !keep) rmSync(output,{recursive:true,force:true})
     for (const [name,hash] of Object.entries(pinned)) assert.equal(sha(readFileSync(join(client,name))),hash,name)

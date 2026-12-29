@@ -464,7 +464,12 @@ uploaded. Full CDK virtualization and the Desktop vault screen remain untested.
 The [external plan](desktop-preload.json) pins the preload chain, local
 platform checks and TypeScript enum sources. It specifies a Linux x86-64
 target and a production build. The inspector must link only approved
-field reads. The original renderer still contains unsupported IPC calls.
+field reads and the reviewed application version request. The original
+renderer still contains unsupported IPC calls, including process reload.
+The version check follows the [renderer request](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/platform/services/electron-platform-utils.service.ts#L81)
+through the preload and the main service handler. The packaged manifest
+is `apps/desktop/src/package.json`. The full Desktop job checks its
+webpack copy rule, service construction and emitted call site.
 The Linux target does not determine the packaging environment or any
 value selected through a runtime environment variable.
 
@@ -485,7 +490,11 @@ The isolated fixture compiles the unmodified
 and their enum imports. A declaration file provides only the types of
 the selected fields. The external linker supplies the verified values.
 The window checks visibility, package flags and the Linux device value,
-then a button invokes the original description helper. The test never
+then a button requests the packaged version and invokes the original
+description helper. The fixture compares ordinary ngc output byte for
+byte with the pre-link AOT output and checks that the request survives
+in those files. Both the in-memory and GTK checks wait for the version
+and description to appear after the click. The test never
 attempts to change OS startup settings. Only reports and logs are uploaded.
 It provides no evidence of a running Desktop settings screen.
 
