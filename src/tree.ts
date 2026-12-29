@@ -246,6 +246,15 @@ export class TreeNode extends NativeEventTarget {
   focusPreventScroll = false;
   // Outlives a GTK widget when a template is hidden or detached.
   nativeInputKind: string | null = null;
+  select() {
+    if (this.name !== 'input' || !['','text','search','url','tel'].includes(fieldType(this))) {
+      return unsupported('select() requires a single-line text or search input');
+    }
+    if (!this.ownerDocument || !this.isConnected || this.hiddenInTree || this.disabled) return;
+    // Wait for the native input and its current value, even during insertion.
+    this.ownerDocument.pendingFocus = {target:this, preventScroll:false, select:true};
+    this.ownerDocument.invalidate?.();
+  }
   focus(options?: {preventScroll?: boolean; focusVisible?: boolean}) {
     if (this.hiddenInTree || this.disabled) return;
     const preventScroll = !!options?.preventScroll;
@@ -349,7 +358,7 @@ export class NativeDocument extends NativeEventTarget {
   bounds?: (node:TreeNode) => {width:number; height:number} | null | undefined;
   isHidden?: (node:TreeNode) => boolean;
   pendingScroll?: {target:TreeNode; block:BlockAlignment};
-  pendingFocus?: {target:TreeNode; preventScroll:boolean};
+  pendingFocus?: {target:TreeNode; preventScroll:boolean; select?:boolean};
   readonly defaultView = Object.assign(new NativeEventTarget(), {
     navigator: {userAgent: 'Nona GTK Desktop', platform: 'Linux', maxTouchPoints: 0},
     HTMLElement: TreeNode,

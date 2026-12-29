@@ -250,7 +250,7 @@ function optionalMethod(t, node) {
   const inner = optionalGuard(t,guard.value)
   const member = inner ? guard.value.alternate : guard.value
   if (!t.isMemberExpression(member) || member.computed ||
-      !['focus','scrollIntoView'].includes(member.property.name)) return
+      !['focus','scrollIntoView','select'].includes(member.property.name)) return
   const receiver = t.isAssignmentExpression(member.object,{operator:'='}) ? member.object.left : member.object
   if (inner) {
     let base = member.object
@@ -298,6 +298,8 @@ function lookupProblem(t, result, method, nativeCalls) {
   const property = operation(access)
   const checked = nativeCalls.get(access.node)
   if (property === 'focus' && (invocation(access) || checked?.key === 'focus')) return
+  if (property === 'select' && (checked?.key === 'select' ||
+      (invocation(access) && !access.parent.arguments.length))) return
   if (property === 'matches' && invocation(access) &&
       access.parent.arguments.length === 1 && !t.isSpreadElement(access.parent.arguments[0])) return
   if ((property === 'offsetHeight' || property === 'offsetWidth') && propertyRead(t,access)) return
@@ -504,10 +506,11 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
   const found = []
   const timerCalls = []
   const scrollSites = []
+  const selectSites = []
   const edits = []
-  const result = {globals:found, timerCalls, scrollSites, code}
+  const result = {globals:found, timerCalls, scrollSites, selectSites, code}
   if (!(preload && code.includes(preload.root)) &&
-      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|getComputedStyle|Node|Element|HTML\w*Element|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|getComputedStyle|Node|Element|HTML\w*Element|customElements|globalThis|scrollIntoView|select|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous',
     parserOpts:{tokens:!!imports && code.includes('instanceof')}})
   const t = babel.types
@@ -519,6 +522,16 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
   const focusSites = new WeakSet()
   const nativeCalls = new WeakMap()
   const writes = new WeakSet()
+  // A template reference can reach an input without a global document
+  // lookup. Leave the receiver intact and check the node at dispatch time.
+  function noteSelect(member,args) {
+    if (args.length) return
+    // Downlevel optional chains can start at an unmapped temporary.
+    const {line,column} = member.property.loc.start
+    const site = {module,line,column:column + 1,key:'select'}
+    selectSites.push(site)
+    nativeCalls.set(member,site)
+  }
   function noteScroll(node,member,args) {
     const {line,column} = node.loc.start
     const site = {module, line, column:column + 1, key:'scrollIntoView', block:scrollBlock(t,args)}
@@ -582,6 +595,7 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
       const call = optionalMethod(t,node)
       if (!call) return
       if (call.member.property.name === 'focus') nativeCalls.set(call.member,{key:'focus'})
+      else if (call.member.property.name === 'select') noteSelect(call.member,call.args)
       else noteScroll(node,call.member,call.args)
     },
     LogicalExpression(path) {
@@ -595,8 +609,9 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
       // the call independently of any global lookup, without rewriting it.
       const member = node.callee
       if (!(t.isMemberExpression(member) || t.isOptionalMemberExpression(member)) ||
-          member.computed || !t.isIdentifier(member.property,{name:'scrollIntoView'})) return
-      noteScroll(node,member,node.arguments)
+          member.computed) return
+      if (t.isIdentifier(member.property,{name:'scrollIntoView'})) noteScroll(node,member,node.arguments)
+      if (t.isIdentifier(member.property,{name:'select'})) noteSelect(member,node.arguments)
     },
     ReferencedIdentifier(path) {
       const name = path.node.name
@@ -931,6 +946,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   const globals = []
   const timerCalls = []
   const scrollSites = []
+  const selectSites = []
   for (const file of application) {
     if (!/\.[cm]?js$/.test(file)) continue
     const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file), undefined, preload,
@@ -938,8 +954,9 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     globals.push(...refs.globals)
     timerCalls.push(...refs.timerCalls)
     scrollSites.push(...refs.scrollSites)
+    selectSites.push(...refs.selectSites)
   }
   return {applicationModules: application.length, dependencies: inputs.length - application.length,
     partialLibraries: partialLibraries.sort((a, b) => a.module.localeCompare(b.module)),
-    externalImports, globals, timerCalls, scrollSites, jsWarnings: result.warnings.length}
+    externalImports, globals, timerCalls, scrollSites, selectSites, jsWarnings: result.warnings.length}
 }

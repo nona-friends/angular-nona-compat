@@ -269,8 +269,9 @@ if (stage === 'prepare') {
   assert.ok(treeSites.some(s => s.key === 'document.activeElement'))
   const vault = 'apps/desktop/src/vault/app/vault-v3/vault.component.js'
   assert.ok(treeSites.some(site => site.module === vault && site.key === 'document.querySelectorAll'))
-  assert.ok(graph.globals.some(site => site.module === vault && site.key === 'document.querySelector' &&
-    !site.adapter && site.reason?.endsWith('operation select')))
+  assert.ok(treeSites.some(site => site.module === vault && site.key === 'document.querySelector'))
+  assert.ok(graph.selectSites.some(site => site.module === vault && site.key === 'select'))
+  assert.ok(graph.selectSites.some(site => site.module === 'libs/components/src/search/search.component.js'))
   assert.equal(treeSites.filter(site => site.key === 'document.querySelector' &&
     site.module === 'libs/components/src/a11y/router-focus-manager.service.js').length,2)
   // Check the real transformation on the original emitted modules in memory.
@@ -388,7 +389,8 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-      viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, optInDrops, treeSites, mediaSites, styleSites,
+      viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, optInDrops, treeSites,
+      selectSites:graph.selectSites, mediaSites, styleSites,
       hostValueSites, navigatorSites,
     scrollSites:graph.scrollSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,

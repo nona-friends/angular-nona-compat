@@ -126,6 +126,8 @@ async function bootstrap<T>(start: () => Promise<T>): Promise<T> {
   }
 }
 
+declare const nativeSelectText: (index:number, count:number) => void;
+
 async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: NativePlatform['start']) {
   const selector = (root as any).ɵcmp?.selectors?.[0]?.[0];
   if (!selector) throw Error('Expected an AOT component with an element selector');
@@ -143,6 +145,7 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
     },
     presentation: {
       ...createPresentation(css), scroll, dropPolicy,
+      selectText: typeof nativeSelectText === 'undefined' ? undefined : nativeSelectText,
       resize(width, height) {
         const changed = css.setViewport(width, height);
         dispatchResize(width, height);
