@@ -56,6 +56,15 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       'class Page { count = 0; active = NgZone.isInAngularZone();',
       '  private timer = window.setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
       '  private pending?: number;',
+      '  presses = 0; releases = 0; local = 0; global = 0; escapes = 0;',
+      '  point = "";',
+      '  scene = "";',
+      '  textPress(e: MouseEvent){',
+      '    this.scene = [e.button,e.buttons,e.clientX,e.clientY,(e.target as Node).nodeType,e.target===e.currentTarget].join(",");',
+      '    e.stopPropagation();',
+      '  }',
+      '  mouse(e: MouseEvent) { this.local++; this.point = [e.button,e.buttons,e.clientX,e.clientY,e.shiftKey,e.ctrlKey].join(","); }',
+      '  @HostListener("window:mousedown") press(){ NgZone.assertInAngularZone(); this.global++ }',
       '  width = window.innerWidth; height = window.innerHeight; direct = 0; angular = 0; once = 0;',
       '  private sized = (event: Event) => {',
       '    NgZone.assertInAngularZone();',
@@ -66,6 +75,25 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '  constructor(){',
       '    if ((globalThis as any).failClose) inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") });',
       '    const aborted = new AbortController();',
+      '    document.addEventListener("mousedown", e => e.preventDefault(), {passive:true});',
+      '    document.addEventListener("mousedown", e => {',
+      '      if (e.defaultPrevented) throw Error("Passive cancellation was honored");',
+      '      e.preventDefault();',
+      '      if (!e.defaultPrevented) throw Error("Cancellation not restored");',
+      '    });',
+      '    window.onmousedown = () => { throw Error("Stale handler") };',
+      '    window.onmousedown = () => { NgZone.assertInAngularZone(); this.presses++ };',
+      '    window.onmouseup = function finish(this: GlobalEventHandlers, e: MouseEvent){',
+      '      if (this.onmouseup !== finish || !Object.is(e.currentTarget, this)) throw Error("Wrong handler target");',
+      '      if ((globalThis as any).finished) throw Error("Handler survived removal");',
+      '      (globalThis as any).finished = true;',
+      '      this.onmouseup = null;',
+      '    };',
+      '    const release = () => { NgZone.assertInAngularZone(); this.releases++ };',
+      '    window.addEventListener("mouseup", release); window.addEventListener("mouseup", release);',
+      '    document.addEventListener("keyup", event => {',
+      '      NgZone.assertInAngularZone(); if (event.key === "Escape") this.escapes++;',
+      '    });',
       '    window.addEventListener("resize", this.sized); window.addEventListener("resize", this.sized);',
       '    window.addEventListener("resize", () => this.once++, {once:true});',
       '    const removed = () => { throw Error("Removed resize listener") };',
@@ -97,7 +125,9 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '  ngOnDestroy(){ window.clearInterval(this.timer); (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1 } }',
       '@NgModule({declarations:[Page], imports:[BrowserModule], bootstrap:[Page]}) export class AppModule {}',
     ].join('\n'),
-    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>' +
+    'src/page.html': '<button (mousedown)="mouse($event)" (click)="increment()">Count {{ count }}</button>' +
+      '<div (mousedown)="textPress($event)">In zone {{ active }}</div><p>Point {{ point }}</p>' +
+      '<p>Events {{ local }} / {{ presses }} / {{ releases }} / {{ global }} / {{ escapes }}</p>' +
       '<p>Size {{ width }}x{{ height }} / {{ direct }} / {{ angular }} / {{ once }}</p>',
   }
   try {
@@ -121,6 +151,9 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     assert.ok(proof.application.every(name => !/(?:preload|exports|flags|build)\.js$/.test(name)))
     assert.ok(proof.dependencies.every(name => !name.includes('node_modules/electron/')))
     assert.equal(proof.viewportSites.length, 12)
+    assert.deepEqual(proof.eventSites.map(site => site.event),[
+      'mousedown','mousedown','mousedown','mousedown','mouseup','mouseup','mouseup','keyup',
+    ])
     assert.ok(proof.viewportSites.every(site => site.adapter === 'viewport'))
     assert.equal(proof.timerCalls.length, 10)
     assert.equal(graph.globals.filter(site => site.adapter === 'timer').length, 9)

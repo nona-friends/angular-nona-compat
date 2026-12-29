@@ -92,7 +92,7 @@ function componentRenderer(css: StyleEngine, renderer: TreeRenderer, host: TreeN
 export class BrowserModule {}
 
 function bindEvents(renderer: TreeRenderer) {
-  attachViewport(renderer.document.defaultView);
+  attachViewport(renderer.document);
   const listen = renderer.listen.bind(renderer);
   renderer.listen = (target, name, callback) =>
     listen(target, name, captureEvent('Renderer2.' + name, callback));

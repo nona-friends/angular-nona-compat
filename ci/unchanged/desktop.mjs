@@ -128,14 +128,20 @@ if (stage === 'prepare') {
   assert.equal(preloadSites.length,6)
   assert.ok(preloadSites.every(site => site.key === 'ipc.platform.isDev'))
   assert.ok(preloadSites.some(site => site.module === 'apps/desktop/src/app/main.js'))
-  assert.equal(graph.globals.filter(site => !site.adapter && site.module === 'apps/desktop/src/app/main.js' &&
-    site.key === 'document.addEventListener').length,2)
+  const unsupportedDrops = graph.globals.filter(site => !site.adapter && site.module === 'apps/desktop/src/app/main.js' &&
+    site.key === 'document.addEventListener')
+  assert.deepEqual(unsupportedDrops.map(site => site.event),['dragover','drop'])
+  const eventSites = graph.globals.filter(site => site.adapter === 'event')
+  assert.ok(eventSites.some(site => site.module === 'apps/desktop/src/app/app.component.js' &&
+    site.key === 'window.onmousedown' && site.event === 'mousedown'))
+  assert.ok(eventSites.some(site => site.module === 'libs/angular/src/services/modal.service.js' &&
+    site.key === 'document.addEventListener' && site.event === 'keyup'))
   // Check the real transformation on the original emitted modules in memory.
   // The remaining host requirements must stay visible, including the two
   // document subscriptions in the entry. Nothing in the app is executed.
   const babel = createRequire(join(tools,'package.json'))('@babel/core')
   const {hostReferences} = await import(pathToFileURL(join(modules,compat.name,'aot-graph.mjs')))
-  for (const name of new Set(preloadSites.map(site => site.module))) {
+  for (const name of new Set([...preloadSites,...eventSites].map(site => site.module))) {
     const before = read(join(output,name))
     const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
     const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
@@ -208,7 +214,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-    viewport, preloadSites, preload:graph.preload,
+    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}

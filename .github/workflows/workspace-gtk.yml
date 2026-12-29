@@ -29,6 +29,17 @@ jobs:
         working-directory: out/workspace
       - run: node ci/unchanged/module.test.mjs
       - run: node ci/unchanged/todomvc.mjs compile
+      - name: Build the native drop registration diagnostic with the same SDK
+        shell: bash
+        run: |
+          cd out/workspace
+          mkdir receipts
+          compiler=$(find native/out/21/sdk -type f -name nona -print -quit)
+          test -x "$compiler"
+          "$compiler" --version
+          timeout 120 "$compiler" build "$GITHUB_WORKSPACE/ci/unchanged/drop-probe.mjs" --target linux-x64 -o registration
+          test -x registration
+          sha256sum registration > receipts/registration.sha256
       - name: Run original Angular logic with a memory output device
         working-directory: out/workspace/native
         run: node ../../../ci/unchanged/memory.mjs
@@ -36,10 +47,11 @@ jobs:
         shell: bash
         run: |
           cd out/workspace
-          mkdir receipts
           test -x native/application
           sha256sum native/application > receipts/SHA256SUMS
-          docker run --rm -v "$PWD/native/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh 2>&1 | tee receipts/gtk.log
+          docker run --rm -v "$PWD/native/application:/native:ro" -v "$PWD/registration:/registration:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh 2>&1 | tee receipts/gtk.log
+          sha256sum -c receipts/registration.sha256
+          test "$(cat receipts/registration.exit)" = 1
           sha256sum -c receipts/SHA256SUMS
       - name: Compile and run the independent NgZone probe in clean Ubuntu
         shell: bash

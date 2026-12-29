@@ -24,61 +24,139 @@ let width = nativeOptions.width;
 let height = nativeOptions.height;
 let target: View | undefined;
 let closed = false;
-const listeners = new Map<Callback, {invoke: Callback; remove: () => void}>();
+type EventTarget = Pick<View,'addEventListener' | 'removeEventListener'>;
+type Registration = {invoke: Callback; remove: () => void};
+type Handler = {callback: Callback; invoke: Callback; slot: Callback};
 
-function check(name: string, options?: boolean | EventListenerOptions) {
-  if (name !== 'resize' || options === true || (typeof options === 'object' && options?.capture)) {
-    throw Error('Native window listeners support resize without capture');
+// Reuse the renderer's application-scoped targets. Subscriptions may precede
+// bootstrap, so capture their registration zone before attaching the tree.
+function subscriptions(owner: 'window' | 'document') {
+  let destination: EventTarget | undefined;
+  const groups = new Map<string, Map<Callback,Registration>>();
+  const properties = new Map<string,Handler>();
+  function check(name: string, options?: boolean | EventListenerOptions) {
+    if (!(owner === 'window' && name === 'resize') && !['mousedown','mouseup','keydown','keyup'].includes(name)) {
+      throw Error('Unsupported native ' + owner + ' event ' + name);
+    }
+    if (options === true || (typeof options === 'object' && options?.capture)) {
+      throw Error('Native listeners do not support capture');
+    }
   }
+  function register(name: string, callback: Callback, handler: Callback, options?: AddEventListenerOptions) {
+    const group = groups.get(name) ?? new Map<Callback,Registration>();
+    const signal = options?.signal;
+    const once = options?.once;
+    const passive = options?.passive;
+    if (group.has(callback) || signal?.aborted) return;
+    const remove = () => {
+      if (group.get(callback)?.invoke !== invoke) return;
+      group.delete(callback);
+      destination?.removeEventListener(name, invoke);
+      signal?.removeEventListener('abort', remove);
+    };
+    const invoke: Callback = event => {
+      if (group.get(callback)?.invoke !== invoke) return;
+      if (once) remove();
+      if (!passive) return handler(event);
+      const prevent = event.preventDefault;
+      try {
+        event.preventDefault = () => {};
+        handler(event);
+      } finally {
+        event.preventDefault = prevent;
+      }
+    };
+    signal?.addEventListener('abort', remove, {once:true});
+    groups.set(name,group);
+    group.set(callback,{invoke,remove});
+    destination?.addEventListener(name,invoke);
+  }
+  function capture(name:string, callback:Callback) {
+    if (typeof callback !== 'function') throw TypeError('Native listeners require a function');
+    return captureEvent(owner + '.' + name, event => callback.call(destination,event));
+  }
+  const api = {
+    addEventListener(name:string, callback:Callback | null, options?:boolean | AddEventListenerOptions) {
+      check(name, options);
+      if (closed) throw Error('Native application closed');
+      if (callback != null) register(name,callback,capture(name,callback),typeof options === 'object' ? options : undefined);
+    },
+    removeEventListener(name:string, callback:Callback | null, options?:boolean | EventListenerOptions) {
+      check(name, options);
+      if (callback) groups.get(name)?.get(callback)?.remove();
+    },
+  };
+  return {
+    api,
+    attach(view:EventTarget) {
+      destination = view;
+      const remove = view.removeEventListener.bind(view);
+      view.removeEventListener = (name, callback, options) => {
+        if (groups.get(name)?.has(callback)) {
+          api.removeEventListener(name,callback,options as EventListenerOptions);
+        } else remove(name,callback,options);
+      };
+      for (const [name,group] of groups) {
+        for (const {invoke} of group.values()) view.addEventListener(name,invoke);
+      }
+    },
+    get(name:string) { return properties.get(name)?.callback ?? null; },
+    set(name:string, callback:Callback | null) {
+      const current = properties.get(name);
+      if (callback == null) {
+        if (current) api.removeEventListener(name,current.slot);
+        properties.delete(name);
+        return;
+      }
+      if (closed) throw Error('Native application closed');
+      const invoke = capture(name,callback);
+      if (current) {
+        // Replacing a handler preserves its order relative to subscriptions.
+        current.callback = callback;
+        current.invoke = invoke;
+      } else {
+        const slot: Callback = event => {
+          if (properties.get(name)?.invoke(event) === false) event.preventDefault();
+        };
+        properties.set(name,{callback,invoke,slot});
+        register(name,slot,slot);
+      }
+    },
+    dispose() {
+      for (const group of groups.values()) {
+        for (const {remove} of group.values()) remove();
+      }
+      properties.clear();
+      groups.clear();
+      destination = undefined;
+    },
+  };
 }
-
+const windowListeners = subscriptions('window');
+const documentListeners = subscriptions('document');
+export const documentEvents = documentListeners.api;
 export const viewport = {
+  ...windowListeners.api,
   get innerWidth() { return width; },
   get innerHeight() { return height; },
-  addEventListener(name: string, callback: Callback | null, options?: boolean | AddEventListenerOptions) {
-    check(name, options);
-    if (closed) throw Error('Native application closed');
-    if (callback == null || listeners.has(callback)) return;
-    if (typeof callback !== 'function') throw TypeError('Native resize listeners require a function');
-    const signal = typeof options === 'object' ? options?.signal : undefined;
-    const once = typeof options === 'object' && options?.once;
-    if (signal && signal.aborted) return;
-    const remove = () => {
-      if (!listeners.delete(callback)) return;
-      target?.removeEventListener('resize', invoke);
-      if (signal) signal.removeEventListener('abort', remove);
-    };
-    const invoke = captureEvent('window.resize', event => {
-      if (listeners.get(callback)?.invoke !== invoke) return;
-      if (once) remove();
-      callback.call(target, event);
-    });
-    if (signal) signal.addEventListener('abort', remove, {once:true});
-    listeners.set(callback, {invoke, remove});
-    target?.addEventListener('resize', invoke);
-  },
-  removeEventListener(name: string, callback: Callback | null, options?: boolean | EventListenerOptions) {
-    check(name, options);
-    if (callback) listeners.get(callback)?.remove();
-  },
+  get onmousedown() { return windowListeners.get('mousedown'); },
+  set onmousedown(fn:Callback | null) { windowListeners.set('mousedown',fn); },
+  get onmouseup() { return windowListeners.get('mouseup'); },
+  set onmouseup(fn:Callback | null) { windowListeners.set('mouseup',fn); },
 };
 
-export function attachViewport(view: View) {
+export function attachViewport(doc: TreeRenderer['document']) {
   if (target || closed) throw Error('Expected one native application per bundle');
+  const view = doc.defaultView;
   target = view;
-  // A regular function can unsubscribe via this or event.currentTarget.
-  // Direct registrations use the original callback as their public key.
-  const remove = view.removeEventListener.bind(view);
-  view.removeEventListener = (name, callback, options) => {
-    if (name === 'resize' && listeners.has(callback)) {
-      viewport.removeEventListener(name, callback, options as EventListenerOptions);
-    } else remove(name, callback, options);
-  };
+  documentListeners.attach(doc);
+  windowListeners.attach(view);
   Object.defineProperties(view, {
     innerWidth: {get: () => width},
     innerHeight: {get: () => height},
+    onmousedown: {get: () => viewport.onmousedown, set: (callback:Callback | null) => { viewport.onmousedown = callback; }},
+    onmouseup: {get: () => viewport.onmouseup, set: (callback:Callback | null) => { viewport.onmouseup = callback; }},
   });
-  for (const {invoke} of listeners.values()) view.addEventListener('resize', invoke);
 }
 
 export function resize(w: number, h: number) {
@@ -98,6 +176,7 @@ export function resize(w: number, h: number) {
 
 export function disposeViewport() {
   closed = true;
-  for (const {remove} of listeners.values()) remove();
+  windowListeners.dispose();
+  documentListeners.dispose();
   target = undefined;
 }

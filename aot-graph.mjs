@@ -56,6 +56,7 @@ export function globalUses(babel, code, module) {
 }
 
 const timer = /^(?:set|clear)(?:Timeout|Interval)$/
+const inputEvents = new Set(['mousedown','mouseup','keydown','keyup'])
 
 function propertyRead(t, path) {
   const {node,parent} = path
@@ -96,10 +97,10 @@ export function hostReferences(babel, code, module, imports, preload) {
       const {line, column} = path.node.loc.start
       const site = {module, line, column: column + 1, key}
       const method = cursor === path ? name : cursor.node.property.name
-      const direct = cursor === path || ((name === 'window' || name === 'globalThis') &&
+      const direct = cursor === path || ((name === 'window' || name === 'document' || name === 'globalThis') &&
         cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
-      if (direct && timer.test(method) && call) {
+      if (direct && name !== 'document' && timer.test(method) && call) {
         site.adapter = 'timer'
         timerCalls.push(site)
       }
@@ -109,16 +110,25 @@ export function hostReferences(babel, code, module, imports, preload) {
         if (dimension && propertyRead(t, cursor)) {
           site.adapter = 'viewport'
         }
-        if (call && (method === 'addEventListener' || method === 'removeEventListener') &&
-            t.isStringLiteral(parent.arguments[0], {value:'resize'})) {
-          site.adapter = 'viewport'
+        if ((method === 'onmousedown' || method === 'onmouseup') &&
+            ((t.isAssignmentExpression(parent,{operator:'='}) && parent.left === cursor.node) ||
+             propertyRead(t,cursor))) {
+          site.event = method.slice(2)
+          site.adapter = 'event'
         }
+      }
+      if (direct && (name === 'window' || name === 'document') && call &&
+          (method === 'addEventListener' || method === 'removeEventListener') &&
+          t.isStringLiteral(cursor.parent.arguments[0])) {
+        site.event = cursor.parent.arguments[0].value
+        if (name === 'window' && site.event === 'resize') site.adapter = 'viewport'
+        else if (inputEvents.has(site.event)) site.adapter = 'event'
       }
       if (exposed && plain && Object.hasOwn(preload.fields,key) && propertyRead(t,cursor)) {
         site.adapter = 'preload'
         if (imports) edits.push([cursor.node.start, cursor.node.end, '(' + preload.fields[key].value + ')'])
       } else if (site.adapter && imports) {
-        const exported = site.adapter === 'timer' ? 'timers' : 'viewport'
+        const exported = site.adapter === 'timer' ? 'timers' : name === 'document' ? 'documentEvents' : 'viewport'
         if (!aliases.has(exported)) {
           const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
           aliases.set(exported, path.scope.getProgramParent().generateUidIdentifier(hint).name)
@@ -148,8 +158,9 @@ export function hostReferences(babel, code, module, imports, preload) {
       code = code.slice(0,start) + replacement + code.slice(end)
     }
     for (const [name,alias] of aliases) {
-      if (!imports[name]) throw Error('Missing host link for ' + name)
-      code += '\nimport { ' + name + ' as ' + alias + ' } from ' + JSON.stringify(imports[name]) + ';\n'
+      const file = imports[name === 'documentEvents' ? 'viewport' : name]
+      if (!file) throw Error('Missing host link for ' + name)
+      code += '\nimport { ' + name + ' as ' + alias + ' } from ' + JSON.stringify(file) + ';\n'
     }
     result.code = code
   }

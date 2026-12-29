@@ -34,7 +34,7 @@ export interface ScenePresentation {
   visible(node: TreeNode): boolean;
   style(node: TreeNode, kind: string, props: Props): void;
   subscribe(node: TreeNode, kind: string, on: (name: string, fn: SceneListener) => void,
-    renderer: TreeRenderer, request: () => void): void;
+    renderer: TreeRenderer, request: () => void, widget: NativeElement): void;
 }
 interface RecordEntry {
   kind: string;
@@ -454,7 +454,7 @@ export class Scene {
           // A delayed native event must not mutate a detached or re-created control.
           if (!this.closed && node.isConnected && !node.hiddenInTree && this.live.get(node) === record) callback(payload);
         }));
-      this.presentation?.subscribe(node, kind, on, this.renderer, this.request);
+      this.presentation?.subscribe(node, kind, on, this.renderer, this.request, widget);
       if (kind === 'button') on('activate', () => this.activateButton(node));
       if (kind === 'toggle') on('change', event => {
         if (this.closed || node.disabled) return;

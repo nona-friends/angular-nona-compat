@@ -82,10 +82,24 @@ node ci/unchanged/module.test.mjs
 node ci/unchanged/todomvc.mjs compile
 (cd out/workspace/native && node ../../../ci/unchanged/memory.mjs)
 mkdir out/workspace/receipts
+compiler=$(find out/workspace/native/out/21/sdk -type f -name nona -print -quit)
+test -x "$compiler"
+"$compiler" build "$PWD/ci/unchanged/drop-probe.mjs" --target linux-x64 -o out/workspace/registration
+sha256sum out/workspace/registration > out/workspace/receipts/registration.sha256
 docker run --rm -v "$PWD/out/workspace/native/application:/native:ro" \
+  -v "$PWD/out/workspace/registration:/registration:ro" \
   -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/out/workspace/receipts:/receipts" \
   ubuntu:24.04 bash /ci/gtk.sh
+test "$(cat out/workspace/receipts/registration.exit)" = 1
+sha256sum -c out/workspace/receipts/registration.sha256
 ```
+
+The small registration probe records a known limitation in the pinned Nona
+SDK. It must register and remove a pointer listener on both a column and
+an entry. Registering dragover and drop must produce the four specific
+diagnostics in gtk.sh. Keep its exit code 1 and log separate from the
+interactive application, which must exit successfully. Revisit the probe
+when the SDK adds these events. Registration alone cannot prove file delivery.
 
 The compile step runs the installed `angular-nona client/examples/angular native
 --skip-script node_modules/todomvc-common/base.js --elf` from the external
@@ -130,6 +144,13 @@ the window. It compares listener counts and the direction of changes in
 logical bounds through AT-SPI before driving the button. The Desktop inspector
 reports which emitted dimension reads and subscriptions qualify for linking.
 It keeps unsupported queries such as getComputedStyle in the report.
+
+The same probe checks mouse subscriptions, handler replacement and removal,
+passive listeners and document key releases. The memory test distinguishes
+window-relative text coordinates from control-local coordinates. It also
+checks the target and propagation of a press on a text node. Under X11 two
+offset clicks and Escape releases must update the five event counters.
+The measured client displacement must match the X11 click displacement.
 
 ```sh
 node ci/unchanged/timers.test.mjs out/desktop-tools

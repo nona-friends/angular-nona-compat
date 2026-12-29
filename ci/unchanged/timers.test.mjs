@@ -71,7 +71,7 @@ test('only size reads and explicit resize subscriptions can use the native viewp
   for (const code of ['window.innerWidth = 0;', 'window.innerHeight++;', 'delete window.innerHeight;',
     'for (window.innerHeight of values) {}', '[window.innerWidth] = size;', '({w:window.innerWidth}=size);',
     'window.addEventListener(topic, fn);', 'window.addEventListener("drop", fn);',
-    'window.removeEventListener("mousedown", fn);', 'window?.innerWidth;', 'window["innerWidth"];',
+    'window.removeEventListener("mousemove", fn);', 'window?.innerWidth;', 'window["innerWidth"];',
     'const {innerWidth} = window;', 'window.innerHeight();', 'window.innerWidth ||= 30;']) {
     const out = link(code)
     assert.equal(out.code, code)
@@ -84,4 +84,24 @@ test('only size reads and explicit resize subscriptions can use the native viewp
   assert.deepEqual(out.globals.map(s => s.adapter), ['viewport','timer','viewport','viewport'])
   assert.match(out.code, /return window\.innerWidth/)
   assert.equal(link(out.code).globals.length,0)
+})
+
+test('direct window properties and subscriptions preserve binding and reject unrelated events', () => {
+  const out = link('window.onmousedown = fn; window.onmouseup = null; document.addEventListener("keyup", fn);' +
+    'window.removeEventListener("mouseup", fn); const previous = window.onmousedown;' +
+    'function local(document){document.addEventListener("mouseup",fn)}')
+  assert.deepEqual(out.globals.map(s => s.event),['mousedown','mouseup','keyup','mouseup','mousedown'])
+  assert.ok(out.globals.every(s => s.adapter === 'event'))
+  assert.match(out.code,/function local\(document\)\{document\.addEventListener/)
+  assert.deepEqual(link(out.code).globals,[])
+  for (const code of ['window.onscroll = fn;', 'window.onkeypress = fn;', 'window.ontouchstart = fn;',
+    'document.onmousedown = fn;', 'window.onmousedown ||= fn;', 'delete window.onmouseup;',
+    'document.addEventListener("dragover", fn);', 'document.addEventListener("drop", e=>e.preventDefault());',
+    'document.addEventListener(name, fn);', 'document.setTimeout(fn);']) {
+    const result=link(code)
+    assert.equal(result.code,code)
+    assert.equal(result.globals.length,1)
+    assert.equal(result.globals[0].adapter,undefined)
+  }
+  assert.equal(link('document.addEventListener("drop", fn);').globals[0].event,'drop')
 })

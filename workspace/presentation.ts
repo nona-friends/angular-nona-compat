@@ -1,5 +1,5 @@
 import type {TreeNode, TreeRenderer} from '../src/tree.js';
-import type {ScenePresentation} from '../src/scene.js';
+import type {NativeElement, ScenePresentation} from '../src/scene.js';
 import type {StyleEngine} from './css.js';
 
 function visible(css:StyleEngine, node:TreeNode) {
@@ -55,31 +55,59 @@ function appearance(css:StyleEngine,node:TreeNode,kind:string,props:Record<strin
   if (kind==='row'||kind==='column'||kind==='text') props.pointerEvents=true;
 }
 
-interface Pointer {button:number; x:number; y:number}
+interface Pointer {button:number; x:number; y:number; modifiers?:number}
 type Subscribe=(type:string, handler:(e:any)=>void)=>void;
 
 // Scene leaves expose pointer events. Buttons and entries retain their
 // separate semantic activation route, so a press cannot submit twice.
-function wirePointer(renderer:TreeRenderer,node:TreeNode,on:Subscribe,request:()=>void) {
+function wirePointer(renderer:TreeRenderer,node:TreeNode,on:Subscribe,request:()=>void,
+    widget:NativeElement, scene:boolean) {
   let pressed=false;
   let previous:{x:number;y:number;at:number}|null=null;
+  // Scene text nodes have their own geometry. Input belongs to the
+  // enclosing element, including after Angular moves the text.
+  const element = () => node.kind === 'text' ? node.parent : node;
   function hover(value:boolean) {
     for(let el:TreeNode|null=node;el;el=el.parent)el.properties.set('native:hover',value);
     request();
   }
-  on('pointerenter',()=>hover(true));
-  on('pointerleave',()=>{pressed=false;previous=null;hover(false);});
-  on('pointerdown',(event:Pointer)=>{pressed=event.button===1;});
+  if (scene) {
+    on('pointerenter',()=>hover(true));
+    on('pointerleave',()=>{pressed=false;previous=null;hover(false);});
+  }
+  function mouse(event:Pointer, name:'mousedown'|'mouseup') {
+    const target = element();
+    if (!target || target.disabled || !renderer.observes(target,name) || ![1,2,3].includes(event.button)) return;
+    const state = event.modifiers ?? 0;
+    // Control positions are local. Scene coordinates already include the
+    // window-relative layout and scroll offsets.
+    const bounds = scene ? undefined : widget.bounds;
+    const mask = (state & 256 ? 1 : 0) | (state & 512 ? 4 : 0) | (state & 1024 ? 2 : 0);
+    const changed = [0,1,4,2][event.button];
+    renderer.emit(target,name,{
+      button:event.button-1, buttons:name==='mousedown' ? mask | changed : mask & ~changed,
+      clientX:event.x + (bounds?.x ?? 0), clientY:event.y + (bounds?.y ?? 0),
+      shiftKey:!!(state&1), ctrlKey:!!(state&4), altKey:!!(state&8), metaKey:!!(state&0x14000000),
+      bubbles:true, cancelable:true,
+    });
+    request();
+  }
+  on('pointerdown',(event:Pointer)=>{
+    pressed=scene && event.button===1;
+    mouse(event,'mousedown');
+  });
   on('pointerup',(event:Pointer)=>{
-    if(!pressed || event.button!==1)return;
+    mouse(event,'mouseup');
+    const target = element();
+    if(!pressed || event.button!==1 || !node.isConnected || !target || target.disabled)return;
     pressed=false;
     const now=Date.now();
     const second=previous && now>=previous.at && now-previous.at<=400 &&
       Math.abs(event.x-previous.x)<=4 && Math.abs(event.y-previous.y)<=4;
     previous=second ? null : {at:now,x:event.x,y:event.y};
     const detail={button:0,clientX:event.x,clientY:event.y,detail:second?2:1};
-    renderer.emit(node,'click',detail);
-    if(second && node.isConnected)renderer.emit(node,'dblclick',{...detail});
+    renderer.emit(target,'click',detail);
+    if(second && target.isConnected)renderer.emit(target,'dblclick',{...detail});
     request();
   });
 }
@@ -99,9 +127,10 @@ export function createPresentation(css: StyleEngine): ScenePresentation {
     kind: (node, fallback) => node.name === 'a' ? 'button' : direction(css, node, fallback()),
     visible: node => visible(css, node),
     style: (node, kind, props) => appearance(css, node, kind, props),
-    subscribe(node, kind, on, renderer, request) {
-      if (kind === 'text' || kind === 'column' || kind === 'row') {
-        wirePointer(renderer, node, on, request);
+    subscribe(node, kind, on, renderer, request, widget) {
+      const scene = ['text','column','row'].includes(kind);
+      if (scene || ['button','entry','password','toggle','textview','dropdown'].includes(kind)) {
+        wirePointer(renderer,node,on,request,widget,scene);
       }
     },
   };

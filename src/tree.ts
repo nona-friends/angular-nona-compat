@@ -333,8 +333,13 @@ export class TreeRenderer implements Renderer2 {
     if (name === 'form') this.bindForm(node);
     return node;
   }
-  createText(value: string) { return new TreeNode('text', '', value); }
-  createComment(value: string) { return new TreeNode('comment', '', value); }
+  private characterData(kind: 'text' | 'comment', value: string) {
+    const node = new TreeNode(kind, '', value);
+    node.ownerDocument = this.document;
+    return node;
+  }
+  createText(value: string) { return this.characterData('text', value); }
+  createComment(value: string) { return this.characterData('comment', value); }
   appendChild(parent: TreeNode, child: TreeNode) { this.insertBefore(parent, child, null); }
   insertBefore(parent: TreeNode | null, child: TreeNode, anchor: TreeNode | null) {
     // A ViewContainerRef can create an anchor before projection attaches its host.
