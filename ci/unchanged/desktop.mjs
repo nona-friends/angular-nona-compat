@@ -235,6 +235,17 @@ if (stage === 'prepare') {
   // document subscriptions in the entry. Nothing in the app is executed.
   const babel = createRequire(join(tools,'package.json'))('@babel/core')
   const {hostReferences} = await import(pathToFileURL(join(modules,compat.name,'aot-graph.mjs')))
+  // The default CLI refusal above remains mandatory. Check the opt-in
+  // transformation separately on the original, untouched emitted entry.
+  const mainName = 'apps/desktop/src/app/main.js'
+  const policy = hostReferences(babel,read(join(output,mainName)),mainName,
+    {timers:'./timers.js',viewport:'./viewport.js'},graph.preload,true)
+  const optInDrops = policy.globals.filter(s => s.adapter === 'rejectDrop')
+  assert.deepEqual(optInDrops.map(({adapter,...site}) => site),unsupportedDrops)
+  assert.deepEqual(policy.globals.filter(s=>!s.adapter),[])
+  assert.match(policy.code,/\.rejectExternalDrops\(\)/)
+  assert.match(policy.code,/bootstrapModule\(AppModule,/)
+  assert.deepEqual(hostReferences(babel,policy.code,mainName,undefined,graph.preload).globals,[])
   for (const name of new Set([...preloadSites,...eventSites,...treeSites,...mediaSites,...styleSites].map(site => site.module))) {
     const before = read(join(output,name))
     const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
@@ -329,7 +340,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, treeSites, mediaSites, styleSites,
+    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, optInDrops, treeSites, mediaSites, styleSites,
     scrollSites:graph.scrollSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),

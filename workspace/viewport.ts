@@ -236,8 +236,14 @@ class MediaList {
 }
 
 export const documentEvents = documentListeners.api;
+declare const nativeDropPolicy: {enable():void; attach():void; refresh():void; dispose():void};
+export const dropPolicy = typeof nativeDropPolicy === 'undefined' ? undefined : nativeDropPolicy;
 export const viewport = {
   ...windowListeners.api,
+  rejectExternalDrops() {
+    if (!dropPolicy) throw Error('Missing GTK drop policy binding');
+    dropPolicy.enable();
+  },
   matchMedia(query:string) {
     if (closed) throw Error('Native application closed');
     return new MediaList(query);

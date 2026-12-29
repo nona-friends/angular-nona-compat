@@ -12,7 +12,9 @@ tar -xzf "$out/$archive" -C "$out/sdk"
 compiler=$(find "$out/sdk" -type f -name nona -print -quit)
 test -n "$compiler"
 "$compiler" --version
-timeout 900 "$compiler" build "$out/probe.js" -o "$out/probe" --target linux-x64
+input="$out/probe.js"
+if [[ "${2:-}" == module ]]; then input="$out/probe.mjs"; fi
+timeout 900 "$compiler" build "$input" -o "$out/probe" --target linux-x64
 file "$out/probe" | tee "$out/file.txt"
 grep -E 'ELF 64-bit.*x86-64' "$out/file.txt"
 (cd "$out" && sha256sum probe > SHA256SUMS && cat SHA256SUMS)

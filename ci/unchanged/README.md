@@ -57,7 +57,9 @@ webpack configuration digest and selects the production build string
 which that configuration passes to DefinePlugin. It verifies all six
 `ipc.platform.isDev` reads in emitted modules using the installed linker
 in memory. The source entry retains its production-mode branch and its
-two document listeners. They still block native linking. A separate
+two document listeners. They still block native linking by default. A
+second pass checks the opt-in cancellation policy in the original emitted
+entry only. The complete Desktop graph still has unresolved requirements. A separate
 synthetic application exercises a different exposure and build flag,
 including execution without Electron, a preload or a global bridge.
 
@@ -307,6 +309,42 @@ an entry. Registering dragover and drop must produce the four specific
 diagnostics in gtk.sh. Keep its exit code 1 and log separate from the
 interactive application, which must exit successfully. Revisit the probe
 when the SDK adds these events. Registration alone cannot prove file delivery.
+
+### GTK drop rejection
+
+After the Desktop prepare and compile steps above, run from the repository
+root on a Linux x86-64 host with Docker.
+
+```sh
+node ci/unchanged/drops.test.mjs out/desktop-tools out/desktop-tools/client --elf
+node ci/unchanged/drop-policy.test.mjs out/desktop-tools
+dir=out/desktop-tools/drops-native
+mkdir "$dir/receipts"
+(cd "$dir" && sha256sum application > receipts/SHA256SUMS)
+docker run --rm -v "$PWD/$dir/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh drops
+(cd "$dir" && sha256sum -c receipts/SHA256SUMS)
+```
+
+The test verifies the upstream entry blob and copies only its two
+cancellation statements into a separate standalone Angular application.
+It checks unchanged inputs and identical entry JS before native linking,
+exit 2 by default, then an explicit `--gtk-reject-drops` build. The
+instrumented test checks controller phases and reference ownership,
+including field replacement, reparenting, direct listener errors and
+shutdown on a failed refresh. It cannot certify native event delivery.
+
+The Xvfb test uses a separate GTK drag source and an accepting GTK field
+as a control. It needs X11 RECORD and python3-xlib. Within this isolated
+display it matches XdndPosition and XdndStatus for the three test clients.
+It checks a second movement inside the field because the first status
+can be negative even for an accepting field. It checks plain text and an inert URI with a
+text fallback before and after replacing the application field. It also
+checks selection, ordinary typing and exactly one destroy on exit.
+The test covers X11 only. URI-only transfers, files, Wayland and the
+complete Desktop runtime remain outside this check. No client code or
+application binary is included in the uploaded receipt.
 
 The compile step runs the installed `angular-nona client/examples/angular native
 --skip-script node_modules/todomvc-common/base.js --elf` from the external

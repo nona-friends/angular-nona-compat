@@ -26,13 +26,14 @@ export async function runWorkspace(native) {
     'preload-plan': {type:'string'},
     'style-plan': {type:'string'}, ...(!native ? {styles:{type:'boolean'}} : {}),
     ...(native ? {elf: {type: 'boolean'}, 'source-locations': {type:'boolean'},
+      'gtk-reject-drops': {type:'boolean'},
       'skip-script': {type: 'string', multiple: true}} : {}),
   }})
   const [workspace, destination] = positionals
   if (positionals.length !== 2 || !/^[a-zA-Z0-9][\w.-]*$/.test(destination)) {
     throw Error('Usage: ' + (native ? 'angular-nona' : 'angular-nona-inspect') +
       ' <workspace> <new-folder-name> [--project name | --entry file] [--tsconfig file] [--style-plan path] [--preload-plan path]' +
-      (native ? ' [--elf] [--source-locations] [--skip-script path]' : ' [--styles]'))
+      (native ? ' [--elf] [--source-locations] [--gtk-reject-drops] [--skip-script path]' : ' [--styles]'))
   }
   if (values.elf && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
   const tools = realpathSync('.')
@@ -175,7 +176,8 @@ export async function runWorkspace(native) {
     execFileSync(process.execPath, [ngc, '-p', tsconfig], {cwd: output, stdio: 'inherit'})
     const emitted = entry.replace(/\.ts$/, '.js')
     if (!existsSync(join(aot, emitted))) throw Error('No AOT output for ' + entry)
-    const graphInput = {require, tools, aot, source, emitted, options: parsed.options}
+    const graphInput = {require, tools, aot, source, emitted, options: parsed.options,
+      gtkRejectDrops: !!values['gtk-reject-drops']}
     if (values['preload-plan'] !== undefined) {
       const file = realpathSync(values['preload-plan'])
       if (inside(app,file) || inside(output,file)) throw Error('Keep the preload plan in the external toolchain')

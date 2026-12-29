@@ -413,9 +413,33 @@ function mediaPattern(t, path) {
   return parts.join('{value}')
 }
 
+// Only an adjacent, unconditional pair at the end of the entry can be
+// represented by one lifetime policy. Never drop application logic or data
+// access, even when a different listener also calls preventDefault().
+function cancellationPair(t, program) {
+  const pair = program.body.slice(-2)
+  if (pair.length !== 2) return
+  for (const [index,stmt] of pair.entries()) {
+    if (!t.isExpressionStatement(stmt) || !t.isCallExpression(stmt.expression)) return
+    const {callee,arguments:args} = stmt.expression
+    if (!t.isMemberExpression(callee,{computed:false}) || !t.isIdentifier(callee.object,{name:'document'}) ||
+        !t.isIdentifier(callee.property,{name:'addEventListener'}) || args.length !== 2 ||
+        !t.isStringLiteral(args[0],{value:index === 0 ? 'dragover' : 'drop'})) return
+    const handler = args[1]
+    if (!t.isArrowFunctionExpression(handler) || handler.async || handler.params.length !== 1 ||
+        !t.isIdentifier(handler.params[0]) || !t.isCallExpression(handler.body) ||
+        handler.body.arguments.length !== 0) return
+    const method = handler.body.callee
+    if (!t.isMemberExpression(method,{computed:false}) ||
+        !t.isIdentifier(method.object,{name:handler.params[0].name}) ||
+        !t.isIdentifier(method.property,{name:'preventDefault'})) return
+  }
+  return pair
+}
+
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
-export function hostReferences(babel, code, module, imports, preload) {
+export function hostReferences(babel, code, module, imports, preload, gtkRejectDrops = false) {
   const found = []
   const timerCalls = []
   const scrollSites = []
@@ -427,6 +451,7 @@ export function hostReferences(babel, code, module, imports, preload) {
     parserOpts:{tokens:!!imports && code.includes('instanceof')}})
   const t = babel.types
   const aliases = new Map()
+  const dropPair = gtkRejectDrops ? cancellationPair(t,ast.program) : undefined
   const childSites = new WeakSet()
   const mediaGuards = new WeakSet()
   const fontSites = new WeakSet()
@@ -514,6 +539,15 @@ export function hostReferences(babel, code, module, imports, preload) {
       }
       const {line, column} = path.node.loc.start
       const site = {module, line, column: column + 1, key}
+      if (dropPair && name === 'document') {
+        const first = dropPair[0].expression.callee.object === path.node
+        if (first || dropPair[1].expression.callee.object === path.node) {
+          found.push({...site,adapter:'rejectDrop',event:first ? 'dragover' : 'drop'})
+          if (first && imports) edits.push([dropPair[0].start,dropPair[1].end,
+            alias(path,'viewport') + '.rejectExternalDrops();'])
+          return
+        }
+      }
       if (focusSites.has(path.node)) {
         found.push({...site,adapter:'focus'})
         return
@@ -650,7 +684,7 @@ export function hostReferences(babel, code, module, imports, preload) {
   return result
 }
 
-export async function inspectGraph({require, tools, aot, source, emitted, options, preload}, platform) {
+export async function inspectGraph({require, tools, aot, source, emitted, options, preload, gtkRejectDrops}, platform) {
   const {build} = require('esbuild')
   const babel = require('@babel/core')
   const linker = (await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)).default
@@ -732,7 +766,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
             const linked = hostReferences(babel, code, display(path), {
               timers:slash(join(platform.directory,'workspace/timers.js')),
               viewport:slash(join(platform.directory,'workspace/viewport.js')),
-            }, preload)
+            }, preload, gtkRejectDrops && path === join(aot,emitted))
             if (linked.globals.some(site => !site.adapter)) throw Error('Unresolved host access in ' + display(path))
             return {contents:linked.code, loader:'js', resolveDir:dirname(path)}
           }
@@ -785,7 +819,8 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   const scrollSites = []
   for (const file of application) {
     if (!/\.[cm]?js$/.test(file)) continue
-    const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file), undefined, preload)
+    const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file), undefined, preload,
+      gtkRejectDrops && file === join(aot,emitted))
     globals.push(...refs.globals)
     timerCalls.push(...refs.timerCalls)
     scrollSites.push(...refs.scrollSites)

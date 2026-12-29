@@ -28,6 +28,7 @@ export interface Gui {
 }
 export type SceneListener = Parameters<NativeElement['on']>[1];
 export interface ScenePresentation {
+  dropPolicy?: {attach():void; refresh():void; dispose():void};
   // Return true if the presentation needs a frame independently of Angular.
   resize?(width: number, height: number): boolean | void;
   scroll?(x: number, y: number): void;
@@ -296,6 +297,7 @@ export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private scroller?: NativeElement;
   private stopScroll?: () => void;
+  private controlsChanged = false;
   private scrollX = 0;
   private scrollY = 0;
   private opened = false;
@@ -304,13 +306,14 @@ export class Scene {
   private readonly shortcuts = new Set<() => void>();
   readonly window: NativeWindow;
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
-    private readonly request: () => void, onClose: () => void, options: Props,
+    private readonly request: () => void, private readonly onClose: () => void, options: Props,
     private readonly minContentWidth?: number, private readonly presentation?: ScenePresentation) {
     renderer.document.bounds = node => this.live.get(node)?.widget.bounds;
     renderer.document.isHidden = node => this.hidden(node);
     this.window = new gui.Window({...options, onEvent: (event: {type: string; width?: number; height?: number; active?: boolean}) => {
       if (this.closed) return;
       if (event.type === 'close') onClose();
+      if (this.opened && (event.type === 'resize' || event.type === 'scale')) this.refreshDropTargets();
       if (event.type === 'activation' && typeof event.active === 'boolean') renderer.activate(event.active);
       if (event.type === 'resize' && event.width !== undefined && event.height !== undefined) {
         if (presentation?.resize?.(event.width, event.height) !== true || this.closed) return;
@@ -320,6 +323,16 @@ export class Scene {
       }
     }});
   }
+  private refreshDropTargets() {
+    if (this.closed) return;
+    try { this.presentation?.dropPolicy?.refresh(); }
+    catch (error) {
+      // A newly mounted input must never stay interactive if the lifetime
+      // policy cannot be applied to it.
+      this.onClose();
+      throw error;
+    }
+  }
   private position(x: number, y: number) {
     // Programmatic reveals and resets are still allowed with overflow:hidden.
     this.scrollX = x;
@@ -327,6 +340,7 @@ export class Scene {
     this.scroller?.scrollTo?.(x,y);
   }
   private moved(view: NonNullable<NativeElement['viewport']>) {
+    this.refreshDropTargets();
     const locks = this.presentation?.scrollLocks?.();
     // Nona 0.38 reports a viewport after the native input. Restore the
     // locked axes before notifying Angular. Content shrink can clamp them.
@@ -455,7 +469,7 @@ export class Scene {
     if (entry && entry.kind !== kind) {
       // dispose() destroys the entire native subtree. Detached children keep their window owner.
       if (entry.children.length) {
-        entry.widget.setChildren([]);
+        this.setChildren(entry.widget, []);
         reattach = true;
       }
       this.release(node, entry);
@@ -489,6 +503,7 @@ export class Scene {
     const mounting = !this.opened || !entry;
     if (!entry) {
       const widget = new this.gui.Element(kind, props, reattach ? [] : children);
+      this.controlsChanged = true;
       const record: RecordEntry = {kind, widget, parent: node.parent, props, children, unsubscribe: []};
       if (reattach && children.length) replacements.push(record);
       const on = (event: string, callback: Parameters<NativeElement['on']>[1]) =>
@@ -582,7 +597,7 @@ export class Scene {
       if ('text' in patch) entry.edited = false;
       const previousChildren = entry.children;
       if (children.length !== previousChildren.length || children.some((child, i) => child !== previousChildren[i])) {
-        entry.widget.setChildren(children);
+        this.setChildren(entry.widget, children);
         if (this.scroller && node === this.renderer.host && previousChildren.length &&
             !children.some(child => previousChildren.includes(child))) this.scrollToStart();
       }
@@ -600,6 +615,12 @@ export class Scene {
     seen.add(node);
     return entry.widget;
   }
+  private setChildren(widget: NativeElement, children: NativeElement[]) {
+    // Reparenting a retained Nona Element can replace the underlying GTK
+    // control even when this frame did not allocate any new Elements.
+    this.controlsChanged = true;
+    widget.setChildren(children);
+  }
   private detachMoves() {
     // The old parent may be hidden, removed or visited after the destination.
     // Leave siblings and same-parent reorders in place to preserve their focus.
@@ -614,7 +635,7 @@ export class Scene {
     }
     for (const [from, leaving] of moves) {
       const kept = from.children.filter(child => !leaving.has(child));
-      from.widget.setChildren(kept);
+      this.setChildren(from.widget, kept);
       from.children = kept;
     }
   }
@@ -652,9 +673,16 @@ export class Scene {
     if (this.closed) return;
     this.presentation?.beginFrame();
     try { return this.commitFrame(); }
+    catch (error) {
+      // Native child mutations can take effect before a later sibling fails.
+      // Never leave a partially mounted window with unverified drop targets.
+      if (!this.closed && this.opened && this.presentation?.dropPolicy) this.onClose();
+      throw error;
+    }
     finally { this.presentation?.endFrame(); }
   }
   private commitFrame() {
+    this.controlsChanged = false;
     this.focusOnMount = null;
     this.renderer.flushDestroyed();
     this.detachMoves();
@@ -665,7 +693,7 @@ export class Scene {
     const root = this.sync(this.renderer.host, seen, labels, replacements);
     // A new container must belong to the same window before it can accept retained children.
     // sync visits children first, so restore nested replacements in reverse order.
-    for (const record of replacements.reverse()) record.widget.setChildren(record.children);
+    for (const record of replacements.reverse()) this.setChildren(record.widget, record.children);
     for (const [node, record] of this.live) {
       if (seen.has(node)) continue;
       this.release(node, record);
@@ -673,6 +701,7 @@ export class Scene {
     }
     // focus() needs an attached native widget. The first frame is attached
     // only after setRoot and open, later frames after all insertions.
+    if (this.opened && this.controlsChanged) this.refreshDropTargets();
     if (this.opened) this.applyRequests();
     return root;
   }
@@ -695,6 +724,7 @@ export class Scene {
       throw Error('Native scrolling requires Element.scrollTo, viewport and bounds');
     }
     this.window.open();
+    this.presentation?.dropPolicy?.attach();
     this.opened = true;
     this.applyRequests();
   }
@@ -727,6 +757,7 @@ export class Scene {
     }
     this.renderer.dispose();
     this.scroller = undefined;
-    this.window.dispose();
+    try { this.window.dispose(); }
+    finally { this.presentation?.dropPolicy?.dispose(); }
   }
 }
