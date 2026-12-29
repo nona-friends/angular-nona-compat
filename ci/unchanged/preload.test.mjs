@@ -9,15 +9,16 @@ import {files,planFor} from './preload-fixture.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const babel = createRequire(join(tools,'package.json'))('@babel/core')
+const ts = createRequire(join(tools,'package.json'))('typescript')
 
-function inspect(sources = files, plan = planFor(sources)) {
+function inspect(sources = files, plan = planFor(sources), options = {}) {
   const dir = mkdtempSync(join(tools,'preload-'))
   try {
     mkdirSync(join(dir,'src'))
     for (const [name,code] of Object.entries(sources)) writeFileSync(join(dir,name),code)
     const path = join(dir,'review.json')
     writeFileSync(path,JSON.stringify(plan))
-    return readPreload(babel,dir,path)
+    return readPreload(babel,dir,path,{ts, options:{moduleResolution:ts.ModuleResolutionKind.Bundler,...options}})
   } finally {
     rmSync(dir,{recursive:true,force:true})
   }
@@ -38,6 +39,125 @@ test('follow renamed imports through a preload without loading Electron or execu
     assert.equal(out.code,'const local = shell => shell.flags.preview;\nif (!(' + field.value + ')) report();')
     assert.deepEqual(hostReferences(babel,out.code,'a.js',{},plan).globals,[])
   }
+})
+
+test('live imports must have no local writes', () => {
+  for (const write of ['preview = other;', '({preview} = other);', 'for (preview of values) {}']) {
+    const changed = {...files, 'src/flags.ts':files['src/flags.ts'] + write}
+    assert.throws(() => inspect(changed),/expected static value import/)
+  }
+})
+
+function targetPlan(build, extras = {}) {
+  const sources = {...files,'src/build.ts':build,...extras}
+  return {sources, plan:{...planFor(sources),defines:{},target:'linux-x64'}}
+}
+
+test('a reviewed source must be the same file TypeScript selects', () => {
+  const sources = {...files,'src/build.linux.ts':'export function isPreview(){return BUILD_KIND === "release"}'}
+  assert.equal(inspect(sources,planFor(files)).fields['shell.flags.preview'].value,true)
+  assert.throws(()=>inspect(sources,planFor(files),{moduleSuffixes:['.linux','']}),/TypeScript selected/)
+})
+
+test('target guards use the requested OS without evaluating other branches or build-host environment', () => {
+  const helper = 'function foreign(){return process.platform === "darwin"}\n'
+  for (const [body, expected] of [
+    ['return process.platform === "linux"',true],
+    ['return process.platform !== "linux"',false],
+    ['return foreign() && process.env.BUILD_KIND != null',false],
+    ['const wrong = foreign(); let enabled = process.windowsStore; ' +
+      'if(wrong && !enabled){ enabled = true; } return wrong && enabled === true',false],
+  ]) {
+    const {sources,plan} = targetPlan(helper + 'export function isPreview(){' + body + '}')
+    const result = inspect(sources,plan)
+    assert.equal(result.target,'linux-x64')
+    const flag = result.fields['shell.flags.preview']
+    assert.equal(flag.value,expected)
+    assert.equal(flag.target,result.target)
+    assert.equal(flag.module,'src/build.ts')
+    assert.throws(()=>inspect(sources,{...plan,target:'win32-x64'}),/Preload plan:/)
+    assert.throws(()=>inspect(sources,{...plan,target:undefined}),/Preload plan:/)
+  }
+})
+
+test('reject reachable unknowns, shadowing, recursion and side effects in target flags', () => {
+  for (const build of [
+    'const process = {platform:"darwin"}; export function isPreview(){return process.platform==="linux"}',
+    'Object.defineProperty(process,"platform",{value:"darwin"}); export function isPreview(){return process.platform==="linux"}',
+    'globalThis.process.platform="darwin"; export function isPreview(){return process.platform==="linux"}',
+    'const init=()=>{process.platform="darwin"}; init(); export function isPreview(){return process.platform==="linux"}',
+    'const p=process; export function isPreview(){return process.platform==="linux"}',
+    'export function isPreview(){const process = globalThis; return process.platform==="linux"}',
+    'export function isPreview(){return process.env.BUILD_KIND === "test"}',
+    'export function isPreview(){return process.platform==="linux" && process.env.TEST != null}',
+    'export function isPreview(){return process.platform==="win32" || process.windowsStore}',
+    'export function isPreview(){let state=process.windowsStore; return state}',
+    'export function isPreview(){let state=process.windowsStore; return process.platform==="linux" && state}',
+    'export function isPreview(){return isPreview()}',
+    'export function isPreview(){return check()} function check(){return isPreview()}',
+    'export function isPreview(){callService();return process.platform === "linux"}',
+    'export function isPreview(){const on=process.platform==="linux"; if(on){return true} return false}',
+    'export function isPreview(){const on=process.platform==="linux"; return false}',
+    'export function isPreview(){return process["platform"]==="linux"}',
+    'export function isPreview(){return process.platform==="linux"} isPreview = other',
+  ]) {
+    const {sources,plan} = targetPlan(build)
+    assert.throws(()=>inspect(sources,plan),/Preload plan:/,build)
+  }
+})
+
+test('a platform switch resolves a reviewed numeric enum through aliases and re-exports', () => {
+  function fixture(code, extra = {}) {
+    return targetPlan('import {Mode as Platform} from "./barrel"; ' +
+      'export function isPreview(){switch(process.platform){' + code + '}}', {
+      'src/barrel.ts':'export * from "./modes";',
+      'src/modes.ts':'export enum Mode {Mobile=17, Desktop=94}', ...extra,
+    })
+  }
+  const code = 'case "win32":return Platform.Mobile; default:return Platform.Desktop;'
+  const {sources,plan} = fixture(code)
+  const out = inspect(sources,plan)
+  const field = out.fields['shell.flags.preview']
+  assert.equal(field.value,94)
+  assert.equal(field.enumModule,'src/modes.ts')
+  assert.equal(field.member,'Desktop')
+  assert.equal(hostReferences(babel,'read(shell.flags.preview)','src/a.js',{},out).code,'read((94))')
+  const alternate = fixture(code.replace('"win32"','"linux"'))
+  assert.equal(inspect(alternate.sources,alternate.plan).fields['shell.flags.preview'].value,17)
+  const reassigned = {...sources,'src/build.ts':sources['src/build.ts'] + 'Platform = other;'}
+  assert.throws(()=>inspect(reassigned,{...planFor(reassigned),target:'linux-x64',defines:{}}),/expected one imported enum/)
+  const other = {...sources,'src/flags.ts': 'import {Mode as Other} from "./modes"; ' +
+    'Object.assign(Other,{Desktop:77});' + sources['src/flags.ts']}
+  assert.throws(()=>inspect(other,{...planFor(other),target:'linux-x64',defines:{}}),/additional import/)
+  for (const extra of [
+    'import {Mode as Other} from "./barrel";',
+    'import {Mode as Other} from "./modes";',
+    'import * as M from "./barrel"; const Other=M.Mode;',
+    'import * as M from "./modes"; const Other=M.Mode;',
+  ]) {
+    const changed = targetPlan(extra + 'Object.assign(Other,{Desktop:77});' + sources['src/build.ts'],
+      {'src/barrel.ts':sources['src/barrel.ts'],'src/modes.ts':sources['src/modes.ts']})
+    assert.throws(()=>inspect(changed.sources,changed.plan),/Preload plan:/)
+  }
+  assert.throws(()=>inspect({...sources,'src/modes.ts':sources['src/modes.ts']+' '},plan),/hash mismatch/)
+  for (const broken of [
+    fixture('case "win32": return Platform.Mobile;'),
+    fixture('case callService(): return Platform.Mobile; default:return Platform.Desktop;'),
+    fixture('case "linux": default: return Platform.Mobile;'),
+    fixture('default: return Platform[read()];'),
+    fixture('default: return Platform.Other;'),
+    fixture(code,{'src/modes.ts':'export enum Mode {Mobile=1, Desktop=other()}'}),
+    fixture(code,{'src/modes.ts':'export enum Mode {Mobile=1, Desktop=2} Mode.Desktop = 3;'}),
+    fixture(code,{'src/barrel.ts':'export * from "./barrel";'}),
+    fixture(code,{'src/barrel.ts':'import {Mode} from "./modes"; Object.assign(Mode,{Desktop:77}); export * from "./modes";'}),
+    fixture(code,{'src/barrel.ts':'export * from "./modes"; export * from "./second";',
+      'src/second.ts':'import {Mode} from "./modes"; Mode.Desktop=77;'}),
+    fixture(code,{'src/barrel.ts':'export * from "./modes"; export * from "./second";',
+      'src/second.ts':'export {Other} from "./third";',
+      'src/third.ts':'import {Mode} from "./modes"; Mode.Desktop=77;export const Other = 0;'}),
+    fixture(code,{'src/barrel.ts':'export * from "./modes"; export * from "./second";',
+      'src/second.ts':'export enum Mode {Mobile=4, Desktop=5}'}),
+  ]) assert.throws(()=>inspect(broken.sources,broken.plan),/Preload plan:/)
 })
 
 test('unsupported IPC operations remain unresolved in the original code', () => {

@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {join, posix} from 'node:path'
+import {sourceName, targetValue, unwrittenImport} from './target.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const identifier = /^[a-zA-Z_$][\w$]*$/
@@ -8,19 +9,23 @@ const record = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj)
 const fail = message => { throw Error('Preload plan: ' + message) }
 
 // Follow one reviewed contextBridge exposure through local import bindings.
-// Evaluate only a named build flag comparison. Never load application modules,
+// Evaluate reviewed build and target flags. Never load application modules,
 // execute a preload, read process.env or provide a global IPC object.
-export function readPreload(babel, source, file) {
+export function readPreload(babel, source, file, compiler) {
   const bytes = readFileSync(file)
   const spec = JSON.parse(bytes)
   if (!record(spec) || !record(spec.sources) || !record(spec.defines) ||
       !Array.isArray(spec.fields) || !spec.fields.length || typeof spec.entry !== 'string' ||
-      Object.keys(spec).some(key => !['entry','sources','defines','fields'].includes(key))) {
+      ('target' in spec && spec.target !== 'linux-x64') ||
+      Object.keys(spec).some(key => !['entry','sources','defines','fields','target'].includes(key))) {
     fail('expected entry, sources, defines and fields')
   }
   const t = babel.types
+  if (spec.target && !compiler) fail('target validation needs the workspace TypeScript configuration')
   const modules = new Map()
   const used = new Set()
+  const enumSources = new Set()
+  const selectors = new Set()
 
   function load(name) {
     if (modules.has(name)) return modules.get(name)
@@ -31,7 +36,31 @@ export function readPreload(babel, source, file) {
     const ast = babel.parseSync(data.toString('utf8'), {filename:name, configFile:false, babelrc:false,
       sourceType:'module', parserOpts:{plugins:['typescript']}})
     let scope
-    babel.traverse(ast, {Program(path) { scope = path.scope; path.stop() }})
+    babel.traverse(ast, {
+      Program(path) { scope = path.scope; if (!spec.target) path.stop() },
+      enter(path) {
+        if (spec.target && ['Import','ImportExpression','TSImportEqualsDeclaration'].includes(path.node.type)) {
+          fail('unsupported dynamic or indirect import in ' + name)
+        }
+      },
+      Identifier(path) {
+        if (!spec.target) return
+        const key = path.node.name
+        if (key === 'require' && path.isReferencedIdentifier()) fail('unreviewed require in ' + name)
+        if (!['process','global','globalThis'].includes(key)) return
+        if (path.parentPath.isMemberExpression() && path.parent.property === path.node && !path.parent.computed) return
+        if (key !== 'process' || !path.getFunctionParent()?.isFunctionDeclaration() ||
+            !path.parentPath.isMemberExpression() || path.parent.computed || path.parent.object !== path.node ||
+            !path.parentPath.isReferenced() || path.scope.getBinding(key)) {
+          fail('unsupported platform reference in ' + name)
+        }
+        const parent = path.parentPath.parent
+        if (t.isUpdateExpression(parent) || t.isUnaryExpression(parent,{operator:'delete'}) ||
+            (t.isAssignmentExpression(parent) && parent.left === path.parent)) {
+          fail('platform mutation in ' + name)
+        }
+      },
+    })
     const mod = {name, body:ast.program.body, scope}
     modules.set(name,mod)
     return mod
@@ -41,7 +70,7 @@ export function readPreload(babel, source, file) {
     const binding = mod.scope.getBinding(node.name)
     const item = binding?.path.node
     const declaration = binding?.path.parent
-    if (!binding?.constant || !t.isImportDeclaration(declaration) || declaration.importKind === 'type' ||
+    if (!unwrittenImport(binding) || !t.isImportDeclaration(declaration) || declaration.importKind === 'type' ||
         item.importKind === 'type' || !(t.isImportSpecifier(item) || t.isImportDefaultSpecifier(item))) {
       fail('expected static value import ' + node.name + ' in ' + mod.name)
     }
@@ -57,6 +86,10 @@ export function readPreload(babel, source, file) {
     const target = imported(mod,node)
     if (!/^\.{1,2}\//.test(target.file) || !target.name) fail('expected a relative source import in ' + mod.name)
     const name = posix.join(posix.dirname(mod.name),target.file + '.ts')
+    if (compiler) {
+      const selected = sourceName(compiler,source,mod,target.file)
+      if (selected !== name) fail('TypeScript selected ' + (selected ?? 'no local source') + ' instead of ' + name)
+    }
     for (const decl of mod.body) {
       if (!t.isImportDeclaration(decl) || !/^\.{1,2}\//.test(decl.source.value)) continue
       const path = posix.join(posix.dirname(mod.name),decl.source.value.replace(/\.[jt]s$/,'') + '.ts')
@@ -104,14 +137,18 @@ export function readPreload(babel, source, file) {
   }
   function comparison(mod,node) {
     if (!t.isCallExpression(node) || node.arguments.length) fail('expected a zero-argument flag call in ' + mod.name)
-    const [owner,fn] = follow(mod,node.callee)
-    if (!t.isFunctionDeclaration(fn) || fn.async || fn.generator || fn.params.length ||
-        fn.body.body.length !== 1 || !t.isReturnStatement(fn.body.body[0])) {
-      fail('expected a single flag return in ' + owner.name)
+    const localFn = t.isIdentifier(node.callee) && mod.scope.getBinding(node.callee.name)
+    const localSelector = spec.target && localFn?.constant && localFn.path.isFunctionDeclaration()
+    const [owner,fn] = localSelector ? [mod,localFn.path.node] : follow(mod,node.callee)
+    if (localSelector && localFn.referencePaths.some(ref => ref.node !== node.callee)) {
+      fail('additional use of selector ' + fn.id.name)
     }
-    const expr = fn.body.body[0].argument
+    if (!t.isFunctionDeclaration(fn) || fn.async || fn.generator || fn.params.length ||
+        !fn.body.body.length) fail('expected a zero-argument flag function in ' + owner.name)
+    const expr = fn.body.body.length === 1 && t.isReturnStatement(fn.body.body[0]) ? fn.body.body[0].argument : null
     if (!t.isBinaryExpression(expr) || !['===','!=='].includes(expr.operator) ||
         !t.isIdentifier(expr.left) || !t.isStringLiteral(expr.right)) {
+      if (spec.target) return targetValue({t,source,owner,fn,compiler,load,target:spec.target,enumSources,selectors})
       fail('expected a build string comparison in ' + owner.name)
     }
     const key = expr.left.name
@@ -156,5 +193,18 @@ export function readPreload(babel, source, file) {
   if (used.size !== Object.keys(spec.defines).length || modules.size !== Object.keys(spec.sources).length) {
     fail('unused defines or sources')
   }
-  return {planSha256:sha(bytes), root, fields, sources:spec.sources}
+  if (spec.target && !Object.values(fields).some(field=>field.target)) fail('unused target')
+  // Another binding can change the enum before the selector is called.
+  // Wait until all reviewed modules have been visited, including later fields.
+  if (enumSources.size) {
+    for (const mod of modules.values()) {
+      for (const item of mod.body) {
+        if (!t.isImportDeclaration(item) || item.importKind === 'type' || selectors.has(item)) continue
+        if (enumSources.has(sourceName(compiler,source,mod,item.source.value))) {
+          fail('additional import of an enum source in ' + mod.name)
+        }
+      }
+    }
+  }
+  return {planSha256:sha(bytes), root, fields, sources:spec.sources, ...(spec.target ? {target:spec.target} : {})}
 }

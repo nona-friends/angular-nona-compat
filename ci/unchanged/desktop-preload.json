@@ -1,7 +1,12 @@
 {
   "entry": "apps/desktop/src/preload.ts",
+  "target": "linux-x64",
   "fields": [
-    "ipc.platform.isDev"
+    "ipc.platform.isDev",
+    "ipc.platform.isMacAppStore",
+    "ipc.platform.isWindowsPortable",
+    "ipc.platform.isWindowsStore",
+    "ipc.platform.deviceType"
   ],
   "defines": {
     "BIT_ENVIRONMENT": "production"
@@ -10,6 +15,16 @@
     "apps/desktop/src/preload.ts": "f91eb8d53ed4dabc6c9c31641ee59973c1d72b9f0b7246d0500ab1bb0f505533",
     "apps/desktop/src/preload.base.ts": "1eae72f6ea72cdc2290bf35f050b10588a858dd5983ff16981c9c112c7a6355f",
     "apps/desktop/src/platform/preload.ts": "9fe369f2b986fef1d982449ddccb0c41e2bc003aacd8301db68f408d06825482",
-    "apps/desktop/src/utils.ts": "33d7d15dbc1bfd1f6a95b1d03cb31e1d59295a6ef56ee80c3a1e4a9a4f0628d5"
+    "apps/desktop/src/utils.ts": "33d7d15dbc1bfd1f6a95b1d03cb31e1d59295a6ef56ee80c3a1e4a9a4f0628d5",
+    "apps/desktop/src/main/platform-utils.main.ts": "f22dc5b283d57bc199c4ea43f4a06cb5694f052157046ecf7afccdf35e10e408",
+    "libs/client-type/src/index.ts": "1b0415097e82099724cb72c4aefbe3f78073f1262d2a8d8a97026c1a6b5e2052",
+    "libs/common/src/enums/index.ts": "b6f8faedfd08c139f02f67ca4369f086d6d86e4eb21cf1723ef62ebc1e9168bf",
+    "libs/common/src/enums/client-type.enum.ts": "d2f60f7a33b40348f577ae8d112df8eda4fe578a3d91160626f38f62fea3b6bf",
+    "libs/common/src/enums/device-type.enum.ts": "5347a99d37d5911b2dba422b0c316f7b5d9cc6e05c3f25fcb2c1e9ccbb71673b",
+    "libs/common/src/enums/http-status-code.enum.ts": "5cfd97f30e85c99a1fea0e4eb2d3b98e30e2b337824e68c5ccf4bbaf8ad52b70",
+    "libs/common/src/enums/integration-type.enum.ts": "9b817be393bd2131fe607f5d4fbdbbac31e3c95bfcf8691143f02f486e279616",
+    "libs/common/src/enums/native-messaging-version.enum.ts": "29cbdb9021cd252bad308e10050ca82207ce4de248c9c546ac9c59e735c8bc0e",
+    "libs/common/src/enums/notification-type.enum.ts": "491dfd300413b51ec82141fe687f402c32a5de226f3d5b222870a9d66d4aa49a",
+    "libs/common/src/enums/push-notification-logout-reason.enum.ts": "015a0d08a83d616688a9ea27b0139dabc1cf2dd5853791688b382cf148d60474"
   }
 }
