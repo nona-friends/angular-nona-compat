@@ -2,7 +2,7 @@ name: Unchanged Angular Desktop AOT
 on:
   push:
     branches: ['**']
-    paths: ['ci/unchanged/**', '.github/workflows/desktop-aot.yml', 'inspect-cli.mjs', 'aot-graph.mjs', 'package.json']
+    paths: ['ci/unchanged/**', '.github/workflows/desktop-aot.yml', 'inspect-cli.mjs', 'workspace/**', 'aot-graph.mjs', 'package.json']
   workflow_dispatch:
 permissions:
   contents: read

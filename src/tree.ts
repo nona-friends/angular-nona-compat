@@ -156,10 +156,16 @@ export class TreeNode extends NativeEventTarget {
     options.forEach((option, position) => option.properties.set('selected', position === index));
   }
   focusNative: (() => void) | null = null;
+  focusPending = false;
   // Outlives a GTK widget when a template is hidden or detached.
   nativeInputKind: string | null = null;
   focus() {
     if (this.hiddenInTree) return;
+    // A view can ask for focus between Angular insertion and the native frame.
+    if (!this.focusNative && ['input','textarea','button','select'].includes(this.name)) {
+      this.focusPending = this.isConnected;
+      return;
+    }
     if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name);
     this.focusNative();
   }
@@ -300,6 +306,7 @@ export class TreeRenderer implements Renderer2 {
     node.parent = null;
     node.ownerDocument = null;
     node.focusNative = null;
+    node.focusPending = false;
     node.submitNative = null;
     if (node.name === 'select') node.clearSelectionReference();
     if (this.document.activeElement === node) this.document.activeElement = null;
@@ -327,7 +334,9 @@ export class TreeRenderer implements Renderer2 {
   createText(value: string) { return new TreeNode('text', '', value); }
   createComment(value: string) { return new TreeNode('comment', '', value); }
   appendChild(parent: TreeNode, child: TreeNode) { this.insertBefore(parent, child, null); }
-  insertBefore(parent: TreeNode, child: TreeNode, anchor: TreeNode | null) {
+  insertBefore(parent: TreeNode | null, child: TreeNode, anchor: TreeNode | null) {
+    // A ViewContainerRef can create an anchor before projection attaches its host.
+    if (parent == null) return;
     if (anchor && anchor.parent !== parent) throw new Error('Invalid insertion anchor');
     if (child === anchor) return;
     for (let ancestor: TreeNode | null = parent; ancestor; ancestor = ancestor.parent) {

@@ -25,6 +25,16 @@ export interface Gui {
   Element: new (kind: string, props: Props, children: NativeElement[]) => NativeElement;
   Window: new (options: Props) => NativeWindow;
 }
+export type SceneListener = Parameters<NativeElement['on']>[1];
+export interface ScenePresentation {
+  beginFrame(): void;
+  endFrame(): void;
+  kind(node: TreeNode, fallback: () => string): string;
+  visible(node: TreeNode): boolean;
+  style(node: TreeNode, kind: string, props: Props): void;
+  subscribe(node: TreeNode, kind: string, on: (name: string, fn: SceneListener) => void,
+    renderer: TreeRenderer, request: () => void): void;
+}
 interface RecordEntry {
   kind: string;
   parent: TreeNode | null;
@@ -68,12 +78,12 @@ function navigationKey(kind: string, keyval: number, modifiers: number) {
   return key ? {key, ctrlKey, altKey, metaKey, shiftKey} : null;
 }
 
-function text(node: TreeNode): string {
-  if (node.ownHidden) return '';
+function text(node: TreeNode, labels: Labels): string {
+  if (labels.hidden(node)) return '';
   if (node.kind === 'text') return node.value;
   if (node.kind === 'comment') return '';
   if (node.name === 'br') return '\n';
-  return node.children.map(text).join('');
+  return node.children.map(child => text(child, labels)).join('');
 }
 function property(node: TreeNode, key: string) {
   return node.properties.get(key) ?? node.attributes.get(key);
@@ -159,23 +169,24 @@ function controlKind(node: TreeNode): string {
   throw Error('Unsupported native element ' + node.name);
 }
 
-function labelText(node: TreeNode): string {
-  if (node.ownHidden || ['input', 'n-input', 'textarea', 'select', 'button', 'n-button'].includes(node.name)) return '';
-  return node.kind === 'text' ? node.value : node.children.map(labelText).join('');
+function labelText(node: TreeNode, labels: Labels): string {
+  if (labels.hidden(node) || ['input', 'n-input', 'textarea', 'select', 'button', 'n-button'].includes(node.name)) return '';
+  return node.kind === 'text' ? node.value : node.children.map(child => labelText(child, labels)).join('');
 }
 
 interface Labels {
+  hidden(node: TreeNode): boolean;
   explicit: Map<string, string>;
   references: Map<string, TreeNode>;
 }
 
 function collectLabels(node: TreeNode, labels: Labels) {
-  if (node.ownHidden) return;
+  if (labels.hidden(node)) return;
   const id = node.id;
   if (id && !labels.references.has(id)) labels.references.set(id, node);
   if (node.name === 'label') {
     const control = node.properties.get('htmlFor') ?? property(node, 'for');
-    const caption = labelText(node).trim();
+    const caption = labelText(node, labels).trim();
     if (control && caption) labels.explicit.set(String(control), caption);
   }
   for (const child of node.children) collectLabels(child, labels);
@@ -194,13 +205,13 @@ function accessibleName(node: TreeNode, labels: Labels, fallback = '') {
     const parts: string[] = [];
     for (const id of new Set(String(references).trim().split(/\s+/))) {
       const target = labels.references.get(id);
-      const caption = target && labelText(target).trim();
+      const caption = target && labelText(target, labels).trim();
       if (caption) parts.push(caption);
     }
     if (parts.length) return parts.join(' ');
   }
   const parentLabel = node.closest('label');
-  const label = labels.explicit.get(node.id) ?? (parentLabel ? labelText(parentLabel).trim() || undefined : undefined);
+  const label = labels.explicit.get(node.id) ?? (parentLabel ? labelText(parentLabel, labels).trim() || undefined : undefined);
   return String(property(node, 'aria-label') ?? node.properties.get('ariaLabel') ?? label ??
     property(node, 'placeholder') ?? fallback);
 }
@@ -212,7 +223,7 @@ function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
   const options = node.optionNodes;
   const selected = node.selectedIndex;
   // Keep logical indices stable even as options enter or leave the native list.
-  const enabled = options.flatMap((option, index) => option.ownDisabled || option.ownHidden ? [] : [index]);
+  const enabled = options.flatMap((option, index) => option.ownDisabled || labels.hidden(option) ? [] : [index]);
   const size = enabled.length > 256 ? 254 : 256;
   const page = record?.optionPage;
   const keepPage = page && page.selected === options[selected] && page.start < enabled.length && size === 254;
@@ -220,7 +231,7 @@ function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
   if (record && page && !keepPage) record.optionPage = undefined;
   const items = enabled.slice(start, start + size).map(index => {
     const option = options[index];
-    const label = String(property(option, 'label') ?? text(option).trim());
+    const label = String(property(option, 'label') ?? text(option, labels).trim());
     if (/[\0\u001e\u001f]/.test(label) || (label.length > 341 && new TextEncoder().encode(label).length > 1024)) {
       throw Error('Native option labels allow 1024 UTF-8 bytes without NUL or record and unit separators');
     }
@@ -235,14 +246,14 @@ function dropdown(node: TreeNode, labels: Labels, record?: RecordEntry): Props {
 function properties(node: TreeNode, kind: string, labels: Labels, record?: RecordEntry): Props {
   const fontSize = headingSizes.get(node.name);
   if (kind === 'text') {
-    const caption = text(node);
+    const caption = text(node, labels);
     return {text: caption, ...(node.eventListeners.has('mouseenter') ? {pointerEvents:true} : {}),
       ...(node.name === 'p' ? {wrap: 'word-char', height: 48} : {height: 32}),
       width: 'fill', ...(fontSize ? {fontSize, role: 'heading', accessibleName: accessibleName(node, labels, caption)} : {}),
       ...(node.name === 'n-text' ? nativeTextProperties(node) : {})};
   }
   if (kind === 'button') {
-    const caption = node.name === 'input' || node.name === 'n-input' ? node.value : text(node).trim();
+    const caption = node.name === 'input' || node.name === 'n-input' ? node.value : text(node, labels).trim();
     const name = accessibleName(node, labels, caption);
     return {text: caption || name, accessibleName: name, height: 40, width: 160, enabled: !node.disabled};
   }
@@ -251,10 +262,10 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
     const enclosing = node.closest('label');
     // Some libraries put an unbound visible label next to an aria-labelled
     // switch. Match its caption so an unrelated label cannot hide this one.
-    const hasVisibleLabel = labels.explicit.has(node.id) || (enclosing && labelText(enclosing).trim()) ||
+    const hasVisibleLabel = labels.explicit.has(node.id) || (enclosing && labelText(enclosing, labels).trim()) ||
       (label && node.parent?.children.some(child => child.name === 'label' &&
         !property(child, 'for') && !property(child, 'htmlFor') &&
-        labelText(child).trim().replace(/:$/, '') === label.replace(/:$/, '')));
+        labelText(child, labels).trim().replace(/:$/, '') === label.replace(/:$/, '')));
     return {text: hasVisibleLabel ? '' : label, accessibleName: label, checked: node.checked,
       enabled: !node.disabled, height: 40, width: hasVisibleLabel ? 48 : 'auto'};
   }
@@ -286,7 +297,7 @@ export class Scene {
   readonly window: NativeWindow;
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
     private readonly request: () => void, onClose: () => void, options: Props,
-    private readonly minContentWidth?: number) {
+    private readonly minContentWidth?: number, private readonly presentation?: ScenePresentation) {
     this.window = new gui.Window({...options, onEvent(event: {type: string}) {
       if (event.type === 'close') onClose();
     }});
@@ -319,7 +330,7 @@ export class Scene {
     const form = submitOwner(node);
     if (expected && form !== expected) return;
     const active = form && !form.hiddenInTree && !form.disabled ? form : null;
-    const click = this.renderer.dispatch(node, 'click');
+    const click = this.renderer.dispatch(node, 'click', {button: 0});
     if (!this.closed && !click.defaultPrevented && active) submitIfOwned(active, node);
     this.request();
   }
@@ -340,7 +351,7 @@ export class Scene {
       for (const child of parent.children) {
         if (child.kind !== 'element' || child.ownerDocument !== this.renderer.document) continue;
         const local = child.name === 'form' ? child === form : inside;
-        const invisible = hidden || child.ownHidden;
+        const invisible = hidden || this.hidden(child);
         const control = entryHost(child);
         const target = control.getAttribute('form');
         const belongs = target === null ? local : !!id && target === id;
@@ -379,9 +390,13 @@ export class Scene {
     if (this.renderer.document.activeElement === node) this.renderer.document.activeElement = null;
     this.live.delete(node);
   }
+  private hidden(node: TreeNode) {
+    return node.ownHidden || this.presentation?.visible(node) === false;
+  }
   private sync(node: TreeNode, seen: Set<TreeNode>, labels: Labels,
     replacements: RecordEntry[]): NativeElement {
-    const kind = node === this.renderer.host ? 'column' : controlKind(node);
+    const kind = node === this.renderer.host ? 'column' :
+      (this.presentation?.kind(node, () => controlKind(node)) ?? controlKind(node));
     if (node.name === 'input' || (node.name === 'n-input' && kind !== 'column')) {
       // A remount must never copy a retained password to an ordinary entry.
       if (node.nativeInputKind !== null && node.nativeInputKind !== kind) {
@@ -403,15 +418,17 @@ export class Scene {
     }
     // A hidden bootstrap host keeps only the empty window root. Every other
     // hidden subtree drops out of the seen set and releases its GTK resources.
-    let visible = node.ownHidden ? [] : node.children.filter(n =>
-      !n.ownHidden && n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()));
+    const hidden = labels.hidden(node);
+    let visible = hidden ? [] : node.children.filter(n =>
+      n.kind !== 'comment' && (n.kind !== 'text' || n.value.trim()) && !labels.hidden(n));
     if (node.name === 'tui-textfield') {
       visible = [...visible.filter(n => n.name === 'label'), ...visible.filter(n => n.name !== 'label')];
     }
     // A retained widget already has a window owner. Mount its new parent first.
     if (!entry && visible.some(child => this.live.has(child))) reattach = true;
     const children = kind === 'column' || kind === 'row' ? visible.map(n => this.sync(n, seen, labels, replacements)) : [];
-    const props: Props = node.ownHidden ? {gap: 0, padding: 0, align: 'stretch'} : properties(node, kind, labels, entry);
+    const props: Props = hidden ? {gap: 0, padding: 0, align: 'stretch'} : properties(node, kind, labels, entry);
+    if (!hidden) this.presentation?.style(node, kind, props);
     if (node === this.renderer.host && this.minContentWidth !== undefined) {
       props.minWidth = children.length ? this.minContentWidth : 0;
       if (children.length) {
@@ -433,6 +450,7 @@ export class Scene {
           // A delayed native event must not mutate a detached or re-created control.
           if (!this.closed && node.isConnected && !node.hiddenInTree && this.live.get(node) === record) callback(payload);
         }));
+      this.presentation?.subscribe(node, kind, on, this.renderer, this.request);
       if (kind === 'button') on('activate', () => this.activateButton(node));
       if (kind === 'toggle') on('change', event => {
         if (this.closed || node.disabled) return;
@@ -521,7 +539,8 @@ export class Scene {
     // A pre-rendered widget mounts when the window opens. Re-evaluate
     // the final order then, but leave retained focus alone on later moves.
     if (mounting && !this.focusOnMount && node.focusNative && props.enabled &&
-        (node.properties.get('autofocus') ?? node.hasAttribute('autofocus'))) {
+        (node.focusPending || (node.properties.get('autofocus') ?? node.hasAttribute('autofocus')))) {
+      node.focusPending = false;
       this.focusOnMount = node;
     }
     seen.add(node);
@@ -552,11 +571,16 @@ export class Scene {
   }
   commit() {
     if (this.closed) return;
+    this.presentation?.beginFrame();
+    try { return this.commitFrame(); }
+    finally { this.presentation?.endFrame(); }
+  }
+  private commitFrame() {
     this.focusOnMount = null;
     this.renderer.flushDestroyed();
     this.detachMoves();
     const seen = new Set<TreeNode>();
-    const labels: Labels = {explicit: new Map(), references: new Map()};
+    const labels: Labels = {explicit: new Map(), references: new Map(), hidden: node => this.hidden(node)};
     collectLabels(this.renderer.host, labels);
     const replacements: RecordEntry[] = [];
     const root = this.sync(this.renderer.host, seen, labels, replacements);

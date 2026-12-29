@@ -4,7 +4,14 @@ export { NButton, NColumn, NInput, NRow, NText, type NativeTextAlign, type Nativ
 import { createNativeApplication } from './runtime.js';
 import { configurePlatform, scheduling } from './scheduling.js';
 import { TreeNode, TreeRenderer } from './tree.js';
-import { Scene, type Gui, type NativeWindow } from './scene.js';
+import { Scene, type Gui, type NativeWindow, type ScenePresentation } from './scene.js';
+import type { RendererFactory2 } from '@angular/core';
+
+export interface NativePlatform {
+  presentation: ScenePresentation;
+  factory(renderer: TreeRenderer): RendererFactory2;
+  start?: typeof createNativeApplication;
+}
 
 export interface NativeClipboard {
   writeText(text: string): void;
@@ -62,7 +69,8 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   hostName = 'native-demo',
   options: {title: string; width: number; height: number; scroll?: {minWidth: number}} =
     {title: 'Angular native', width: 480, height: 400},
-  providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = []) {
+  providers: (Provider | EnvironmentProviders)[] | ((renderer: TreeRenderer) => (Provider | EnvironmentProviders)[]) = [],
+  platform?: NativePlatform) {
   const {scroll, ...windowOptions} = options;
   if (scroll !== undefined && (!scroll || !Number.isFinite(scroll.minWidth) ||
       scroll.minWidth < 0 || scroll.minWidth > 1048576)) {
@@ -87,11 +95,11 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
       write.call(target, text);
     },
   };
-  const {app, destroy} = await createNativeApplication(renderer, scheduling, [
+  const {app, destroy} = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
     ...(typeof providers === 'function' ? providers(renderer) : providers),
     {provide: NATIVE_CLIPBOARD, useValue: clipboard},
-  ]);
-  const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth);
+  ], platform?.factory(renderer));
+  const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth, platform?.presentation);
   function close() {
     if (closed) return;
     closed = true;
@@ -106,7 +114,7 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     });
   };
   try {
-    const instance = app.bootstrap(component, host.name).instance;
+    const instance = platform?.start ? app.components[0].instance : app.bootstrap(component, host.name).instance;
     await app.whenStable();
     scene.open();
     if (!closed) clipboardWindow = scene.window;

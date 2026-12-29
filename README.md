@@ -13,6 +13,49 @@ ticket desk without a build, see [System requirements](SYSTEM-REQUIREMENTS.md).
 For the exact scope of recorded runs, see the source checkout's
 [verification report](https://github.com/nona-friends/angular-nona-compat/blob/v0.3.0/REPORT.md).
 
+## Build an existing Angular workspace (experimental, unreleased)
+
+Use a separate directory for the toolchain. The workspace keeps its original
+`src/main.ts`, ordinary HTML, component and global CSS, package manifest,
+lockfile and TypeScript configuration. No compat import or special control is
+required. The preview accepts trusted npm workspaces using Angular 21. Install
+the packed development archive, matching build dependencies, esbuild and
+@babel/core in the external directory. Use a new output folder on each run.
+
+```sh
+./node_modules/.bin/angular-nona ../application native --elf
+./native/application
+```
+
+On Linux x86-64, `--elf` downloads the pinned Nona 0.38.0 compiler, verifies
+its SHA-256 and produces the executable. Omitting the flag stops after linking
+`application.js` for Nona. The CLI writes the inspection report and a separate
+`native.json` with inputs, linked modules, skipped scripts and hashes. Neither
+report certifies execution. See the [reproducible TodoMVC check](ci/unchanged/README.md#todomvc).
+
+The native linker resolves the normal platform-browser import to a small
+adapter for standalone bootstrap, one-root NgModule bootstrap, title and
+local navigation. Angular core still owns component creation, DI, views,
+forms, routing and scheduling. Runtime imports of platform-browser, the JIT
+compiler, Electron and Zone.js are rejected. The logical tree supplies
+focus, form ownership, event targets and limited traversal for controls.
+The runtime exposes four NodeFilter constants, without a global window or
+document. A per-window history stack has no OS back-button integration.
+
+The native path takes the default build configuration. File replacements,
+arbitrary bundler plugins, page scripts, SSR, shell markup outside the root
+component, asset copying and full CSS layout are outside this preview.
+Only named global scripts can be omitted with repeated `--skip-script path`.
+The CLI reports omissions and uses Angular 21 zoneless scheduling in place
+of the zone.js polyfill. Applications depending on Zone are unsupported.
+The style adapter handles a subset of selectors, component scoping, variables,
+visibility, flex direction, spacing, text size, alignment and hex colors.
+It reports unsupported selectors and rules. Unsupported properties or values
+may have no effect. Native double-click recognition uses two primary clicks
+within 400 ms and four logical pixels. Treat each upstream application as a
+separate compatibility check. The Angular 18–22 results for the earlier
+`angular-nona-build` command do not cover this new command.
+
 ## Inspect an existing workspace (unreleased)
 
 The development package adds `angular-nona-inspect` for **build-time analysis**.

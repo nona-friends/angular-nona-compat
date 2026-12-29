@@ -73,7 +73,7 @@ export function globalUses(babel, code, module) {
   return found
 }
 
-export async function inspectGraph({require, tools, aot, source, emitted, options}) {
+export async function inspectGraph({require, tools, aot, source, emitted, options}, platform) {
   const {build} = require('esbuild')
   const babel = require('@babel/core')
   const linker = (await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)).default
@@ -87,21 +87,40 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     absWorkingDir: tools,
     tsconfigRaw: {compilerOptions: emittedOptions(options, source, aot)},
     entryPoints: [join(aot, emitted)], write: false, bundle: true, metafile: true,
-    platform: 'neutral', target: 'es2022', format: 'esm', mainFields: ['module', 'main'],
+    platform: 'neutral', target: platform ? 'es2020' : 'es2022',
+    format: platform ? 'iife' : 'esm', mainFields: ['module', 'main'],
+    minifyWhitespace: !!platform,
     define: {ngJitMode: 'false', ngDevMode: 'false', ngServerMode: 'false'},
     plugins: [{name: 'inspect-angular-aot', setup(ctx) {
       ctx.onResolve({filter: /.*/}, args => {
         if (/^(?:angular-nona-compat(?:\/|$)|nona:|native-platform:)/.test(args.path)) {
           throw Error('Unexpected native import in ' + display(args.importer) + ': ' + args.path)
         }
+        if (platform && args.path === '@angular/platform-browser') return {path: platform.bridge}
         const kind = platformImport(args.path)
         if (!kind) return
+        if (platform) throw Error('Unsupported runtime import ' + args.path + ' in ' + display(args.importer))
         externalImports.push({module: display(args.importer), specifier: args.path, kind})
         // Record, never replace with empty modules. This graph is not executable.
         return {path: args.path, external: true}
       })
       ctx.onLoad({filter: /.*/}, async ({path}) => {
-        if (within(aot, path)) return
+        if (within(aot, path)) {
+          if (platform && /\.[cm]?js$/.test(path)) {
+            const code = readFileSync(path, 'utf8')
+            if (code.includes('provideZoneChangeDetection')) {
+              const ast = babel.parseSync(code, {configFile:false, babelrc:false, sourceType:'module'})
+              for (const stmt of ast.program.body) {
+                if (stmt.type !== 'ImportDeclaration' || stmt.source.value !== '@angular/core') continue
+                if (stmt.specifiers.some(s => s.imported?.name === 'provideZoneChangeDetection')) {
+                  throw Error(display(path) + ':' + stmt.loc.start.line + ': provideZoneChangeDetection requires Zone.js')
+                }
+              }
+            }
+          }
+          return
+        }
+        if (platform && within(platform.directory, path)) return
         if (!within(join(tools, 'node_modules'), path)) throw Error('Dependency outside external tools')
         if (!/\.[cm]?js$/.test(path)) return
         const code = readFileSync(path, 'utf8')
@@ -123,6 +142,17 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   const inputs = Object.keys(result.metafile.inputs).map(p => resolve(tools, p)).sort()
   const application = inputs.filter(file => within(aot, file))
   if (!application.includes(join(aot, emitted))) throw Error('AOT entry missing from JS graph')
+  if (platform) {
+    if (!inputs.includes(platform.bridge)) throw Error('Missing native bootstrap from @angular/platform-browser')
+    const dependencies = inputs.filter(file => within(join(tools, 'node_modules'), file)).map(display)
+    if (!dependencies.some(p => p.startsWith('node_modules/@angular/core/'))) throw Error('Missing Angular runtime')
+    const forbidden = dependencies.find(p => /node_modules\/(?:electron|zone\.js|@angular\/(?:platform-browser[^/]*|compiler|platform-server))\//.test(p))
+    if (forbidden) throw Error('Forbidden native dependency: ' + forbidden)
+    if (result.outputFiles.length !== 1 || Object.values(result.metafile.outputs).some(o => o.imports.length)) {
+      throw Error('Native JS must be self-contained')
+    }
+    return {code: result.outputFiles[0].text, dependencies, application: application.map(display)}
+  }
   const globals = []
   for (const file of application) {
     if (/\.[cm]?js$/.test(file)) globals.push(...globalUses(babel, readFileSync(file, 'utf8'), display(file)))
