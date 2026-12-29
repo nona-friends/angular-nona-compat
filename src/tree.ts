@@ -6,22 +6,33 @@ type Listener = (event: any) => boolean | void;
 // them to the logical ancestors. No global browser window or document is installed.
 class NativeEventTarget {
   readonly eventListeners = new Map<string, Set<Listener>>();
-  addEventListener(name: string, callback: Listener, _options?: unknown) {
+  private readonly once = new WeakMap<Listener, Set<string>>();
+  addEventListener(name: string, callback: Listener, options?: unknown) {
     const listeners = this.eventListeners.get(name) ?? new Set<Listener>();
+    if (listeners.has(callback)) return;
+    if ((options as {once?: boolean} | undefined)?.once) {
+      const events = this.once.get(callback) ?? new Set<string>();
+      events.add(name);
+      this.once.set(callback, events);
+    }
     listeners.add(callback); this.eventListeners.set(name, listeners);
   }
   removeEventListener(name: string, callback: Listener, _options?: unknown) {
+    this.once.get(callback)?.delete(name);
     const listeners = this.eventListeners.get(name);
     listeners?.delete(callback);
     if (!listeners?.size) this.eventListeners.delete(name);
   }
   deliver(name: string, event: unknown) {
     for (const callback of [...(this.eventListeners.get(name) ?? [])]) {
-      if (this.eventListeners.get(name)?.has(callback)) callback(event);
+      if (!this.eventListeners.get(name)?.has(callback)) continue;
+      if (this.once.get(callback)?.has(name)) this.removeEventListener(name, callback);
+      callback(event);
     }
   }
 }
 type Kind = 'element' | 'text' | 'comment';
+export type BlockAlignment = 'start' | 'center' | 'end' | 'nearest';
 
 export class TreeNode extends NativeEventTarget {
   parent: TreeNode | null = null;
@@ -32,6 +43,7 @@ export class TreeNode extends NativeEventTarget {
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
+  get hasTabIndex() { return this.hasAttribute('tabindex') || this.properties.has('tabIndex'); }
   // Reflect [hidden] into the same attribute used by hidden and [attr.hidden].
   // Keep the node attached so Angular can update its state while it has no widget.
   get hidden() { return this.hasAttribute('hidden'); }
@@ -98,12 +110,35 @@ export class TreeNode extends NativeEventTarget {
   }
   getAttribute(name: string) { return this.attributes.get(name) ?? null; }
   setAttribute(name: string, value: string) {
+    const repaint = name === 'class' && this.getAttribute(name) !== value;
     if (name === 'id' && this.properties.has(name)) this.properties.set(name, String(value));
+    if (name === 'tabindex' && this.properties.has('tabIndex')) this.properties.set('tabIndex', Number(value));
     this.attributes.set(name, String(value));
+    if (repaint) this.ownerDocument?.invalidate?.();
   }
   removeAttribute(name: string) {
     if (name === 'id') this.properties.delete(name);
-    this.attributes.delete(name);
+    if (name === 'tabindex') this.properties.delete('tabIndex');
+    if (this.attributes.delete(name) && name === 'class') this.ownerDocument?.invalidate?.();
+  }
+  querySelector(selector: string): TreeNode | null {
+    const query = this.ownerDocument?.query;
+    if (!query) return unsupported('querySelector outside a native workspace');
+    return query(this, selector);
+  }
+  scrollIntoView(options: {block?: BlockAlignment; inline?: string; behavior?: string} | boolean = {}) {
+    const settings: {block?:BlockAlignment; inline?:string; behavior?:string} =
+      typeof options === 'boolean' ? {block:options ? 'start' : 'end'} : options;
+    const block = settings.block ?? 'start';
+    if (!['start','center','end','nearest'].includes(block) ||
+        (settings.inline ?? 'nearest') !== 'nearest' ||
+        !['auto','instant'].includes(settings.behavior ?? 'auto') ||
+        Object.keys(settings).some(key => !['block','inline','behavior'].includes(key))) {
+      return unsupported('scrollIntoView options');
+    }
+    if (!this.isConnected || this.hiddenInTree) return;
+    this.ownerDocument!.pendingScroll = {target:this, block};
+    this.ownerDocument!.invalidate?.();
   }
   hasAttribute(name: string) { return this.attributes.has(name); }
   matches(selector: string): boolean {
@@ -163,19 +198,36 @@ export class TreeNode extends NativeEventTarget {
     if (this.properties.has('selectedIndex')) this.properties.set('selectedIndex', index);
     options.forEach((option, position) => option.properties.set('selected', position === index));
   }
-  focusNative: (() => void) | null = null;
+  focusNative: ((preventScroll?: boolean) => void) | null = null;
   focusPending = false;
+  focusPreventScroll = false;
   // Outlives a GTK widget when a template is hidden or detached.
   nativeInputKind: string | null = null;
-  focus() {
-    if (this.hiddenInTree) return;
+  focus(options?: {preventScroll?: boolean; focusVisible?: boolean}) {
+    if (this.hiddenInTree || this.disabled) return;
+    const preventScroll = !!options?.preventScroll;
+    if (this.isConnected && this.ownerDocument &&
+        (this.ownerDocument.pendingScroll || this.ownerDocument.pendingFocus)) {
+      // A retained control may still be outside the native clip. Scroll
+      // after layout before asking the host to focus its control. Keep
+      // the last explicit request, even if it allows scrolling.
+      this.ownerDocument.pendingFocus = {target:this, preventScroll};
+      this.ownerDocument.invalidate?.();
+      return;
+    }
     // A view can ask for focus between Angular insertion and the native frame.
-    if (!this.focusNative && ['input','textarea','button','select'].includes(this.name)) {
+    if (!this.focusNative && ['input','textarea','button','select','a'].includes(this.name)) {
       this.focusPending = this.isConnected;
+      this.focusPreventScroll = preventScroll;
+      return;
+    }
+    if (!this.focusNative && this.hasTabIndex && this.isConnected) {
+      this.ownerDocument!.pendingFocus = {target:this, preventScroll};
+      this.ownerDocument!.invalidate?.();
       return;
     }
     if (!this.focusNative) throw Error('Native focus unavailable for ' + this.name);
-    this.focusNative();
+    this.focusNative(preventScroll);
   }
   submitNative: ((submitter: TreeNode | null) => void) | null = null;
   requestSubmit(submitter: TreeNode | null = null) {
@@ -247,6 +299,10 @@ function unsupported(operation: string): never {
 
 export class NativeDocument extends NativeEventTarget {
   childrenChanged?: () => void;
+  invalidate?: () => void;
+  query?: (root:TreeNode, selector:string) => TreeNode | null;
+  pendingScroll?: {target:TreeNode; block:BlockAlignment};
+  pendingFocus?: {target:TreeNode; preventScroll:boolean};
   readonly defaultView = Object.assign(new NativeEventTarget(), {
     navigator: {userAgent: 'Nona GTK Desktop', platform: 'Linux', maxTouchPoints: 0},
     HTMLElement: TreeNode,
@@ -281,6 +337,7 @@ export class TreeRenderer implements Renderer2 {
   private readonly destroyedRoots = new Set<TreeNode>();
   constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) {
     this.document = new NativeDocument(host);
+    this.document.invalidate = changed;
     if (host.name === 'form') this.bindForm(host);
   }
   // Programmatic submission dispatches only a logical event. Never send a
@@ -327,6 +384,8 @@ export class TreeRenderer implements Renderer2 {
     if (node.kind !== 'element') node.value = '';
   }
   dispose() {
+    this.document.pendingScroll = this.document.pendingFocus = undefined;
+    this.document.query = this.document.invalidate = undefined;
     this.flushDestroyed();
     this.clearSubtree(this.host);
     this.document.activeElement = null;
@@ -402,6 +461,7 @@ export class TreeRenderer implements Renderer2 {
       unsupported('property ' + name);
     }
     if (name === 'id') node.setAttribute('id', String(value));
+    if (name === 'tabIndex') node.setAttribute('tabindex', String(value));
     if (name === 'hidden') node.hidden = Boolean(value);
     else node.properties.set(name, value);
     this.changed();

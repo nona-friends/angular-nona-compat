@@ -6,12 +6,12 @@ import {
 import {CommonModule, PlatformLocation, ViewportScroller} from '@angular/common';
 import {openNative, type NativePlatform} from '../src/native.js';
 import type {TreeNode, TreeRenderer} from '../src/tree.js';
-import {StyleEngine} from './css.js';
+import {queryDescendant, StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
 import {sheets} from './sheets.js';
 import {disposeTimers} from './timers.js';
 import {stopWatching} from './lookup.js';
-import {attachViewport, captureEvent, disposeViewport, resize} from './viewport.js';
+import {attachViewport, captureEvent, disposeViewport, resize, scroll, scrollPosition} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -19,7 +19,7 @@ declare const nativeHost: Parameters<typeof openNative>[0] & {
   scrollToY?(y: number): void;
   scrollY?(): number;
 };
-declare const nativeOptions: {title: string; width: number; height: number};
+declare const nativeOptions: {title: string; width: number; height: number; scroll?: {minWidth: number}};
 
 // Angular Router owns matching, redirects, transitions, events and RouterLink.
 // Only the desktop window's history is platform-specific.
@@ -56,7 +56,9 @@ export class Title {
 }
 
 class NativeViewport extends ViewportScroller {
-  getScrollPosition():[number,number] { return [0,nativeHost.scrollY?.() ?? 0]; }
+  getScrollPosition():[number,number] {
+    return nativeOptions.scroll ? scrollPosition() : [0,nativeHost.scrollY?.() ?? 0];
+  }
   scrollToPosition([x,y]:[number,number],options?:ScrollOptions) {
     if (x!==0 || options?.behavior==='smooth' || !nativeHost.scrollToY) {
       throw Error('Unsupported native scroll position or behavior');
@@ -93,6 +95,7 @@ function componentRenderer(css: StyleEngine, renderer: TreeRenderer, host: TreeN
 export class BrowserModule {}
 
 function bindEvents(renderer: TreeRenderer) {
+  renderer.document.query = queryDescendant;
   attachViewport(renderer.document);
   const listen = renderer.listen.bind(renderer);
   renderer.listen = (target, name, callback) =>
@@ -126,7 +129,7 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
       bindEvents(renderer);
       return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};
     },
-    presentation: {...createPresentation(css), resize},
+    presentation: {...createPresentation(css), resize, scroll},
     dispose,
     start,
   });

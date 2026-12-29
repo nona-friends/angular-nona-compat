@@ -67,7 +67,8 @@ export async function buildNative({graphInput, report, options, values, output, 
   if (blocked.length || unresolved.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
       ...unresolved.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key +
-        (site.event === undefined ? '' : '(' + JSON.stringify(site.event) + ')'))]
+        (site.event === undefined ? '' : '(' + JSON.stringify(site.event) + ')') +
+        (site.reason ? ' (' + site.reason + ')' : ''))]
     const first = diagnostics.filter(line => line.startsWith(graphInput.emitted + ':'))
     const rest = diagnostics.filter(line => !line.startsWith(graphInput.emitted + ':'))
     throw Error('Unsupported host requirements. See inspection.json\n' + [...first,...rest].slice(0, 20).join('\n'))
@@ -99,6 +100,10 @@ export async function buildNative({graphInput, report, options, values, output, 
   }
   const {code, dependencies, application} = await inspectGraph(graphInput, platform)
   const window = {title: report.project, width: 640, height: 640}
+  const {scrollSites} = report
+  if (scrollSites.length || eventSites.some(site => site.event === 'scroll' && site.subscribes)) {
+    window.scroll = {minWidth:0}
+  }
   const preamble = platform.zone ? disabledPatches.map(name =>
     'globalThis.__Zone_disable_' + name + '=true;\n').join('') : ''
   const js = 'const nativeHost=process.getBuiltinModule("nona:gui");\nconst nativeOptions=' +
@@ -106,7 +111,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls, viewportSites,
-    preload:report.preload, preloadSites, eventSites, treeSites,
+    preload:report.preload, preloadSites, eventSites, treeSites, scrollSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')

@@ -66,12 +66,30 @@ def label(nodes, name):
 
 if sys.argv[3] == "lookup":
     find(a.ROLE_LABEL, "Ready")
+
+    def revealed(nodes):
+        if not label(nodes, "Focused") or not label(nodes, "Scroll " + str(2 * iteration + 1)):
+            return None
+        first = next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON and n.name == "Disabled"), None)
+        active = next((n for n in nodes if n.getRole() == a.ROLE_TEXT and
+                       n.getState().contains(a.STATE_FOCUSED)), None)
+        if first is None or active is None or first.getState().contains(a.STATE_SENSITIVE):
+            return None
+        top = first.queryComponent().getExtents(a.WINDOW_COORDS)
+        bottom = active.queryComponent().getExtents(a.WINDOW_COORDS)
+        # The content surface is 640 logical pixels tall. The two controls
+        # span the row. Allow the native top inset reported by AT-SPI.
+        center = (top.y + bottom.y + bottom.height) / 2
+        if 288 <= center <= 352 and top.height > 0 and bottom.height > 0 and top.y < bottom.y:
+            return center
+
     for iteration in range(2):
         click(find(a.ROLE_PUSH_BUTTON, "Add field"))
-        until("original lookup and native focus", lambda nodes: label(nodes, "Focused") and
-              any(n.getRole() == a.ROLE_TEXT and n.getState().contains(a.STATE_FOCUSED) for n in nodes))
+        center = until("original reveal, scroll event and native focus", revealed)
+        print("PASS GTK row center", center)
         click(find(a.ROLE_PUSH_BUTTON, "Remove field"))
         until("removed field", lambda nodes: label(nodes, "Removed") and
+              label(nodes, "Scroll " + str(2 * iteration + 2)) and
               not any(n.getRole() == a.ROLE_TEXT for n in nodes))
         click(find(a.ROLE_PUSH_BUTTON, "Check missing"))
         find(a.ROLE_LABEL, "Missing")

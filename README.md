@@ -102,7 +102,29 @@ calls and `document.activeElement` reads against the attached renderer
 tree. The first matching element in current tree order wins. With no
 focused control, the root host represents the active surface. A returned
 node is a renderer handle and supports only operations the renderer
-implements. Chained layout and scrolling calls remain unresolved.
+implements. Its `querySelector` searches descendants in tree order using
+the supported CSS selector subset. Unsupported selectors raise a diagnostic.
+
+A call to `scrollIntoView` or a direct registration of a window scroll
+handler in the emitted application requests a single native scrolling
+surface. The linker inventories method calls in `scrollSites` without
+changing the receiving object. A method name alone cannot prove a value
+is a renderer node. Calls on other receivers may also enable the surface.
+A call chained directly from an ID lookup
+requires one literal `block` option, one of `start`, `center`, `end` and
+`nearest`. Native requests use the committed geometry after view updates.
+Focus with `preventScroll` preserves this placement. A focusable plain row
+uses the shared canvas and a logical focus target. GTK controls the focus
+indicator. Nested scroll containers and smooth scrolling are unsupported.
+Inline text without its own widget uses the containing text box.
+
+The renderer forwards changed offsets through `window.onscroll` and direct
+`window.addEventListener('scroll', fn)` registrations. Repeated viewport
+notifications without motion are ignored. The logical window is the event
+target. Angular's `ViewportScroller.getScrollPosition()` reads these
+committed offsets. An Angular HostListener alone does not request the
+surface. Browser layout measurement, anchor offsets and browser scroll
+history are outside this adapter.
 
 For code waiting for an Angular view to appear, the linker recognizes
 a local `const` initialized by `new MutationObserver(() => ...)` when the
