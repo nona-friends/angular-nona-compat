@@ -52,25 +52,70 @@ export function platformImport(name) {
 // modules. Binding names, strings and object property names are not globals.
 const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements)$/
 export function globalUses(babel, code, module) {
+  return hostReferences(babel, code, module).globals
+}
+
+const timer = /^(?:set|clear)(?:Timeout|Interval)$/
+
+// Both passes use the same AST check. A reference alone does not imply a
+// call. In particular, leave optional access, writes and aliases unresolved.
+export function hostReferences(babel, code, module, timerImport) {
   const found = []
-  if (!/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements)\b/.test(code)) return found
-  babel.transformSync(code, {babelrc: false, configFile: false, code: false, ast: false,
-    sourceType: 'unambiguous', plugins: [({types: t}) => ({visitor: {
-      ReferencedIdentifier(path) {
-        const name = path.node.name
-        if (!hostName.test(name) || path.scope.getBinding(name)) return
-        let key = name
-        let cursor = path
-        while ((t.isMemberExpression(cursor.parent) || t.isOptionalMemberExpression(cursor.parent))
-          && cursor.parent.object === cursor.node) {
-          key += cursor.parent.computed ? '[computed]' : '.' + cursor.parent.property.name
-          cursor = cursor.parentPath
+  const timerCalls = []
+  const edits = []
+  const result = {globals:found, timerCalls, code}
+  if (!/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+  const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
+  const t = babel.types
+  let alias
+  babel.traverse(ast, {
+    Program(path) {
+      if (timerImport) alias = path.scope.generateUidIdentifier('nativeTimers').name
+    },
+    ReferencedIdentifier(path) {
+      const name = path.node.name
+      if (!(hostName.test(name) || timer.test(name) || name === 'globalThis') || path.scope.getBinding(name)) return
+      let key = name
+      let cursor = path
+      while ((t.isMemberExpression(cursor.parent) || t.isOptionalMemberExpression(cursor.parent))
+        && cursor.parent.object === cursor.node) {
+        key += cursor.parent.computed ? '[computed]' : '.' + cursor.parent.property.name
+        cursor = cursor.parentPath
+      }
+      const {line, column} = path.node.loc.start
+      const site = {module, line, column: column + 1, key}
+      const method = cursor === path ? name : cursor.node.property.name
+      const direct = cursor === path || ((name === 'window' || name === 'globalThis') &&
+        cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
+      if (direct && timer.test(method) && t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node) {
+        site.adapter = 'timer'
+        timerCalls.push(site)
+        if (timerImport) edits.push([cursor.node.start, cursor.node.end, method])
+      }
+      if (hostName.test(name)) found.push(site)
+      if (!site.adapter && timer.test(name)) found.push(site)
+      if (!site.adapter && name === 'globalThis') {
+        const access = path.parent
+        if (t.isUnaryExpression(access, {operator:'typeof'})) return
+        if (access.object !== path.node || !access.property) {
+          // A detached receiver could escape this module's timer pool.
+          found.push(site)
+        } else {
+          const first = access.computed ? access.property.value : access.property.name
+          if (first === undefined || first === 'globalThis' || timer.test(first) || hostName.test(first)) found.push(site)
         }
-        const {line, column} = path.node.loc.start
-        found.push({module, line, column: column + 1, key})
-      },
-    }})]})
-  return found
+      }
+    },
+  })
+  if (edits.length) {
+    // Report locations in the original, pre-link AOT files. The import is
+    // hoisted by ESM even when it follows the last statement of the module.
+    for (const [start,end,method] of edits.sort((a,b) => b[0]-a[0])) {
+      code = code.slice(0,start) + alias + '.' + method + code.slice(end)
+    }
+    result.code = code + '\nimport { timers as ' + alias + ' } from ' + JSON.stringify(timerImport) + ';\n'
+  }
+  return result
 }
 
 export async function inspectGraph({require, tools, aot, source, emitted, options}, platform) {
@@ -120,8 +165,13 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
               }
             }
           }
-          if (platform?.entryCode !== undefined && path === join(aot,emitted)) {
-            return {contents:platform.entryCode,loader:'js',resolveDir:dirname(path)}
+          if (platform && /\.[cm]?js$/.test(path)) {
+            const entry = platform.entryCode !== undefined && path === join(aot,emitted)
+            if (!entry && !platform.timerModules.has(display(path))) return
+            const code = entry ? platform.entryCode : readFileSync(path, 'utf8')
+            const linked = hostReferences(babel, code, display(path), slash(join(platform.directory,'workspace/timers.js')))
+            if (linked.globals.some(site => !site.adapter)) throw Error('Unresolved host access in ' + display(path))
+            return {contents:linked.code, loader:'js', resolveDir:dirname(path)}
           }
           return
         }
@@ -162,11 +212,15 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     return {code: result.outputFiles[0].text, dependencies, application: application.map(display)}
   }
   const globals = []
+  const timerCalls = []
   for (const file of application) {
-    if (/\.[cm]?js$/.test(file)) globals.push(...globalUses(babel, readFileSync(file, 'utf8'), display(file)))
+    if (!/\.[cm]?js$/.test(file)) continue
+    const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file))
+    globals.push(...refs.globals)
+    timerCalls.push(...refs.timerCalls)
   }
   externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier))
   return {applicationModules: application.length, dependencies: inputs.length - application.length,
     partialLibraries: partialLibraries.sort((a, b) => a.module.localeCompare(b.module)),
-    externalImports, globals, jsWarnings: result.warnings.length}
+    externalImports, globals, timerCalls, jsWarnings: result.warnings.length}
 }

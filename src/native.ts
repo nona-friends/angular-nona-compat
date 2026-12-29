@@ -1,4 +1,4 @@
-import { Component, InjectionToken, NgZone, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
+import { ApplicationRef, Component, ENVIRONMENT_INITIALIZER, inject, InjectionToken, NgZone, signal, type Type, type Provider, type EnvironmentProviders } from '@angular/core';
 import { NButton, NColumn, NInput, NText } from './controls.js';
 export { NButton, NColumn, NInput, NRow, NText, type NativeTextAlign, type NativeWidth } from './controls.js';
 import { createNativeApplication } from './runtime.js';
@@ -11,6 +11,7 @@ export interface NativePlatform {
   presentation: ScenePresentation;
   factory(renderer: TreeRenderer): RendererFactory2;
   start?: typeof createNativeApplication;
+  dispose?(): void;
 }
 
 export interface NativeClipboard {
@@ -98,8 +99,27 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   let started: Awaited<ReturnType<typeof createNativeApplication>> | undefined;
   let scene: Scene;
   let zone: NgZone | null;
+  let listening = false;
+  function listenForDestroy(app: ApplicationRef) {
+    // Angular stops dispatching destroy listeners when a client hook throws.
+    // Register before the module's root component can add its own listener.
+    app.onDestroy(() => {
+      if (closed || !started) return;
+      closed = true;
+      clipboardWindow = undefined;
+      // Component hooks run synchronously after the application listeners.
+      queueMicrotask(release);
+    });
+    listening = true;
+  }
   try {
     started = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
+      // Angular resolves every multi-provider factory before running any
+      // initializer. A client factory can itself register a destroy listener.
+      {provide: ENVIRONMENT_INITIALIZER, multi: true, useFactory: () => {
+        listenForDestroy(inject(ApplicationRef));
+        return () => {};
+      }},
       ...(typeof providers === 'function' ? providers(renderer) : providers),
       {provide: NATIVE_CLIPBOARD, useValue: clipboard},
     ], platform?.factory(renderer));
@@ -112,8 +132,12 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   const {app} = started;
   function release() {
     try { started?.destroy(); } finally {
-      if (scene) scene.dispose();
-      else renderer.dispose();
+      try {
+        if (scene) scene.dispose();
+        else renderer.dispose();
+      } finally {
+        platform?.dispose?.();
+      }
     }
   }
   function close() {
@@ -122,15 +146,8 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     clipboardWindow = undefined;
     release();
   }
-  // Angular invokes these callbacks before component destroy hooks. Stop
-  // painting immediately, but let Angular finish before releasing its
-  // platform and the renderer. A native close owns its own teardown.
-  app.onDestroy(() => {
-    if (closed) return;
-    closed = true;
-    clipboardWindow = undefined;
-    queueMicrotask(release);
-  });
+  // A custom platform can supply an application without using our providers.
+  if (!listening) listenForDestroy(app);
   // A zoned application may keep an interval alive for its entire lifetime.
   // A completed Renderer2 batch can be painted without waiting for that timer.
   const paint = () => {

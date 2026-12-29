@@ -37,7 +37,7 @@ const flatten=n=>n?[n,...n.children.flatMap(flatten)]:[];
 const all=kind=>flatten(win?.root).filter(n=>n.kind===kind);
 const captions=()=>all('text').map(n=>n.props.text);
 const button=name=>all('button').find(n=>n.props.text===name);
-const flush=()=>process.argv[2]==='zone' ? app.frameApplied() : app.applied();
+const flush=()=>['zone','close-error'].includes(process.argv[2]) ? app.frameApplied() : app.applied();
 async function until(test){
   const start=performance.now();
   while(!test()){
@@ -64,9 +64,12 @@ async function emit(el,event,detail={}){
   el.events.get(event)(detail);
   await flush();
 }
+ctx.rejectBootstrap=process.argv[2]==='reject';
+ctx.failClose=process.argv[2]==='close-error';
+ctx.failFactory=process.argv.includes('--early-listener');
 ctx.failWindow=process.argv.includes('--fail-window');
 runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
-await until(()=>ctx.failWindow ? ctx.startupError : !!app);
+await until(()=>ctx.rejectBootstrap ? ctx.rejected : ctx.failWindow ? ctx.startupError : !!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
 if(['module','styles'].includes(process.argv[2])){
@@ -80,7 +83,18 @@ if(['module','styles'].includes(process.argv[2])){
   assert.equal('EventTarget' in ctx,false);
   assert.equal('XMLHttpRequest' in ctx,false);
 }
-if(ctx.failWindow){
+if(ctx.rejectBootstrap){
+  assert.match(ctx.rejected,/requires one declared AOT bootstrap component/);
+  assert.ok(!win && !app);
+  console.log('PASS interval cleanup after early module rejection');
+} else if(ctx.failClose){
+  const destroy = process.argv.includes('--destroy-module') ? () => ctx.testModule.destroy() :
+    process.argv.includes('--destroy-app') ? () => app.app.destroy() : () => app.close();
+  assert.throws(destroy,/Close failure/);
+  await new Promise(done=>setImmediate(done));
+  assert.ok(win.closed);
+  console.log('PASS interval cleanup despite failing application destroy hook');
+} else if(ctx.failWindow){
   assert.equal(ctx.startupError,'Test window unavailable');
   assert.ok(!app && !win && !ctx.testModule);
   assert.equal(ctx.destroyed,1);
@@ -196,8 +210,8 @@ if(ctx.failWindow){
   console.log('PASS public ApplicationRef.destroy released the native window');
   app.close();
 }
-if(!ctx.failWindow)assert.ok(win.closed && app.app.destroyed);
+if(!ctx.rejectBootstrap && !ctx.failClose && !ctx.failWindow) assert.ok(win.closed && app.app.destroyed);
 assert.equal([...nodes].reduce((n,x)=>n+x.events.size,0),0);
 assert.deepEqual(errors,[]);
 console.log('CSS diagnostics',diagnostics);
-console.log('PASS window close and listener cleanup');
+if(!ctx.rejectBootstrap && !ctx.failClose && !ctx.failWindow) console.log('PASS window close and listener cleanup');
