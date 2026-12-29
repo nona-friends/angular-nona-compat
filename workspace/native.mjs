@@ -81,7 +81,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const mediaSites = report.globals.filter(site => site.adapter === 'media')
   const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const eventSites = report.globals.filter(site => site.adapter === 'event')
-  const treeSites = report.globals.filter(site => ['lookup','children'].includes(site.adapter))
+  const treeSites = report.globals.filter(site => ['lookup','children','typeGuard'].includes(site.adapter))
   const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier +

@@ -64,6 +64,21 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "guards":
+    find(a.ROLE_LABEL, "Ready")
+    entry = find(a.ROLE_TEXT)
+    click(entry)
+    for query, expected in (("gen", "Generator / Key generator / Tools"), ("zzz", "No matches")):
+        key("ctrl+a")
+        subprocess.run(["xdotool", "type", query], check=True, timeout=5)
+        until(expected, lambda nodes: entry_value(entry) == query and label(nodes, expected))
+        print("PASS GTK input guards", expected, flush=True)
+    click(find(a.ROLE_PUSH_BUTTON, "Clear"))
+    until("clear", lambda nodes: entry_value(entry) == "" and label(nodes, "Ready"))
+    key("alt+F4")
+    sys.exit(0)
+
+
 if sys.argv[3] == "animations":
     find(a.ROLE_LABEL, "Ready")
     for expected in ("bright 240ms 1 / 1", "dim 240ms 2 / 2"):

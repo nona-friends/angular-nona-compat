@@ -184,6 +184,17 @@ snapshot with indexed reads, `length`, `item(index)` and iteration. A saved
 snapshot retains the original handles across a tracked move or removal.
 This provides no browser globals, DOM constructors or live collections.
 
+In application code, the linker recognizes direct `instanceof` tests against
+unbound `Node`, `Element`, `HTMLElement` and the HTML constructors for inputs,
+buttons, forms, labels, selects, text areas, anchors, spans and divs. These
+tests check the retained node's identity, kind and tag. Text and comment
+nodes satisfy only the Node check. Local bindings keep their normal meaning.
+Aliasing a browser constructor, constructing a DOM object and reading its
+prototype remain unsupported. The linker records each test in `treeSites`.
+Element handles support `matches()` and `closest()` with the same selector
+subset. The latter checks the element itself and then its ancestors. See the
+[settings search exercise](ci/unchanged/README.md#event-target-types).
+
 On a renderer handle, `offsetWidth` and `offsetHeight` read the rounded
 bounds of the element's own widget from the most recent native layout.
 Wait for that frame before measuring updates. A read never forces a layout.

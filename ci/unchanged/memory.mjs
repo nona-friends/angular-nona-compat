@@ -94,7 +94,7 @@ assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
 assert.equal('MutationObserver' in ctx,false);
-if(['module','major','styles','lookup','media','target','query','builtins'].includes(process.argv[2])){
+if(['module','major','styles','lookup','media','target','query','builtins','guards'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -245,6 +245,38 @@ if(ctx.rejectBootstrap){
   assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
+} else if(process.argv[2]==='guards'){
+  for(const key of ['Node','Element','HTMLElement','HTMLInputElement','HTMLButtonElement']) {
+    assert.equal(key in ctx,false,key);
+  }
+  const page=app.instance;
+  const entry=all('entry')[0], clear=button('Clear');
+  assert.ok(entry && clear);
+  assert.deepEqual(captions(),['Ready']);
+  entry.focus();
+  await emit(entry,'input',{text:'gen'});
+  await until(()=>captions().includes('Generator / Key generator / Tools'));
+  const field=page.input;
+  assert.equal(field,app.renderer.document.activeElement);
+  assert.ok(field.matches(':scope'));
+  assert.ok(field.matches('section[role="group"] > input:is(#search,.another)'));
+  assert.equal(field.closest('section, #search'),field);
+  assert.equal(field.closest(':scope[role="group"]'),null);
+  assert.equal(field.closest('div,section'),field.parentElement);
+  assert.throws(()=>field.matches('input, :unsupported'),/Unsupported native query selector/);
+  assert.throws(()=>field.closest(''),/Unsupported native query selector/);
+  await emit(entry,'input',{text:'zzz'});
+  await until(()=>captions().includes('No matches'));
+  assert.equal(page.query(),'zzz');
+  await emit(clear,'activate');
+  await until(()=>captions().includes('Ready') && entry.props.text==='');
+  assert.equal(all('entry')[0],entry);
+  assert.equal(button('Clear'),clear);
+  assert.equal(page.input,field);
+  assert.deepEqual([page.inputs,page.reads,page.checks,page.query()],[2,2,1,'']);
+  app.close();
+  assert.equal(clear.events.size+entry.events.size,0);
+  console.log('PASS native input guards, original ranking, text and comment checks, reset without echo');
 } else if(process.argv[2]==='animations'){
   assert.equal('Element' in ctx,false);
   assert.equal('HTMLElement' in ctx,false);
@@ -559,11 +591,23 @@ if(ctx.rejectBootstrap){
   const paragraph=all('text').find(n=>n.props.text==='Готово');
   assert.equal(paragraph.props.color,'#2468ab');
   assert.equal(paragraph.props.background,'#fffabc');
+  const label=all('text').find(n=>n.props.text==='Accessible name');
+  assert.ok(label.props.fontSize>0 && label.props.lineHeight>0);
+  assert.equal(label.props.color,'#00000000');
+  assert.equal(label.props.height,65);
+  const small=all('text').find(n=>n.props.text==='Small');
+  assert.equal(small.props.fontSize,1);
+  assert.equal(small.props.color,'#000000');
   await emit(first,'activate');
   await until(()=>button('Count 2'));
   assert.equal(paragraph,all('text').find(n=>n.props.text==='Готово'));
   assert.equal(paragraph.props.color,'#000000');
   assert.equal(paragraph.props.background,'#00000000');
+  assert.equal(label,all('text').find(n=>n.props.text==='Accessible name'));
+  assert.equal(label.props.color,'#000000');
+  assert.equal(label.props.fontSize,18);
+  assert.equal(label.props.lineHeight,22);
+  assert.equal(label.props.height,32);
   app.close();
   assert.equal(ctx.destroyed,1);
   console.log('PASS Angular module, click, view update, component CSS and teardown');
@@ -581,6 +625,9 @@ if(ctx.rejectBootstrap){
     await emit(header,'keyup',{keyval:0xff0d});
     await until(()=>captions().includes(text));
   }
+  const master=all('text').find(n=>n.props.text==='Toggle All Input');
+  assert.ok(master.props.fontSize>0 && master.props.lineHeight>0);
+  assert.equal(master.props.color,'#00000000');
   assert.equal(header,all('entry')[0]);
   await emit(all('toggle')[1],'change',{checked:true});
   await until(()=>captions().some(s=>s.includes('1 item left')));

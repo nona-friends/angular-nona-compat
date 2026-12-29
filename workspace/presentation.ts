@@ -31,13 +31,14 @@ function appearance(css:StyleEngine,node:TreeNode,kind:string,props:Record<strin
   const s=css.computed(node);
   const px=(key:string)=>{
     const raw=s.get(key);
-    if (raw && /^(?:0|\d+(?:\.\d+)?px)$/.test(raw)) return Math.min(2000,Math.round(parseFloat(raw)));
+    const round=(value:number)=>Math.min(2000,Math.max(key==='font-size' && value>0 ? 1 : 0, Math.round(value)));
+    if (raw && /^(?:0|\d+(?:\.\d+)?px)$/.test(raw)) return round(parseFloat(raw));
     if (raw && /^(?:\d+\.?\d*|\.\d+)rem$/.test(raw)) {
       let root=node;
       while(root.parent) root=root.parent;
       const base=css.computed(root).get('font-size')||'';
       const size=/^\d+(?:\.\d+)?px$/.test(base)?parseFloat(base):16;
-      return Math.min(2000,Math.round(parseFloat(raw)*size));
+      return round(parseFloat(raw)*size);
     }
     return undefined;
   };
@@ -50,14 +51,17 @@ function appearance(css:StyleEngine,node:TreeNode,kind:string,props:Record<strin
   }
   if (kind==='text') {
     const size=px('font-size') ?? Number(props.fontSize || 16);
-    props.fontSize=size;
+    // GTK text metrics must be positive. Keep the caption for accessibility
+    // and its CSS box for layout while suppressing glyphs at font-size: 0.
+    props.fontSize=Math.max(1,size);
     props.height=px('height') ?? Math.max(Number(props.height || 0),Math.ceil(size*1.3));
     const color=s.get('color'), bg=s.get('background-color') || s.get('background');
     props.color=color && /^#[0-9a-f]{6}$/i.test(color) ? color : props.color ?? '#000000';
     props.background=bg && /^#[0-9a-f]{6}$/i.test(bg) ? bg : props.background ?? '#00000000';
     const align = s.get('text-align') ?? props.textAlign;
     props.textAlign = align==='right'||align==='end' ? 'end' : align==='center' ? 'center' : 'start';
-    props.lineHeight=Math.ceil(size*1.2);
+    props.lineHeight=Math.max(1,Math.ceil(size*1.2));
+    if (size===0) props.color='#00000000';
   }
   if (kind==='row'||kind==='column'||kind==='text') props.pointerEvents=true;
   if (!node.properties.has('native:animation')) return;

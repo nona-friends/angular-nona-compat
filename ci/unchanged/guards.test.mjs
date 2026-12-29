@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict'
+import {execFileSync, spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
+import {basename, join, relative, resolve} from 'node:path'
+import {test} from 'node:test'
+import {fileURLToPath} from 'node:url'
+import {buildProfile} from './lock.mjs'
+
+const tools = resolve(process.argv[2])
+const upstream = resolve(process.argv[3])
+const cli = join(tools,'node_modules/angular-nona-compat/workspace-cli.mjs')
+const elf = process.argv.includes('--elf')
+const keep = elf || process.argv.includes('--keep')
+const memory = fileURLToPath(new URL('./memory.mjs',import.meta.url))
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const hash = path => sha(readFileSync(path))
+const json = path => JSON.parse(readFileSync(path,'utf8'))
+
+function snapshot(dir) {
+  return readdirSync(dir,{recursive:true,withFileTypes:true}).map(item => {
+    const name = join(item.parentPath,item.name)
+    if (item.isSymbolicLink()) return [relative(dir,name),'link:' + readlinkSync(name)]
+    assert.ok(item.isDirectory() || item.isFile())
+    return [relative(dir,name),item.isDirectory() ? null : hash(name)]
+  }).sort()
+}
+
+// Run the upstream ranking function against synthetic entries in a separate
+// Angular project. Neither the input helper nor its compiled bundle is published.
+test('Angular event target guards with the original settings search function', () => {
+  const file = 'apps/desktop/src/app/accounts/settings/search/search-settings.ts'
+  const original = readFileSync(join(upstream,file))
+  const blob = createHash('sha1').update('blob ' + original.length + '\0').update(original).digest('hex')
+  assert.equal(blob,'84f6e3447966ae6688c8780655a71406a2088a00')
+  const {manifest,lock} = buildProfile(json(join(upstream,'package-lock.json')),[
+    '@angular/core','@angular/common','@angular/compiler','@angular/compiler-cli',
+    '@angular/platform-browser','typescript','rxjs','tslib',
+  ])
+  manifest.name = lock.name = lock.packages[''].name = 'guards-test'
+  manifest.scripts = {build:'ngc -p tsconfig.json'}
+  for (const [name,version] of Object.entries(manifest.dependencies)) {
+    if (name.startsWith('@angular/')) assert.equal(version,'21.2.20',name)
+    assert.equal(json(join(tools,'node_modules',name,'package.json')).version,version,name)
+  }
+  const emitted = join(tools,'build/aot',file.slice(0,-3) + '.js')
+  let helper
+  if (elf) {
+    helper = readFileSync(emitted)
+  } else {
+    const ts = createRequire(join(tools,'package.json'))('typescript')
+    const result = ts.transpileModule(original.toString('utf8'),{fileName:file,reportDiagnostics:true,
+      compilerOptions:{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.ES2020}})
+    assert.deepEqual(result.diagnostics,[])
+    helper = Buffer.from(result.outputText)
+  }
+  const fixture = {
+    'angular.json':{projects:{sample:{projectType:'application',architect:{build:{
+      options:{browser:'src/main.ts',tsConfig:'tsconfig.json'},
+    }}}}},
+    'package.json':manifest,
+    'package-lock.json':lock,
+    'tsconfig.json':{compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'bundler',
+      rootDir:'.',outDir:'dist',strict:true,types:[],allowJs:true,skipLibCheck:true,experimentalDecorators:true},
+      files:['src/main.ts','src/search-settings.js'],angularCompilerOptions:{strictTemplates:true}},
+    'src/main.ts':[
+      'import {Component, computed, signal} from "@angular/core";',
+      'import {bootstrapApplication} from "@angular/platform-browser";',
+      'import {searchSettings} from "./search-settings.js";',
+      'const entries = [{labelKey:"Tools",keywords:["generate"]}, {labelKey:"Key generator"},',
+      '  {labelKey:"Generator"}, {labelKey:"Account"}];',
+      'function shadowed(target: unknown) {',
+      '  class HTMLInputElement {}',
+      '  let calls = 0;',
+      '  const type = () => { calls++; return HTMLInputElement; };',
+      '  return !(target instanceof HTMLInputElement) && new HTMLInputElement() instanceof type() && calls === 1;',
+      '}',
+      '@Component({standalone:true,selector:"app-root",templateUrl:"./page.html",styleUrl:"./page.css"})',
+      'class Page {',
+      '  query = signal("");',
+      '  results = computed(() => searchSettings(entries, this.query(), (key: string) => key));',
+      '  summary = computed(() => this.results().map((row: {label:string}) => row.label).join(" / ") || "No matches");',
+      '  input?: HTMLInputElement;',
+      '  inputs = 0; reads = 0; checks = 0;',
+      '  read(event: Event) { this.reads++; return event.target; }',
+      '  search(event: Event, field: HTMLInputElement) {',
+      '    this.inputs++;',
+      '    if (!(event.target instanceof HTMLInputElement) || event.target !== field ||',
+      '        !(this.read(event) instanceof HTMLInputElement) || this.reads !== this.inputs ||',
+      '        !(field instanceof Node) || !(field instanceof Element) || !(field instanceof HTMLElement) ||',
+      '        field instanceof HTMLButtonElement || !shadowed(field)) throw Error("Input guard");',
+      '    if (document.activeElement !== field || (this.input && this.input !== field) ||',
+      '        !field.matches(\'input[type="search"]\')) throw Error("Input focus or identity");',
+      '    const group = field.closest(\'div, [role="group"]\');',
+      '    if (group !== field.parentElement || !group) throw Error("Expected the nearest group");',
+      '    const anchor = Array.from(group.childNodes).find(n => n.nodeType === 8);',
+      '    if (!(anchor instanceof Node) || anchor instanceof Element || anchor instanceof HTMLElement)',
+      '      throw Error("Comment guard");',
+      '    this.input = field;',
+      '    this.query.set(event.target.value);',
+      '  }',
+      '  clear(event: Event, field: HTMLInputElement) {',
+      '    const target = event.target;',
+      '    if (!(target instanceof HTMLButtonElement) || target instanceof HTMLInputElement ||',
+      '        field !== this.input || this.reads !== this.inputs) throw Error("Button guard");',
+      '    const text = target.childNodes[0];',
+      '    if (!(text instanceof Node) || text.nodeType !== 3 || text instanceof Element ||',
+      '        text instanceof HTMLElement) throw Error("Text guard");',
+      '    this.checks++;',
+      '    this.query.set("");',
+      '  }',
+      '  ngOnDestroy() { console.log("PASS guards destroy " + this.checks); }',
+      '}',
+      'void bootstrapApplication(Page);',
+    ].join('\n'),
+    'src/page.html':[
+      '<div><section role="group">',
+      '  <input id="search" #field type="search" placeholder="Search" [value]="query()" (input)="search($event, field)">',
+      '  <button (click)="clear($event, field)">Clear</button>',
+      '  @if (query()) { <p>{{summary()}}</p> } @else { <p>Ready</p> }',
+      '</section></div>',
+    ].join('\n'),
+    'src/page.css':'section { gap: 8px; } p { color: #123456; }',
+  }
+  assert.doesNotMatch(JSON.stringify(fixture),/angular-nona-compat|nona:|native-platform:|<n-/)
+  const output = join(tools,'guards-native')
+  assert.ok(!existsSync(output),'Expected a fresh output directory at ' + output)
+  const dir = mkdtempSync(tools + '-guards-test-')
+  try {
+    mkdirSync(join(dir,'src'))
+    writeFileSync(join(dir,'src/search-settings.js'),helper,{flag:'wx'})
+    for (const [name,data] of Object.entries(fixture)) {
+      writeFileSync(join(dir,name),typeof data === 'string' ? data : JSON.stringify(data),{flag:'wx'})
+    }
+    function npm(...args) {
+      const options = {cwd:dir,stdio:'inherit'}
+      if (process.env.npm_execpath) execFileSync(process.execPath,[process.env.npm_execpath,...args],options)
+      else execFileSync('npm',args,options)
+    }
+    npm('ci','--offline','--ignore-scripts','--no-audit','--no-fund')
+    assert.ok(!existsSync(join(dir,'node_modules/angular-nona-compat')))
+    npm('run','build','--offline','--ignore-scripts')
+    assert.equal(hash(join(dir,'src/search-settings.js')),sha(helper))
+    const before = snapshot(dir)
+    const build = spawnSync(process.execPath,[cli,dir,basename(output),...elf ? ['--elf'] : []],
+      {cwd:tools,encoding:'utf8',timeout:elf ? 1000000 : 75000})
+    assert.deepEqual(snapshot(dir),before)
+    assert.ifError(build.error)
+    assert.equal(build.status,0,build.stderr.slice(-2400))
+    const proof = json(join(output,'native.json'))
+    const inspection = json(join(output,'inspection.json'))
+    assert.equal(inspection.ngcExit,0)
+    assert.deepEqual(proof.input,inspection.input)
+    assert.equal(proof.input.count,Object.keys(fixture).length + 1)
+    assert.equal(proof.versions['@angular/core'],'21.2.20')
+    const guards = proof.treeSites.filter(s => s.adapter === 'typeGuard')
+    assert.deepEqual(new Set(guards.map(s => s.key)),
+      new Set(['Node','Element','HTMLElement','HTMLInputElement','HTMLButtonElement']))
+    assert.ok(guards.every(s => s.module === 'src/main.js' && s.line > 0 && s.column > 0))
+    const aot = {}
+    for (const name of ['src/main.js','src/search-settings.js']) {
+      aot[name] = hash(join(dir,'dist',name))
+      assert.equal(hash(join(output,'aot',name)),aot[name],name)
+      assert.ok(proof.application.includes(name))
+    }
+    assert.ok(!proof.dependencies.some(d => /node_modules\/(?:electron|zone\.js|@angular\/platform-browser)/.test(d)))
+    assert.equal(hash(join(output,'application.js')),proof.jsSha256)
+    if (elf) assert.equal(hash(join(output,'application')),proof.elf.sha256)
+    const run = spawnSync(process.execPath,[memory,'guards'],{cwd:output,encoding:'utf8',timeout:15000})
+    assert.ifError(run.error)
+    assert.equal(run.status,0,run.stderr.slice(-2000))
+    const destroy = run.stdout.split(/\r?\n/).filter(s => s.startsWith('PASS guards destroy'))
+    assert.deepEqual(destroy,['PASS guards destroy 1'])
+    console.log(run.stdout)
+    assert.deepEqual(snapshot(dir),before)
+    if (keep) {
+      const evidence = {file,blob,helperSha256:sha(helper),origin:elf ? 'Desktop AOT' : 'ts.transpileModule',
+        versions:proof.versions,input:proof.input,inputLock:hash(join(dir,'package-lock.json')),
+        aot,buildExit:build.status,js:proof.jsSha256,elf:proof.elf,memoryExit:run.status,destroy}
+      writeFileSync(join(output,'guards-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
+      console.log('Target ' + basename(output))
+    }
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+    if (!keep) rmSync(output,{recursive:true,force:true})
+    assert.equal(hash(join(upstream,file)),sha(original))
+    if (elf) assert.equal(hash(emitted),sha(helper))
+  }
+})

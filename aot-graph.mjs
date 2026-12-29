@@ -125,7 +125,15 @@ export function checkLoaders(babel, code, module, bundled = false) {
 
 // This is a conservative inventory of free references in participating
 // modules. Binding names, strings and object property names are not globals.
-const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|HTMLElement|customElements)$/
+const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|Node|Element|HTML\w*Element|customElements)$/
+// Only static, unbound right operands qualify. A constructor value cannot
+// escape into application code. All supported nodes belong to the HTML tree.
+const nodeTests = new Map([
+  ['Node','#node'], ['Element','#element'], ['HTMLElement','#element'],
+  ['HTMLInputElement','input'], ['HTMLButtonElement','button'], ['HTMLSelectElement','select'],
+  ['HTMLTextAreaElement','textarea'], ['HTMLFormElement','form'], ['HTMLLabelElement','label'],
+  ['HTMLAnchorElement','a'], ['HTMLSpanElement','span'], ['HTMLDivElement','div'],
+])
 export function globalUses(babel, code, module) {
   return hostReferences(babel, code, module).globals
 }
@@ -238,6 +246,14 @@ function lookupProblem(t, result, method, nativeCalls) {
     else return problem(operation(access))
     result = optionalReceiver(t,result)
   }
+  // A closest() call yields another element. Apply the same checks to the
+  // next operation, including downlevel optional chains and indexed results.
+  while (result.parent.object === result.node && operation(result.parentPath) === 'closest') {
+    const access = result.parentPath
+    if (!invocation(access) || access.parent.arguments.length !== 1 ||
+        t.isSpreadElement(access.parent.arguments[0])) return problem('closest')
+    result = optionalReceiver(t,access.parentPath)
+  }
   if (invocation(result) || result.parent.callee === result.node || result.parent.tag === result.node) {
     return problem('call')
   }
@@ -246,6 +262,8 @@ function lookupProblem(t, result, method, nativeCalls) {
   const property = operation(access)
   const checked = nativeCalls.get(access.node)
   if (property === 'focus' && (invocation(access) || checked?.key === 'focus')) return
+  if (property === 'matches' && invocation(access) &&
+      access.parent.arguments.length === 1 && !t.isSpreadElement(access.parent.arguments[0])) return
   if ((property === 'offsetHeight' || property === 'offsetWidth') && propertyRead(t,access)) return
   // The alternate of a downlevel guard may not have been visited yet.
   // A method read alone cannot authorize a subsequent call.
@@ -348,8 +366,9 @@ export function hostReferences(babel, code, module, imports, preload) {
   const edits = []
   const result = {globals:found, timerCalls, scrollSites, code}
   if (!(preload && code.includes(preload.root)) &&
-      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|HTMLElement|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
-  const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|Node|Element|HTML\w*Element|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+  const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous',
+    parserOpts:{tokens:!!imports && code.includes('instanceof')}})
   const t = babel.types
   const aliases = new Map()
   const childSites = new WeakSet()
@@ -413,6 +432,21 @@ export function hostReferences(babel, code, module, imports, preload) {
       }
       const {line, column} = path.node.loc.start
       const site = {module, line, column: column + 1, key}
+      const binary = path.parent
+      if (nodeTests.has(name) && t.isBinaryExpression(binary,{operator:'instanceof'}) &&
+          binary.right === path.node) {
+        found.push({...site,adapter:'typeGuard'})
+        if (imports) {
+          // Retain the complete left expression, including parentheses around
+          // sequences and independent edits such as document.activeElement.
+          const operator = ast.tokens.find(token => token.type.label === 'instanceof' &&
+            token.start >= binary.left.end && token.end <= path.node.start)
+          if (!operator) throw Error('Cannot locate instanceof in ' + module + ':' + line)
+          edits.push([binary.start,binary.start,alias(path,'lookup') + '.isNode(' +
+            JSON.stringify(nodeTests.get(name)) + ',('], [operator.start,binary.end,'))'])
+        }
+        return
+      }
       if (mediaGuards.has(path.node)) {
         if (imports) edits.push([path.node.start,path.node.end,alias(path,'viewport')])
         found.push({...site,adapter:'media',guard:true})

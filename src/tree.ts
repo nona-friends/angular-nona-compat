@@ -110,8 +110,10 @@ export class TreeNode extends NativeEventTarget {
   get checked() { return Boolean(this.properties.get('checked') ?? this.hasAttribute('checked')); }
   set checked(value: boolean) { this.properties.set('checked', Boolean(value)); }
   closest(selector: string): TreeNode | null {
-    for (let node: TreeNode | null = this; node; node = node.parent) {
-      if (node.matches(selector)) return node;
+    // Keep :scope anchored to the original element throughout the walk.
+    const test = this.ownerDocument?.selectorMatcher?.(this, selector);
+    for (let node: TreeNode | null = this; node; node = node.parentElement) {
+      if (node.kind === 'element' && (test ? test(node) : node.matches(selector))) return node;
     }
     return null;
   }
@@ -163,6 +165,10 @@ export class TreeNode extends NativeEventTarget {
   }
   hasAttribute(name: string) { return this.attributes.has(name); }
   matches(selector: string): boolean {
+    const compile = this.ownerDocument?.selectorMatcher;
+    if (compile) return compile(this, selector)(this);
+    if (this.kind !== 'element') return false;
+    // Standalone renderer consumers can run without the workspace CSS engine.
     if (selector === ':focus') return this.ownerDocument?.activeElement === this;
     if (selector === ':disabled') return this.disabled;
     if (selector === ':read-only') return !['input', 'n-input', 'textarea'].includes(this.name) || this.readOnly;
@@ -323,6 +329,7 @@ export class NativeDocument extends NativeEventTarget {
   invalidate?: () => void;
   query?: (root:TreeNode, selector:string, includeRoot?:boolean) => TreeNode | null;
   queryAll?: (root:TreeNode, selector:string, includeRoot?:boolean) => TreeMatches;
+  selectorMatcher?: (scope:TreeNode, selector:string) => (node:TreeNode) => boolean;
   bounds?: (node:TreeNode) => {width:number; height:number} | null | undefined;
   pendingScroll?: {target:TreeNode; block:BlockAlignment};
   pendingFocus?: {target:TreeNode; preventScroll:boolean};
@@ -408,6 +415,7 @@ export class TreeRenderer implements Renderer2 {
   }
   dispose() {
     this.document.pendingScroll = this.document.pendingFocus = undefined;
+    this.document.selectorMatcher = undefined;
     this.document.bounds = this.document.queryAll = this.document.query = this.document.invalidate = undefined;
     this.flushDestroyed();
     this.clearSubtree(this.host);

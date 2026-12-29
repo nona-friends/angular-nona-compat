@@ -66,6 +66,40 @@ generated CSS. An independent Angular workspace exercises the installed
 native linker and computed colors, text size and padding in memory.
 The Desktop check does not test native linking, launch or routes.
 
+## Event target types
+
+The original settings search uses `event.target instanceof HTMLInputElement`
+and a `Node` check on the next focus target. The Desktop AOT inspection
+checks both sites, the dialog focus guard and the row activation guard.
+The latter still needs text selection. The independent app below exercises
+the linker with standard Angular templates and synthetic search entries.
+
+```sh
+node ci/unchanged/timers.test.mjs out/desktop-tools
+node ci/unchanged/guards.test.mjs out/desktop-tools out/desktop-tools/client --elf
+dir=out/desktop-tools/guards-native
+mkdir "$dir/receipts"
+docker run --rm -v "$PWD/$dir/application:/native:ro" -v "$PWD/ci/unchanged:/ci:ro" \
+  -v "$PWD/$dir/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh guards
+test "$(grep -Fxc 'PASS guards destroy 1' "$dir/receipts/events.log")" = 1
+```
+
+Run the Desktop compile step first. With `--elf`, the fixture reads the
+original search function from the output of that build. Without the flag,
+it uses TypeScript to transpile the pinned helper in isolation for the
+memory test. Both paths verify the source blob, use a separate npm lock
+and compare the application's two emitted modules with a direct ngc build.
+The input snapshot covers dependencies, build output and newly created
+files. The status moves from Ready through ranked matches and an empty
+result, then returns to Ready after Clear. The GTK check types into the
+native search field. The memory check also verifies selector errors, the
+retained input and the absence of an extra input event on reset.
+
+The hosted job keeps the receipt and GTK diagnostics only. The helper and
+its executable stay on the runner. This exercises the ranking function in
+an independent component. The Desktop settings screen, the dialog and the
+full client still require separate execution evidence.
+
 ## Angular animation triggers
 
 The pinned Desktop entry imports OssModule, which in turn imports

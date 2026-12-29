@@ -74,8 +74,10 @@ test('NgModule with browser bootstrap, external template and component styleshee
       'void platformBrowser().bootstrapModule(App);',
     ].join('\n'),
     'src/page.html': '<button (click)="increment()">Count {{ count }}<span>hidden</span></button>' +
-      '@if (count) {<p [class.accent]="count === 1">Готово<span>hidden</span></p>}',
-    'src/page.css': 'span { display: none; } button + p.accent { color: #2468ab; background: #fffabc; }',
+      '@if (count) {<p [class.accent]="count === 1">Готово<span>hidden</span></p>' +
+      '<label [class.zero]="count === 1">Accessible name</label><p class="small">Small</p>}',
+    'src/page.css': 'span { display: none; } button + p.accent { color: #2468ab; background: #fffabc; }' +
+      'label { font-size: 18px; } label.zero { font-size: 0; height: 65px; } .small { font-size: 0.2px; }',
   }
   function snapshot() {
     return readdirSync(client, {recursive: true, withFileTypes: true}).filter(item => item.isFile())
