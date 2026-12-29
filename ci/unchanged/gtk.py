@@ -64,6 +64,16 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "builtins":
+    find(a.ROLE_LABEL, "Ready")
+    click(find(a.ROLE_PUSH_BUTTON, "Run"))
+    expected = "Привет / note.txt / /sample / 1"
+    until(expected, lambda nodes: label(nodes, expected) and not label(nodes, "Ready"))
+    print("PASS GTK builtins", expected, flush=True)
+    key("alt+F4")
+    sys.exit(0)
+
+
 if sys.argv[3] == "query":
     def press(name):
         click(find(a.ROLE_PUSH_BUTTON, name))

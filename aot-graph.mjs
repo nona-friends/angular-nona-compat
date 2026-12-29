@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs'
+import {existsSync, readFileSync} from 'node:fs'
 import {isBuiltin} from 'node:module'
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -47,6 +47,80 @@ export function platformImport(name) {
   }
   if (/\.(?:css|s[ac]ss|less)$/.test(name)) return 'stylesheet'
   if (/\.(?:wasm|node)$/.test(name)) return 'binary'
+}
+
+// These are exact built-in module names in the pinned Nona compiler.
+// A literal call lets the compiler include the required modules in the ELF.
+// In particular, "buffer/" is an npm package and must use normal resolution.
+const nativeModules = new Set(['buffer', 'events', 'path', 'stream', 'url', 'util'])
+export function builtinBinding(specifier, syntax) {
+  if (syntax !== 'import-statement' && syntax !== 'require-call') return
+  const name = specifier.replace(/^node:/, '')
+  if (nativeModules.has(name)) return 'node:' + name
+}
+
+// Resolve against the staged sources, then use *only* their AOT output.
+// A missing file (e.g. a require() outside the TS program) is an error,
+// never permission to silently substitute a similarly named built-in.
+export function projectBuiltin(ts, specifier, importer, options, source, aot) {
+  const original = join(source,relative(aot,importer))
+  const local = ts.resolveModuleName(specifier, original, options, ts.sys).resolvedModule?.resolvedFileName
+  if (!local || !within(source,local)) return
+  const emitted = join(aot,relative(source,local)).replace(/\.([cm]?)tsx?$/, '.$1js')
+  if (/\.d\.[cm]?ts$/.test(local) || !/\.[cm]?js$/.test(emitted) || !existsSync(emitted)) {
+    throw Error(slash(relative(aot,importer)) + ': missing AOT module for ' + specifier +
+      ' mapped to ' + slash(relative(source,local)))
+  }
+  return emitted
+}
+
+// esbuild cannot report non-literal loaders as external module edges. In
+// the final IIFE even a surviving require shim would need a host loader.
+export function checkLoaders(babel, code, module, bundled = false) {
+  if (!/\brequire\b|\bimport\s*[(\/]|getBuiltinModule|\\u/.test(code)) return
+  const ast = babel.parseSync(code,{configFile:false,babelrc:false,sourceType:'unambiguous',
+    parserOpts:{allowReturnOutsideFunction:true}})
+  const t = babel.types
+  function reject(node, name) {
+    throw Error(module + ':' + node.loc.start.line + ':' + (node.loc.start.column + 1) +
+      ': unsupported runtime loader ' + name)
+  }
+  function literal(arg) {
+    return t.isStringLiteral(arg) || (t.isTemplateLiteral(arg) && arg.expressions.length === 0)
+  }
+  function reads(path, key) {
+    const parent = path.parent
+    if ((t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) &&
+        parent.object === path.node) {
+      return (parent.computed ? parent.property.value : parent.property.name) === key
+    }
+    const pattern = t.isVariableDeclarator(parent) ? parent.id :
+      t.isAssignmentExpression(parent) ? parent.left : null
+    return t.isObjectPattern(pattern) && pattern.properties.some(prop =>
+      t.isObjectProperty(prop) && (prop.key.name ?? prop.key.value) === key)
+  }
+  babel.traverse(ast, {
+    enter({node}) {
+      const source = node.type === 'ImportExpression' ? node.source :
+        t.isCallExpression(node) && t.isImport(node.callee) ? node.arguments[0] : null
+      if (source && (bundled || !literal(source))) reject(node,'import()')
+    },
+    ReferencedIdentifier(path) {
+      const {name} = path.node
+      if (name === 'require' && !path.scope.getBinding(name)) {
+        const call = path.parent
+        if (bundled || !t.isCallExpression(call) || call.callee !== path.node ||
+            call.arguments.length !== 1 || !literal(call.arguments[0])) reject(path.node,'require')
+      }
+      if (!['process','globalThis'].includes(name) || path.scope.getBinding(name)) return
+      if (name === 'globalThis' && reads(path,'require')) reject(path.node,'globalThis.require')
+      const receiver = name === 'process' ? path : reads(path,'process') ? path.parentPath : null
+      // The virtual modules themselves are the only generated callers.
+      if (receiver && (!bundled || name === 'globalThis') && reads(receiver,'getBuiltinModule')) {
+        reject(path.node,'process.getBuiltinModule')
+      }
+    },
+  })
 }
 
 // This is a conservative inventory of free references in participating
@@ -445,6 +519,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   const linker = (await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)).default
   const partialLibraries = []
   const externalImports = []
+  const ts = require('typescript')
   const display = file => {
     if (!within(tools, file)) throw Error('Unexpected import outside the toolchain')
     return within(aot, file) ? slash(relative(aot, file)) : slash(relative(tools, file))
@@ -467,15 +542,40 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
         if (platform?.zone && args.path === 'zone.js' && args.kind === 'import-statement') return {path: platform.zone}
         const kind = platformImport(args.path)
         if (!kind) return
+        const edge = {module: display(args.importer), specifier: args.path, kind}
+        if (kind === 'node') {
+          // A project's path mapping or baseUrl can shadow a built-in. Only
+          // accept a match from the project's own AOT output here.
+          if (within(aot,args.importer) && (options.paths || options.baseUrl)) {
+            const local = projectBuiltin(ts,args.path,args.importer,options,source,aot)
+            if (local) return {path:local}
+          }
+          edge.syntax = args.kind
+          edge.binding = builtinBinding(args.path,args.kind)
+          if (platform && edge.binding) {
+            externalImports.push(edge)
+            return {namespace:'native-builtin',path:edge.binding}
+          }
+        }
         if (platform) throw Error('Unsupported runtime import ' + args.path + ' in ' + display(args.importer))
-        externalImports.push({module: display(args.importer), specifier: args.path, kind})
+        externalImports.push(edge)
         // Record, never replace with empty modules. This graph is not executable.
         return {path: args.path, external: true}
       })
-      ctx.onLoad({filter: /.*/}, async ({path}) => {
+      ctx.onLoad({namespace:'native-builtin', filter: /.*/}, ({path}) => {
+        // Both spellings resolve to one CommonJS module, including for
+        // callable exports such as EventEmitter and Stream.
+        const name = JSON.stringify(path)
+        return {loader:'js', contents:
+          'module.exports = process.getBuiltinModule(' + name + ');\n' +
+          'if (module.exports == null) throw Error("Unavailable native module " + ' + name + ');'}
+      })
+      ctx.onLoad({namespace:'file', filter: /.*/}, async ({path}) => {
         if (within(aot, path)) {
-          if (platform && !platform.zone && /\.[cm]?js$/.test(path)) {
-            const code = readFileSync(path, 'utf8')
+          const input = platform && /\.[cm]?js$/.test(path) ? readFileSync(path,'utf8') : undefined
+          if (input !== undefined) checkLoaders(babel,input,display(path))
+          if (input !== undefined && !platform.zone) {
+            const code = input
             if (code.includes('provideZoneChangeDetection')) {
               const ast = babel.parseSync(code, {configFile:false, babelrc:false, sourceType:'module'})
               for (const stmt of ast.program.body) {
@@ -486,10 +586,10 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
               }
             }
           }
-          if (platform && /\.[cm]?js$/.test(path)) {
+          if (input !== undefined) {
             const entry = platform.entryCode !== undefined && path === join(aot,emitted)
             if (!entry && !platform.hostModules.has(display(path))) return
-            const code = entry ? platform.entryCode : readFileSync(path, 'utf8')
+            const code = entry ? platform.entryCode : input
             const linked = hostReferences(babel, code, display(path), {
               timers:slash(join(platform.directory,'workspace/timers.js')),
               viewport:slash(join(platform.directory,'workspace/viewport.js')),
@@ -503,6 +603,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
         if (!within(join(tools, 'node_modules'), path)) throw Error('Dependency outside external tools')
         if (!/\.[cm]?js$/.test(path)) return
         const code = readFileSync(path, 'utf8')
+        if (platform) checkLoaders(babel,code,display(path))
         if (!code.includes('ɵɵngDeclare')) return
         const config = {filename: path, configFile: false, babelrc: false}
         const ast = babel.parseSync(code, config)
@@ -518,7 +619,10 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
       })
     }}],
   })
-  const inputs = Object.keys(result.metafile.inputs).map(p => resolve(tools, p)).sort()
+  const inputs = Object.keys(result.metafile.inputs).filter(p => !p.startsWith('native-builtin:'))
+    .map(p => resolve(tools, p)).sort()
+  externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier) ||
+    (a.syntax ?? '').localeCompare(b.syntax ?? ''))
   const application = inputs.filter(file => within(aot, file))
   if (!application.includes(join(aot, emitted))) throw Error('AOT entry missing from JS graph')
   if (platform) {
@@ -533,7 +637,9 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     if (result.outputFiles.length !== 1 || Object.values(result.metafile.outputs).some(o => o.imports.length)) {
       throw Error('Native JS must be self-contained')
     }
-    return {code: result.outputFiles[0].text, dependencies, application: application.map(display)}
+    checkLoaders(babel,result.outputFiles[0].text,'application.js',true)
+    return {code: result.outputFiles[0].text, dependencies, application: application.map(display),
+      builtins:externalImports}
   }
   const globals = []
   const timerCalls = []
@@ -545,7 +651,6 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
     timerCalls.push(...refs.timerCalls)
     scrollSites.push(...refs.scrollSites)
   }
-  externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier))
   return {applicationModules: application.length, dependencies: inputs.length - application.length,
     partialLibraries: partialLibraries.sort((a, b) => a.module.localeCompare(b.module)),
     externalImports, globals, timerCalls, scrollSites, jsWarnings: result.warnings.length}

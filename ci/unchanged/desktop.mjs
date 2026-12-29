@@ -25,7 +25,7 @@ const names = [
   '@ng-select/ng-select', 'big-integer', 'buffer', 'core-js', 'electron', 'jszip',
   'lunr', '@types/lunr', 'ngx-toastr', 'node-forge', '@types/node-forge', 'oauth4webapi',
   'papaparse', '@types/papaparse', 'semver', '@types/semver', 'tldts', 'type-fest',
-  'zxcvbn', '@types/zxcvbn', '@types/node', 'esbuild', '@babel/core',
+  'zxcvbn', '@types/zxcvbn', '@types/node', 'path-browserify', 'esbuild', '@babel/core',
   'sass', 'postcss', 'postcss-import', 'postcss-nested', 'tailwindcss', '@tailwindcss/container-queries', 'autoprefixer',
 ]
 
@@ -199,6 +199,17 @@ if (stage === 'prepare') {
   const zoneImport = graph.externalImports.find(i => i.module === 'apps/desktop/src/app/app.module.js' &&
     i.specifier === 'zone.js')
   assert.equal(zoneImport?.kind, 'platform')
+  // Inspect the original graph, including transitive package imports. A
+  // binding candidate is not evidence of a linked or running Desktop.
+  const nodeImports = graph.externalImports.filter(edge => edge.kind === 'node')
+  const shared = nodeImports.filter(edge => edge.module === 'libs/common/src/platform/misc/utils.js')
+  assert.ok(shared.some(edge => edge.specifier === 'path' && edge.syntax === 'import-statement' &&
+    edge.binding === 'node:path'))
+  assert.ok(shared.some(edge => edge.specifier === 'url' && edge.syntax === 'require-call' &&
+    edge.binding === 'node:url'))
+  assert.deepEqual([...new Set(nodeImports.map(edge => edge.binding).filter(Boolean))].sort(),
+    ['node:buffer','node:events','node:path','node:stream','node:url','node:util'])
+  assert.ok(nodeImports.some(edge => edge.specifier === 'crypto' && !edge.binding))
   assert.equal(graph.externalImports.filter(i => i.module === 'apps/desktop/src/app/main.js' &&
     i.kind === 'stylesheet').length, 2)
   const styles = json(join(tools,'build/styles.json'))
@@ -251,6 +262,7 @@ if (stage === 'prepare') {
   const digest = createHash('sha256')
   for (const name of emitted) digest.update(name + '\0' + hash(join(output, name)))
   const report = {...input, node: process.version, angular: versions['@angular/core'],
+    nodeImports,
     zone: {version:versions['zone.js'], import:zoneImport, provider:'provideZoneChangeDetection'},
     typescript: versions.typescript, unchanged: true, ngcExit: graph.ngcExit, packageIntegrity: integrity,
     applicationModules: graph.applicationModules, dependencies: graph.dependencies,

@@ -66,6 +66,43 @@ generated CSS. An independent Angular workspace exercises the installed
 native linker and computed colors, text size and padding in memory.
 The Desktop check does not test native linking, launch or routes.
 
+## Native built-in modules
+
+With the installed Desktop tools above, run the independent check on
+Ubuntu x86-64. Omit `--elf` for a build and memory test only.
+
+```sh
+node ci/unchanged/builtins.test.mjs out/desktop-tools out/desktop-tools/client --elf
+dir=out/desktop-tools/builtins-native
+mkdir "$dir/receipts"
+docker run --rm -v "$PWD/$dir/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh builtins
+test "$(grep -Fxc 'PASS builtins destroy 1' "$dir/receipts/events.log")" = 1
+```
+
+The ordinary test project uses a separate offline npm install, with the
+same registry pins as the external profile. The test compares both output
+modules with ngc and checks the complete input tree, including dist and
+node_modules. It uses the original shared text codec polyfill with its
+Git blob ID checked. That file comes from libs/shared. It supplies no
+Desktop route coverage.
+
+A click sends Cyrillic text through a Buffer, a PassThrough stream and a
+one-shot EventEmitter listener. The test checks two event module spellings,
+text encoding and decoding, URL parsing, a path basename after normalization
+and three POSIX normalization results from the locked path-browserify.
+Node supplies the six modules in the memory test. The GTK job runs the
+ELF with Nona's own modules in a clean Ubuntu container without Node.
+The job saves hashes, binding records and exit receipts, without distributing
+an executable that contains upstream code.
+
+The original Desktop inspection reports candidate imports separately.
+This includes both the path import and the literal URL require in the
+common utilities. A listed binding does not establish that every API in
+the dependency runs on Nona. The CLI also has negative tests for unsupported
+modules, dynamic import and indirect loading.
+
 ## Angular 18–22
 
 The external consumer matrix creates a minimal standalone npm application

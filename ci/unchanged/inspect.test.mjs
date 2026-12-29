@@ -4,7 +4,8 @@ import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync
 import {basename, join, resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {test} from 'node:test'
-import {emittedOptions, globalUses, platformImport, declarationCount} from '../../aot-graph.mjs'
+import {builtinBinding, checkLoaders, emittedOptions, globalUses, platformImport, projectBuiltin,
+  declarationCount} from '../../aot-graph.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const require = createRequire(join(tools, 'package.json'))
@@ -26,6 +27,58 @@ test('project aliases and platform imports', () => {
   assert.equal(platformImport('./style.scss'), 'stylesheet')
   assert.equal(platformImport('./code.wasm'), 'binary')
   assert.equal(platformImport('@angular/core'), undefined)
+})
+
+test('only supported static imports bind to the Nona module table', () => {
+  for (const name of ['events','path','stream','url','util','buffer']) {
+    for (const spelling of [name, 'node:' + name]) {
+      assert.equal(builtinBinding(spelling,'import-statement'),'node:' + name)
+      assert.equal(builtinBinding(spelling,'require-call'),'node:' + name)
+      assert.equal(builtinBinding(spelling,'dynamic-import'),undefined)
+      assert.equal(builtinBinding(spelling,'require-resolve'),undefined)
+    }
+  }
+  for (const name of ['fs','node:fs','child_process','buffer/','node:stream/web','util/types','./path','path-browserify']) {
+    assert.equal(builtinBinding(name,'require-call'),undefined)
+  }
+})
+
+test('a local TypeScript path takes precedence even with moduleSuffixes or missing output', () => {
+  const ts = require('typescript')
+  const dir = mkdtempSync(join(tools,'alias-check-'))
+  try {
+    const source = join(dir,'source')
+    const aot = join(dir,'aot')
+    mkdirSync(source)
+    mkdirSync(aot)
+    const config = {moduleResolution:ts.ModuleResolutionKind.Bundler,baseUrl:source,
+      paths:{path:['./paths']},moduleSuffixes:['.linux','']}
+    const pick = () => projectBuiltin(ts,'path',join(aot,'main.js'),config,source,aot)
+    writeFileSync(join(source,'paths.linux.ts'),'export const label = 42')
+    writeFileSync(join(aot,'paths.js'),'export const label = 0')
+    assert.throws(pick,/missing AOT module for path mapped to paths\.linux\.ts/)
+    writeFileSync(join(aot,'paths.linux.js'),'export const label = 42')
+    assert.equal(pick(),join(aot,'paths.linux.js'))
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('unresolved runtime loaders stop the native link, including indirect require', () => {
+  const babel = require('@babel/core')
+  for (const code of ['require(name)','const load = require; load(name)','require.resolve("events")',
+    'import(name)','import /* keep */ (name)','process.getBuiltinModule("path")',
+    'process["getBuiltinModule"]("events")','const {getBuiltinModule: load} = process',
+    'globalThis.require("events")','globalThis.process.getBuiltinModule("node:fs")',
+    'const {require: load} = globalThis','const {getBuiltinModule} = globalThis.process']) {
+    assert.throws(() => checkLoaders(babel,code,'entry.js'),/entry\.js:1:\d+: unsupported runtime loader/)
+  }
+  checkLoaders(babel,'function local(require) { return require(name) }','entry.js',true)
+  checkLoaders(babel,'function local(globalThis) { return globalThis.require(name) }','entry.js',true)
+  checkLoaders(babel,'const process = {getBuiltinModule(){}}; process.getBuiltinModule()','entry.js')
+  const staticCalls = 'require("events"); import("./page.js")'
+  checkLoaders(babel,staticCalls,'entry.js')
+  assert.throws(() => checkLoaders(babel,staticCalls,'application.js',true),/unsupported runtime loader/)
 })
 
 test('partial declaration detection requires calls', () => {
@@ -59,7 +112,7 @@ test('ordinary standalone application, preserved inputs and output, no applicati
       {version: require(dep + '/package.json').version}]))},
     'tsconfig.json': {compilerOptions: {module: 'ESNext', target: 'ES2022', strict: true, types: [],
       moduleResolution: 'bundler', experimentalDecorators: true, skipLibCheck: true,
-      baseUrl: './src', paths: {'@shared/value': ['./value.ts']}}},
+      baseUrl: './src', paths: {'@shared/value': ['./value.ts'],path:['./value.ts']}}},
     'tsconfig.app.json': {extends: './tsconfig.json', files: ['src/main.ts'],
       angularCompilerOptions: {strictTemplates: true}},
     'src/main.ts': [
@@ -68,8 +121,10 @@ test('ordinary standalone application, preserved inputs and output, no applicati
       'import {bootstrapApplication} from "@angular/platform-browser";',
       'import {title} from "@shared/value";',
       'import {suffix} from "shared/suffix";',
+      'import {title as mapped} from "path";',
+      'import {local} from "events";',
       '@Component({standalone:true, imports:[UpperCasePipe], selector:"app-root", templateUrl:"./page.html",styleUrl:"./page.css"})',
-      'class App { title = title + suffix; }',
+      'class App { title = title + suffix + mapped + local; }',
       'if (typeof document === "undefined") throw new Error("Do not run this application");',
       'void bootstrapApplication(App);',
     ].join('\n'),
@@ -77,6 +132,7 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     'src/page.css': 'main { padding: 12px; }',
     'src/value.ts': 'export const title = "Пример";',
     'src/shared/suffix.ts': 'export const suffix = "!";',
+    'src/events.ts': 'export const local = "local";',
   }
   const output = label => basename(dir) + '-' + label
   const run = (out, cwd = tools) => spawnSync(process.execPath, [cli, client, output(out)],
@@ -98,7 +154,8 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     const receipt = read('inspection.json')
     const graph = JSON.parse(receipt)
     assert.equal(graph.entry, 'src/main.ts')
-    assert.equal(graph.applicationModules, 3)
+    assert.equal(graph.applicationModules, 4)
+    assert.ok(!graph.externalImports.some(dep => ['path','events'].includes(dep.specifier)))
     assert.ok(graph.partialLibraries.some(lib =>
       lib.module.startsWith('node_modules/@angular/common/') && lib.declarations > 0))
     assert.ok(graph.globals.some(r => r.key === 'document'))

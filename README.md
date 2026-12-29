@@ -53,6 +53,23 @@ focus, form ownership, event targets and limited traversal for controls.
 The runtime exposes four NodeFilter constants, without a global window or
 document. A per-window history stack has no OS back-button integration.
 
+For existing projects the linker can bind static imports and literal
+`require()` calls for `buffer`, `events`, `path`, `stream`, `url` and `util`.
+Both `events` and `node:events`, for example, resolve to one module in
+Nona 0.38.0. The compiler links these implementations into the executable.
+Node.js is only a build dependency. The package name `buffer/` still
+selects the npm package. Local TypeScript aliases take precedence over a
+built-in when TypeScript resolves them to a file in the application.
+
+See `inspection.json` for candidate bindings and `native.json` for the
+module, syntax, specifier and binding seen during native linking. Support
+is limited to the APIs that Nona implements. Path operations follow the
+target OS. The linker does not interpret arbitrary webpack fallbacks.
+Unsupported built-ins, dynamic built-in imports, indirect `require` and
+unresolved loading at runtime are outside this preview. Use the diagnostics
+only with trusted projects. See the
+[tested operations](ci/unchanged/README.md#native-built-in-modules).
+
 The native path takes the default build configuration. File replacements,
 arbitrary bundler plugins, page scripts, SSR, shell markup outside the root
 component, asset copying and full CSS layout are outside this preview.

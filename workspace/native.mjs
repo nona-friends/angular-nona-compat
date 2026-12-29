@@ -72,6 +72,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     if (installed !== version) throw Error(dep + ': expected Angular ' + version + ', installed ' + installed)
   }
   const blocked = report.externalImports.filter(dep =>
+    !(dep.kind === 'node' && dep.binding) &&
     !['@angular/platform-browser', 'zone.js'].includes(dep.specifier) &&
     !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
       i.module === dep.module && i.specifier === dep.specifier)))
@@ -82,7 +83,8 @@ export async function buildNative({graphInput, report, options, values, output, 
   const treeSites = report.globals.filter(site => ['lookup','children'].includes(site.adapter))
   const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
-    const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
+    const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier +
+      (dep.syntax ? ' (' + dep.syntax + ')' : '')),
       ...unresolved.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key +
         (site.event === undefined ? '' : '(' + JSON.stringify(site.event) + ')') +
         (site.reason ? ' (' + site.reason + ')' : ''))]
@@ -118,7 +120,7 @@ export async function buildNative({graphInput, report, options, values, output, 
       writeFileSync(platform.polyfill, 'import "zone.js";\n', {flag:'wx'})
     }
   }
-  const {code, dependencies, application} = await inspectGraph(graphInput, platform)
+  const {code, dependencies, application, builtins} = await inspectGraph(graphInput, platform)
   const window = {title: report.project, width: 640, height: 640}
   const {scrollSites} = report
   if (scrollSites.length || eventSites.some(site => site.event === 'scroll' && site.subscribes)) {
@@ -130,7 +132,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     JSON.stringify(window) + ';\n' + preamble + code
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   const result = {project: report.project, versions, input: report.input,
-    entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls, viewportSites,
+    entry: report.entry, window, application, dependencies, builtins, timerCalls: report.timerCalls, viewportSites,
     preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
