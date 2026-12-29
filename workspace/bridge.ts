@@ -12,7 +12,7 @@ import {createPresentation} from './presentation.js';
 import {moduleProviders, startModule} from './module.js';
 import {disposeTimers} from './timers.js';
 import {stopWatching} from './lookup.js';
-import {attachViewport, captureEvent, disposeViewport, nativeStyles, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
+import {attachViewport, captureEvent, disposeViewport, dropPolicy, nativeStyles, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -99,10 +99,18 @@ function bindEvents(renderer: TreeRenderer) {
   renderer.document.query = queryDescendant;
   renderer.document.queryAll = queryDescendants;
   renderer.document.selectorMatcher = selectorMatcher;
+  if (dropPolicy) {
+    renderer.document.validateListener = renderer.document.defaultView.validateListener = name => {
+      if (/^(?:drop|drag(?:start|end|enter|leave|over)?)(?:\.|$)/.test(name)) {
+        throw Error('A GTK rejection policy cannot deliver ' + name + ' handlers');
+      }
+    };
+  }
   attachViewport(renderer.document);
   const listen = renderer.listen.bind(renderer);
-  renderer.listen = (target, name, callback) =>
-    listen(target, name, captureEvent('Renderer2.' + name, callback));
+  renderer.listen = (target, name, callback) => {
+    return listen(target, name, captureEvent('Renderer2.' + name, callback));
+  };
 }
 
 function dispose() {
@@ -133,7 +141,7 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
       return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};
     },
     presentation: {
-      ...createPresentation(css), scroll,
+      ...createPresentation(css), scroll, dropPolicy,
       resize(width, height) {
         const changed = css.setViewport(width, height);
         dispatchResize(width, height);

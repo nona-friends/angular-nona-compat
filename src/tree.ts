@@ -5,9 +5,12 @@ type Listener = (event: any) => boolean | void;
 // Event targets in the retained tree receive native control events and propagate
 // them to the logical ancestors. No global browser window or document is installed.
 class NativeEventTarget {
+  validateListener?: (name: string) => void;
   readonly eventListeners = new Map<string, Set<Listener>>();
   private readonly once = new WeakMap<Listener, Set<string>>();
   addEventListener(name: string, callback: Listener, options?: unknown) {
+    const scope = this instanceof TreeNode ? this.ownerDocument : this;
+    scope?.validateListener?.(name);
     const listeners = this.eventListeners.get(name) ?? new Set<Listener>();
     if (listeners.has(callback)) return;
     if ((options as {once?: boolean} | undefined)?.once) {
@@ -529,6 +532,7 @@ export class TreeRenderer implements Renderer2 {
       target = global;
     }
     if (!(target instanceof NativeEventTarget)) return unsupported('event target ' + name);
+    if (target instanceof TreeNode) this.document.validateListener?.(name);
     const keys = modifiers.filter(part => !['self','prevent','stop','capture','zoneless','once','passive','control','alt','shift','meta'].includes(part));
     const keyboard = name === 'keydown' || name === 'keyup';
     const original = callback;

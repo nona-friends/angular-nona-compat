@@ -220,6 +220,35 @@ Passive listeners cannot cancel events. Logical cancellation does not undo
 a GTK action. Capture, arbitrary EventTarget methods, feature tests on a
 global window, browser layout queries and file drops remain unsupported.
 
+The experimental Linux option `angular-nona … --gtk-reject-drops` handles
+one narrower use case. The original entry must end in two unconditional,
+adjacent calls of this form, in this order.
+
+```ts
+document.addEventListener("dragover", event => event.preventDefault());
+document.addEventListener("drop", event => event.preventDefault());
+```
+
+Without the flag these sites still block linking. With it, the external
+linker converts both calls into a single lifetime policy after AOT and
+records the sites in `native.json`. Options, conditional calls, other
+handler bodies and callbacks reading data stay unsupported. A registered
+renderer or element drag handler conflicts with this policy. No browser
+events, files or data transfer objects are synthesized.
+
+This path uses `nona:ffi` with GTK 4, GObject and GIO. It requires exactly
+one GTK toplevel at attach time. It clears the allowed actions on
+[synchronous](https://docs.gtk.org/gtk4/method.DropTarget.set_actions.html)
+and [asynchronous](https://docs.gtk.org/gtk4/method.DropTargetAsync.set_actions.html)
+drop targets and sets their [propagation phase](https://docs.gtk.org/gtk4/enum.PropagationPhase.html)
+to NONE, verifies both settings and repeats the check after structural
+changes, resize, scale and viewport updates. A failed refresh closes the
+window. [Observing controllers](https://docs.gtk.org/gtk4/method.Widget.observe_controllers.html)
+adds work on those passes. Do not rely on this for other windows,
+controllers added outside the renderer or general drag-and-drop support.
+See the [X11 check](ci/unchanged/README.md#gtk-drop-rejection) for the
+scope of the experiment.
+
 The external linker can resolve direct `document.getElementById(id)`
 calls and `document.activeElement` reads against the attached renderer
 tree. The first matching element in current tree order wins. With no

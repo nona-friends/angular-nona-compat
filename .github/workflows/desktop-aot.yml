@@ -43,6 +43,23 @@ jobs:
         run: node ci/unchanged/zone.test.mjs
       - name: Compile original Desktop and verify the expected native link refusal and source integrity
         run: node ci/unchanged/desktop.mjs compile
+      - name: Test explicit drop rejection in GTK on an independent Angular entry under X11
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ci/unchanged/drops.test.mjs out/desktop-tools out/desktop-tools/client --elf
+          node ci/unchanged/drop-policy.test.mjs out/desktop-tools
+          cd out/desktop-tools/drops-native
+          mkdir receipts
+          test -x application
+          sha256sum application > receipts/SHA256SUMS
+          docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+            -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh drops 2>&1 | tee receipts/gtk.log
+          test "$(cat receipts/native.exit)" = 0
+          test "$(grep -c '^PASS plain Gtk.Entry accepted' receipts/gtk.log)" = 2
+          test "$(grep -c '^PASS Nona rejected' receipts/gtk.log)" = 4
+          grep -F 'PASS normal typing after rejected drops' receipts/gtk.log
+          sha256sum -c receipts/SHA256SUMS
       - name: Run input type guards and the original search helper in an isolated GTK X11 window
         shell: bash
         run: |
@@ -152,6 +169,8 @@ jobs:
             out/desktop-tools/build/inspection.json
             out/desktop-tools/build/requirements.json
             out/desktop-tools/build/styles.json
+            out/desktop-tools/drops-native/drops-proof.json
+            out/desktop-tools/drops-native/receipts/
             out/desktop-tools/guards-native/guards-proof.json
             out/desktop-tools/guards-native/receipts/
             out/desktop-tools/animations-native/animations-proof.json

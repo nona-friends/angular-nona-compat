@@ -123,6 +123,36 @@ test('guarded media calls are lowered without granting other window access', () 
   }
 })
 
+test('GTK drop rejection requires a complete unconditional cancellation pair in the entry', () => {
+  const over = 'document.addEventListener("dragover", event => event.preventDefault());'
+  const drop = 'document.addEventListener("drop", (e) => e.preventDefault());'
+  const pair = over + '\n' + drop
+  const policy = source => hostReferences(babel,source,'main.js',{viewport:'./viewport.js'},undefined,true)
+  assert.ok(link(pair).globals.every(s => !s.adapter))
+  const result = policy(pair)
+  assert.deepEqual(result.globals.map(s=>[s.adapter,s.event,s.line]),
+    [['rejectDrop','dragover',1],['rejectDrop','drop',2]])
+  const binding = /import \{ viewport as (\w+) \} from "\.\/viewport\.js";\s*$/
+  const [,name] = result.code.match(binding)
+  let installed = 0
+  runInNewContext(result.code.replace(binding,''),{[name]:{rejectExternalDrops(){installed++}}})
+  assert.equal(installed,1)
+  assert.deepEqual(link(result.code).globals,[])
+  for (const code of [over, drop, drop + over, over + 'doSomething();' + drop,
+    pair + 'run();', 'if (condition) {' + pair + '}', 'const document = local;' + pair,
+    pair.replace('event.preventDefault()', 'other.preventDefault()'),
+    pair.replace('e.preventDefault()', 'e.preventDefault(1)'),
+    pair.replace('e.preventDefault()', '(read(e), e.preventDefault())'),
+    pair.replace('e.preventDefault()', 'e?.preventDefault()'),
+    pair.replace('(e) =>','async (e) =>'), pair.replace('(e) =>','(e = read()) =>'),
+    pair.replace('e.preventDefault()', 'e.preventDefault(), {once:true}'),
+    pair.replace('addEventListener','addEventListener?.'),pair.replace('document.', 'window.')]) {
+    const out = policy(code)
+    assert.equal(out.code,code)
+    assert.ok(!out.globals.some(s=>s.adapter==='rejectDrop'),code)
+  }
+})
+
 test('only direct class operations on the global page surfaces link', () => {
   const local = 'function f(document){document.body.classList.add("demo")}'
   assert.equal(link(local).code,local)
