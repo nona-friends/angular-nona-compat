@@ -7,7 +7,7 @@ import {CommonModule, PlatformLocation, ViewportScroller} from '@angular/common'
 import {openNative, type NativePlatform} from '../src/native.js';
 import {rendererProvider} from '../src/runtime.js';
 import type {TreeNode, TreeRenderer} from '../src/tree.js';
-import {queryDescendant, queryDescendants, StyleEngine} from './css.js';
+import {queryDescendant, queryDescendants, selectorMatcher, StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
 import {sheets} from './sheets.js';
 import {moduleProviders, startModule} from './module.js';
@@ -99,6 +99,7 @@ export class BrowserModule {}
 function bindEvents(renderer: TreeRenderer) {
   renderer.document.query = queryDescendant;
   renderer.document.queryAll = queryDescendants;
+  renderer.document.selectorMatcher = selectorMatcher;
   attachViewport(renderer.document);
   const listen = renderer.listen.bind(renderer);
   renderer.listen = (target, name, callback) =>

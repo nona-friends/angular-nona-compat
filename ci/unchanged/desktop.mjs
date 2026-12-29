@@ -154,13 +154,22 @@ if (stage === 'prepare') {
     site.key === 'window.onscroll' && site.event === 'scroll' && site.subscribes))
   assert.ok(eventSites.some(site => site.module === 'libs/angular/src/services/modal.service.js' &&
     site.key === 'document.addEventListener' && site.event === 'keyup'))
-  const treeSites = graph.globals.filter(site => ['children','lookup'].includes(site.adapter))
+  const treeSites = graph.globals.filter(site => ['children','lookup','typeGuard'].includes(site.adapter))
   const mediaSites = graph.globals.filter(site => site.adapter === 'media')
   const responsive = mediaSites.filter(s => s.module === 'libs/components/src/utils/responsive-utils.js')
   assert.equal(responsive.filter(s => s.guard).length,4)
   assert.deepEqual(responsive.filter(s => !s.guard).map(s => s.query),
     ['(min-width: {value}px)','(min-width: {value}px)'])
   const settings = 'apps/desktop/src/app/accounts/settings/search/'
+  const guards = treeSites.filter(s => s.adapter === 'typeGuard')
+  assert.deepEqual(guards.filter(s => s.module === settings + 'settings-search.component.js')
+    .map(s => s.key), ['HTMLInputElement','Node'])
+  assert.ok(guards.some(s => s.module === 'libs/components/src/dialog/dialog.service.js' &&
+    s.key === 'HTMLElement'))
+  // The type test and closest() are independent from text selection.
+  const row = 'libs/vault/src/utils/row-activation.js'
+  assert.ok(guards.some(s => s.module === row && s.key === 'Element'))
+  assert.ok(graph.globals.some(s => s.module === row && s.key === 'window.getSelection' && !s.adapter))
   assert.deepEqual(treeSites.filter(s => s.module === settings + 'reveal-settings-row.js').map(s => s.key),
     ['document.getElementById','MutationObserver','document.getElementById','document.body'])
   assert.ok(treeSites.some(s => s.module === settings + 'settings-search.component.js' &&

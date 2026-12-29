@@ -37,7 +37,7 @@ function declarations(source: string): Declaration[] {
   });
 }
 
-function compound(source: string, query: boolean): Compound | null {
+function compound(source: string, scope?: TreeNode): Compound | null {
   const tests: Compound['tests'] = [];
   let specificity = 0;
   const tag = /^[\w-]+|^\*/.exec(source);
@@ -46,7 +46,7 @@ function compound(source: string, query: boolean): Compound | null {
       const name = tag[0].toLowerCase();
       // The single native root also carries the page's typography. There is
       // no artificial html/body hierarchy in the logical tree.
-      tests.push(node => node.name === name || (!query && !node.parent && (name === 'html' || name === 'body')));
+      tests.push(node => node.name === name || (!scope && !node.parent && (name === 'html' || name === 'body')));
       specificity++;
     }
     source = source.slice(tag[0].length);
@@ -54,7 +54,7 @@ function compound(source: string, query: boolean): Compound | null {
   while (source) {
     const idOrClass = /^([.#])([\w-]+)/.exec(source);
     const attr = /^\[([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+)))?\]/.exec(source);
-    const pseudo = /^:(root|hover|focus|focus-within|disabled|enabled|checked|invalid|read-only|first-child|last-child)(?![\w-])/.exec(source);
+    const pseudo = /^:(root|scope|hover|focus|focus-within|disabled|enabled|checked|invalid|read-only|first-child|last-child)(?![\w-])/.exec(source);
     const functionName = /^:(not|is|where|has)\(/.exec(source);
     if (idOrClass) {
       const [, prefix, name] = idOrClass;
@@ -89,7 +89,7 @@ function compound(source: string, query: boolean): Compound | null {
       const name = functionName[1];
       const choices: Selector[] = [];
       for (const argument of split(source.slice(functionName[0].length, end - 1), ',')) {
-        const parsed = parseSelector(argument.trim(), query);
+        const parsed = parseSelector(argument.trim(), scope);
         if (!parsed) return null;
         choices.push(parsed);
       }
@@ -103,10 +103,12 @@ function compound(source: string, query: boolean): Compound | null {
       source = source.slice(end);
     } else if (pseudo) {
       const name = pseudo[1];
+      if (name === 'scope' && !scope) return null;
       tests.push(node => {
         const focus = node.ownerDocument?.activeElement ?? null;
         switch (name) {
-          case 'root': return node.parent === null;
+          case 'root': return scope ? node.ownerDocument?.body === node : node.parent === null;
+          case 'scope': return node === scope;
           case 'hover': return node.properties.get('native:hover') === true;
           case 'focus': return focus === node;
           case 'focus-within': return node.contains(focus);
@@ -114,7 +116,9 @@ function compound(source: string, query: boolean): Compound | null {
           case 'enabled': return ['button','input','select','textarea','option'].includes(node.name) && !node.disabled;
           case 'checked': return node.checked;
           case 'invalid': return node.classList.contains('ng-invalid') || Boolean(node.properties.get('validationMessage'));
-          case 'read-only': return node.name !== 'input' && node.name !== 'textarea' || node.properties.get('readOnly') === true;
+          case 'read-only': return scope
+            ? !['input','n-input','textarea'].includes(node.name) || node.readOnly
+            : node.name !== 'input' && node.name !== 'textarea' || node.properties.get('readOnly') === true;
           case 'first-child': return node.parent?.children.find(child => child.kind === 'element') === node;
           case 'last-child': return node.parent?.children.filter(child => child.kind === 'element').at(-1) === node;
           default: return false;
@@ -126,7 +130,7 @@ function compound(source: string, query: boolean): Compound | null {
   return {tests, specificity};
 }
 
-function parseSelector(source: string, query = false): Selector | null {
+function parseSelector(source: string, scope?: TreeNode): Selector | null {
   const pieces: string[] = [], combinators: string[] = [];
   let current = '', depth = 0, quote = '', next = '';
   for (const ch of source.trim()) {
@@ -149,7 +153,7 @@ function parseSelector(source: string, query = false): Selector | null {
   if (current) pieces.push(current);
   if (depth || quote || next || !pieces.length || combinators.length !== pieces.length - 1) return null;
   const parts: Compound[] = [];
-  for (const piece of pieces) { const item = compound(piece, query); if (!item) return null; parts.push(item); }
+  for (const piece of pieces) { const item = compound(piece, scope); if (!item) return null; parts.push(item); }
   return {parts, combinators, specificity: parts.reduce((sum, item) => sum + item.specificity, 0)};
 }
 
@@ -176,21 +180,28 @@ function matches(node: TreeNode, selector: Selector, index = selector.parts.leng
 const inherited = new Set(['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'white-space']);
 export function cssName(name: string) { return name.startsWith('--') ? name : name.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()); }
 
-// A selector list is a union. Visit each element once in tree order. Only
-// queries from the application level can return the bootstrap host itself.
-function collect(root: TreeNode, selector: string, includeRoot: boolean, first: boolean) {
+// Validate the full list before testing any candidate, even when the first
+// branch would match. All alternatives share the same original scope.
+export function selectorMatcher(scope: TreeNode, selector: string) {
   if (typeof selector !== 'string') throw Error('Expected a native selector string');
   const choices = split(selector, ',').map(source => {
-    const parsed = parseSelector(source.trim(), true);
+    const parsed = parseSelector(source.trim(), scope);
     if (!parsed) throw Error('Unsupported native query selector ' + selector);
     return parsed;
   });
+  return (node: TreeNode) => node.kind === 'element' && choices.some(choice => matches(node, choice));
+}
+
+// A selector list is a union. Visit each element once in tree order. Only
+// queries from the application level can return the bootstrap host itself.
+function collect(root: TreeNode, selector: string, includeRoot: boolean, first: boolean) {
+  const test = selectorMatcher(root, selector);
   const result: TreeNode[] = [];
   const stack = includeRoot ? [root] : [...root.children].reverse();
   while (stack.length) {
     const node = stack.pop()!;
     if (node.kind !== 'element') continue;
-    if (choices.some(choice => matches(node, choice))) {
+    if (test(node)) {
       result.push(node);
       if (first) break;
     }

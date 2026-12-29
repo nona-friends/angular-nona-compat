@@ -2,12 +2,63 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {join, resolve} from 'node:path'
 import {test} from 'node:test'
+import {runInNewContext} from 'node:vm'
 import {hostReferences} from '../../aot-graph.mjs'
 import {parseMediaQuery} from '../../workspace/media-query.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const babel = createRequire(join(tools,'package.json'))('@babel/core')
 const link = source => hostReferences(babel, source, 'src/main.js', {timers:'./timers.js',viewport:'./viewport.js'})
+
+test('free constructor guards preserve evaluation order and local bindings', () => {
+  const samples = [
+    'return (count(), get()) instanceof (HTMLInputElement)',
+    'return document.activeElement instanceof HTMLElement',
+    'return get() /* instanceof */ instanceof /* instance */ Node',
+    'return (get() instanceof Element) instanceof Node',
+    'return get() instanceof Element instanceof HTMLButtonElement',
+    'return document.querySelector("input")?.closest("form") instanceof HTMLElement',
+  ]
+  for (const statement of samples) {
+    const code='function probe(){'+statement+'}'
+    const linked = link(code)
+    assert.ok(linked.globals.some(site => site.adapter === 'typeGuard'),statement)
+    assert.ok(linked.globals.every(site => site.adapter),statement)
+    assert.deepEqual(link(linked.code).globals,[],statement)
+    assert.equal((linked.code.match(/get\(\)/g) ?? []).length,(code.match(/get\(\)/g) ?? []).length)
+  }
+  const shadow = 'function local(Node, Element, HTMLInputElement) { return x instanceof Node || x instanceof Element || x instanceof HTMLInputElement }'
+  assert.equal(link(shadow).code,shadow)
+  assert.deepEqual(link(shadow).globals,[])
+  for (const code of ['new HTMLElement()', 'HTMLInputElement.prototype', 'x instanceof window.Element',
+    'x instanceof globalThis.Node', 'const alias = Element', 'Node.DOCUMENT_POSITION_FOLLOWING',
+    'x instanceof HTMLVideoElement', 'use(document.querySelector("input").closest)',
+    'document.querySelector("input")?.closest("form")?.innerHTML',
+    'document.querySelectorAll("input")[0].closest("form").innerHTML = "x"',
+    'document.getElementById("x").closest("div").closest("form").select()']) {
+    assert.equal(link(code).code,code)
+    assert.ok(link(code).globals.some(site => !site.adapter),code)
+  }
+})
+
+test('guarded expressions execute once and nested checks run from the inside out', () => {
+  const code = link('const value = (count(), get()) instanceof (HTMLInputElement) instanceof Node; value;').code
+  const binding = /import \{ lookup as (\w+) \} from "\.\/viewport\.js";\s*$/
+  const [,alias] = code.match(binding)
+  const order = []
+  const input = {}
+  const result = runInNewContext(code.replace(binding,''),{
+    count() { order.push('count') },
+    get() { order.push('get'); return input },
+    [alias]: {isNode(kind,value) {
+      order.push(kind)
+      assert.equal(value,kind === 'input' ? input : true)
+      return value === input
+    }},
+  })
+  assert.equal(result,false)
+  assert.deepEqual(order,['count','get','input','#node'])
+})
 
 test('media conditions use content bounds in pixels and keep unknown features unsupported', () => {
   const check = parseMediaQuery('print, SCREEN and (min-width: 768.5px) and (max-height: 640px)')
@@ -101,7 +152,9 @@ test('TypeScript ES2016 optional chains preserve the receiver and blocked operat
   }).outputText
   for (const value of ['document.querySelector("input")', 'document.querySelectorAll("input")[0]',
     'document.querySelectorAll("input").item(0)', 'document.querySelectorAll("input")?.[0]',
-    'document.querySelectorAll("input")?.item(0)']) {
+    'document.querySelectorAll("input")?.item(0)',
+    'document.querySelector("input")?.closest("form")',
+    'document.querySelectorAll("input")[0].closest("div")?.closest("form")']) {
     const input = emit(value+'?.select()')
     assert.ok(!input.includes('?.'))
     const out = link(input)

@@ -1,4 +1,4 @@
-import type {TreeNode, TreeRenderer} from '../src/tree.js';
+import {TreeNode, type TreeRenderer} from '../src/tree.js';
 
 type DocumentTree = TreeRenderer['document'];
 let tree: DocumentTree | undefined;
@@ -36,6 +36,10 @@ export function disposeLookup() {
 }
 
 export const lookup = {
+  isNode(test: string, value: unknown): boolean {
+    return value instanceof TreeNode && (test === '#node' ||
+      value.kind === 'element' && (test === '#element' || value.name === test));
+  },
   querySelector(selector: string): TreeNode | null {
     if (!tree?.query) throw Error('Document query requires a mounted Angular root');
     return tree.query(tree.body, selector, true);
