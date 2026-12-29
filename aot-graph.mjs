@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs'
 import {isBuiltin} from 'node:module'
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {parseMediaQuery} from './workspace/media-query.mjs'
 
 const slash = file => file.split(sep).join('/')
 function within(root, file) {
@@ -50,7 +51,7 @@ export function platformImport(name) {
 
 // This is a conservative inventory of free references in participating
 // modules. Binding names, strings and object property names are not globals.
-const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|HTMLElement|customElements)$/
+const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|HTMLElement|customElements)$/
 export function globalUses(babel, code, module) {
   return hostReferences(babel, code, module).globals
 }
@@ -121,6 +122,49 @@ function childListPlan(t, path) {
   if (roots.length) return {roots, edits, fn}
 }
 
+// Only interpret the window test when it guards this one capability. A
+// bare "typeof window" in platform detection has different semantics.
+function mediaGuard(t, path) {
+  const {node} = path
+  if (!path.parentPath.isIfStatement() || path.parent.test !== node || path.scope.getBinding('window')) return
+  const {left, right, operator} = node
+  const positive = operator === '&&'
+  if (!positive && operator !== '||') return
+  if (!t.isBinaryExpression(left,{operator:positive ? '!==' : '==='}) ||
+      !t.isUnaryExpression(left.left,{operator:'typeof'}) ||
+      !t.isIdentifier(left.left.argument,{name:'window'}) ||
+      !t.isStringLiteral(left.right,{value:'undefined'})) return
+  if (!positive && !t.isUnaryExpression(right,{operator:'!'})) return
+  const member = positive ? right : right.argument
+  if (t.isMemberExpression(member) && !member.computed &&
+      t.isIdentifier(member.object,{name:'window'}) && t.isIdentifier(member.property,{name:'matchMedia'})) {
+    return [left.left.argument,member.object]
+  }
+}
+
+// Inspect literal queries and numeric template slots, including a const
+// binding in the current lexical scope. Validate actual values again at
+// dispatch, without evaluating the application during compilation.
+function mediaPattern(t, path) {
+  const args = path.parent.arguments
+  if (args.length !== 1) return
+  let input = args[0]
+  if (t.isIdentifier(input)) {
+    const binding = path.scope.getBinding(input.name)
+    if (!binding?.constant || binding.kind !== 'const' || !binding.path.isVariableDeclarator() ||
+        !t.isIdentifier(binding.path.node.id)) return
+    input = binding.path.node.init
+  }
+  if (t.isStringLiteral(input)) return parseMediaQuery(input.value) ? input.value : undefined
+  if (!t.isTemplateLiteral(input)) return
+  const parts = input.quasis.map(q => q.value.cooked)
+  if (parts.some(p => p == null) || !parseMediaQuery(parts.join('1'))) return
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!/:\s*$/.test(parts[i]) || !/^px\s*\)/i.test(parts[i+1])) return
+  }
+  return parts.join('{value}')
+}
+
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
 export function hostReferences(babel, code, module, imports, preload) {
@@ -130,11 +174,12 @@ export function hostReferences(babel, code, module, imports, preload) {
   const edits = []
   const result = {globals:found, timerCalls, scrollSites, code}
   if (!(preload && code.includes(preload.root)) &&
-      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|HTMLElement|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|matchMedia|HTMLElement|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
   const t = babel.types
   const aliases = new Map()
   const childSites = new WeakSet()
+  const mediaGuards = new WeakSet()
   const scrollCalls = new WeakMap()
   function alias(path, exported) {
     if (!aliases.has(exported)) {
@@ -155,6 +200,10 @@ export function hostReferences(babel, code, module, imports, preload) {
     },
   })
   babel.traverse(ast, {
+    LogicalExpression(path) {
+      const guard = mediaGuard(t,path)
+      if (guard) for (const node of guard) mediaGuards.add(node)
+    },
     'CallExpression|OptionalCallExpression'({node}) {
       // An application helper may receive a row as a parameter. Inventory
       // the call independently of any global lookup, without rewriting it.
@@ -181,6 +230,11 @@ export function hostReferences(babel, code, module, imports, preload) {
       }
       const {line, column} = path.node.loc.start
       const site = {module, line, column: column + 1, key}
+      if (mediaGuards.has(path.node)) {
+        if (imports) edits.push([path.node.start,path.node.end,alias(path,'viewport')])
+        found.push({...site,adapter:'media',guard:true})
+        return
+      }
       if (childSites.has(path.node)) {
         found.push({...site,adapter:'children'})
         return
@@ -210,6 +264,13 @@ export function hostReferences(babel, code, module, imports, preload) {
       }
       if (name === 'window' && direct) {
         const parent = cursor.parent
+        if (method === 'matchMedia' && call) {
+          const pattern = mediaPattern(t,cursor)
+          if (pattern) {
+            site.adapter = 'media'
+            site.query = pattern
+          } else site.reason = 'matchMedia requires a supported viewport condition or dimension template'
+        }
         const dimension = method === 'innerWidth' || method === 'innerHeight'
         if (dimension && propertyRead(t, cursor)) {
           site.adapter = 'viewport'

@@ -1,5 +1,6 @@
 import type {TreeRenderer} from '../src/tree.js';
 import {attachLookup, disposeLookup} from './lookup.js';
+import {parseMediaQuery} from './media-query.mjs';
 export {lookup} from './lookup.js';
 
 declare const nativeOptions: {width: number; height: number};
@@ -139,9 +140,94 @@ function subscriptions(owner: 'window' | 'document') {
 }
 const windowListeners = subscriptions('window');
 const documentListeners = subscriptions('document');
+
+// A one-shot matches read must never keep a query or a component alive.
+// Observe only lists with subscribers, and notify only at boundary crossings.
+const observed = new Set<MediaList>();
+class MediaList {
+  private readonly listeners = new Map<Callback,Registration>();
+  private readonly test: (w:number,h:number) => boolean;
+  private handler: {callback:Callback, invoke:Callback} | null = null;
+  private readonly slot: Callback = event => this.handler?.invoke(event);
+  constructor(readonly media:string) {
+    const test = parseMediaQuery(media);
+    if (!test) throw Error('Unsupported native media query: ' + media);
+    this.test = test;
+  }
+  get matches() { return this.test(width,height); }
+  get onchange() { return this.handler?.callback ?? null; }
+  set onchange(fn:Callback | null) {
+    if (fn == null) {
+      this.removeEventListener('change',this.slot);
+      this.handler = null;
+      return;
+    }
+    if (typeof fn !== 'function') throw TypeError('Expected a change handler');
+    if (!this.handler) this.addEventListener('change',this.slot);
+    this.handler = {callback:fn, invoke:captureEvent('matchMedia.onchange', event => fn.call(this,event))};
+  }
+  addListener(fn:Callback) { this.addEventListener('change',fn); }
+  removeListener(fn:Callback) { this.removeEventListener('change',fn); }
+  private validate(type:string, options?:boolean | EventListenerOptions) {
+    if (type !== 'change') throw Error('Unsupported media query event: ' + type);
+    if (options === true || (typeof options === 'object' && options?.capture)) {
+      throw Error('Media query capture is unsupported');
+    }
+  }
+  addEventListener(type:string, fn:Callback | null, options?:boolean | AddEventListenerOptions) {
+    this.validate(type,options);
+    if (closed) throw Error('Native application closed');
+    if (fn == null || this.listeners.has(fn)) return;
+    if (typeof fn !== 'function') throw TypeError('Expected a media query listener');
+    const opts = typeof options === 'object' ? options : undefined;
+    const signal = opts?.signal;
+    if (signal?.aborted) return;
+    const once = opts?.once;
+    // A property handler can be replaced in another Zone. Its registration
+    // slot keeps the same order but invokes the most recent captured handler.
+    const invoke = fn === this.slot ? fn : captureEvent('matchMedia.change', event => {
+      if (once) remove();
+      return fn.call(this,event);
+    });
+    const remove = () => {
+      if (this.listeners.get(fn)?.invoke !== invoke) return;
+      this.listeners.delete(fn);
+      signal?.removeEventListener('abort',remove);
+      if (!this.listeners.size) observed.delete(this);
+    };
+    signal?.addEventListener('abort',remove,{once:true});
+    this.listeners.set(fn,{invoke,remove});
+    observed.add(this);
+  }
+  removeEventListener(type:string, fn:Callback | null, options?:boolean | EventListenerOptions) {
+    this.validate(type,options);
+    if (fn) this.listeners.get(fn)?.remove();
+  }
+  notify() {
+    let stopped = false;
+    const event = {type:'change', matches:this.matches, media:this.media, target:this,
+      currentTarget:this as MediaList | null, cancelable:false, bubbles:false, defaultPrevented:false,
+      preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; }};
+    try {
+      for (const [fn,registration] of [...this.listeners]) {
+        if (closed || stopped) break;
+        if (this.listeners.get(fn) === registration) registration.invoke(event);
+      }
+    } finally { event.currentTarget = null; }
+  }
+  dispose() {
+    for (const registration of this.listeners.values()) registration.remove();
+    this.handler = null;
+  }
+}
+
 export const documentEvents = documentListeners.api;
 export const viewport = {
   ...windowListeners.api,
+  matchMedia(query:string) {
+    if (closed) throw Error('Native application closed');
+    return new MediaList(query);
+  },
   get innerWidth() { return width; },
   get innerHeight() { return height; },
   get onmousedown() { return windowListeners.get('mousedown'); },
@@ -170,9 +256,13 @@ export function attachViewport(doc: TreeRenderer['document']) {
 
 export function resize(w: number, h: number) {
   if (!target || closed || (w === width && h === height)) return;
+  const previous = [...observed].map(list => [list,list.matches] as const);
   width = w;
   height = h;
   emitWindowEvent(target, 'resize');
+  for (const [list,matched] of previous) {
+    if (observed.has(list) && list.matches !== matched) list.notify();
+  }
 }
 
 export function scrollPosition(): [number,number] {
@@ -200,6 +290,7 @@ function emitWindowEvent(view: View, type: 'resize' | 'scroll') {
 
 export function disposeViewport() {
   closed = true;
+  for (const list of observed) list.dispose();
   disposeLookup();
   windowListeners.dispose();
   documentListeners.dispose();

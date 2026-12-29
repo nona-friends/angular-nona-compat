@@ -3,10 +3,42 @@ import {createRequire} from 'node:module'
 import {join, resolve} from 'node:path'
 import {test} from 'node:test'
 import {hostReferences} from '../../aot-graph.mjs'
+import {parseMediaQuery} from '../../workspace/media-query.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const babel = createRequire(join(tools,'package.json'))('@babel/core')
 const link = source => hostReferences(babel, source, 'src/main.js', {timers:'./timers.js',viewport:'./viewport.js'})
+
+test('media conditions use content bounds in pixels and keep unknown features unsupported', () => {
+  const check = parseMediaQuery('print, SCREEN and (min-width: 768.5px) and (max-height: 640px)')
+  assert.equal(check(768.5,640), true)
+  assert.equal(check(768,640), false)
+  assert.equal(check(769,641), false)
+  assert.equal(parseMediaQuery('all and (orientation: portrait)')(640,640), true)
+  assert.equal(parseMediaQuery('(width: 0), (height: 5px)')(8,5), true)
+  for (const query of ['','print and','screen,','(width: 4)','(min-height: -3px)',
+    'screen and (min-width: 1em)','(pointer: coarse)','(prefers-color-scheme: dark)',
+    '(max-width: 120px), (hover: hover)']) assert.equal(parseMediaQuery(query), null, query)
+})
+
+test('guarded media calls are lowered without granting other window access', () => {
+  const code = 'if(typeof window==="undefined"||!window.matchMedia) throw Error();' +
+    'const q="(min-width: 768px)"; if(typeof window!=="undefined"&&window.matchMedia) use(window.matchMedia(q).matches)'
+  const out = link(code)
+  assert.equal(out.globals.length,5)
+  assert.ok(out.globals.every(s => s.adapter === 'media'))
+  assert.deepEqual(link(out.code).globals,[])
+  assert.equal(link('function f(window){return window.matchMedia(x)}').globals.length,0)
+  assert.equal(link('function f(matchMedia){return matchMedia(x)}').globals.length,0)
+  for (const input of ['window.matchMedia("(hover: hover)")', 'window.matchMedia(x)',
+    'matchMedia("(min-width: 1px)")','globalThis.matchMedia("(min-width: 1px)")',
+    'window.matchMedia()', 'const fn=window.matchMedia', 'window?.matchMedia("(min-width: 1px)")',
+    'window.matchMedia = x', 'typeof window', 'window["matchMedia"](x)',
+    'if(typeof window!=="undefined"&&window.navigator) use()', 'if(window.matchMedia) use()']) {
+    assert.equal(link(input).code,input)
+    assert.ok(link(input).globals.some(s => !s.adapter),input)
+  }
+})
 
 test('id lookup and focus are limited to direct reads from the active logical tree', () => {
   const out = link('const a = document.getElementById(id); if (a && a === document.activeElement) a.focus();')

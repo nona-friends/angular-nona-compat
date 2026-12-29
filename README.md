@@ -102,6 +102,24 @@ Direct function listeners support removal, `once` and cancellation by
 The linker requires literal names for direct event subscriptions. See
 `viewportSites` in native.json for the linked resize and dimension references.
 
+CSS `@media` rules and direct `window.matchMedia(query)` calls share the
+same content dimensions. Supported conditions include width and height in
+pixels, their min/max variants, orientation, screen, all and print (inactive).
+Combine conditions with `and`, comma lists and nested media rules. Crossing
+a CSS boundary can update a native frame without a component state change.
+An unsupported CSS condition produces a diagnostic for its whole rule.
+
+The linker recognizes literal queries, numeric template slots such as
+`(min-width: ${size}px)` and direct const bindings to these forms. The
+two `typeof window` tests paired with `window.matchMedia` in an if guard
+are scoped to this capability. No global window or matchMedia is installed.
+See `mediaSites` for the transformed references. A list exposes `matches`,
+its input query string as `media`, a change handler and removable change
+listeners. Only transitions issue a change event. Preference, pointer and
+device queries, arbitrary dynamic query strings and detached API references
+remain unsupported. The compiler reports unresolved calls and the runtime
+checks interpolated dimensions again.
+
 For `mousedown`, `mouseup`, `keydown` and `keyup`, the linker connects direct
 `window` and `document` listener calls to the same event path as Angular.
 It also handles direct reads and assignments of `window.onmousedown` and

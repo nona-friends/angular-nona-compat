@@ -28,7 +28,8 @@ export interface Gui {
 }
 export type SceneListener = Parameters<NativeElement['on']>[1];
 export interface ScenePresentation {
-  resize?(width: number, height: number): void;
+  // Return true if the presentation needs a frame independently of Angular.
+  resize?(width: number, height: number): boolean | void;
   scroll?(x: number, y: number): void;
   beginFrame(): void;
   endFrame(): void;
@@ -302,10 +303,14 @@ export class Scene {
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
     private readonly request: () => void, onClose: () => void, options: Props,
     private readonly minContentWidth?: number, private readonly presentation?: ScenePresentation) {
-    this.window = new gui.Window({...options, onEvent(event: {type: string; width?: number; height?: number}) {
+    this.window = new gui.Window({...options, onEvent: (event: {type: string; width?: number; height?: number}) => {
+      if (this.closed) return;
       if (event.type === 'close') onClose();
       if (event.type === 'resize' && event.width !== undefined && event.height !== undefined) {
-        presentation?.resize?.(event.width, event.height);
+        if (presentation?.resize?.(event.width, event.height) !== true || this.closed) return;
+        // A synchronous resize during Window.open precedes frame scheduling.
+        if (this.opened) request();
+        else queueMicrotask(() => { if (!this.closed) request(); });
       }
     }});
   }

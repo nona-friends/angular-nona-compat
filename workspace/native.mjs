@@ -35,7 +35,7 @@ function buildBridge(output, ngc, major, sheets) {
   mkdirSync(join(platform, 'workspace'))
   for (const file of ['src/controls.ts', 'src/native.ts', 'src/scene.ts', 'src/runtime.ts', 'src/tree.ts',
     'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts', 'workspace/timers.ts',
-    'workspace/viewport.ts', 'workspace/lookup.ts']) {
+    'workspace/viewport.ts', 'workspace/lookup.ts', 'workspace/media-query.mjs']) {
     copyFileSync(join(root, file), join(platform, file))
   }
   copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), join(platform, 'src/scheduling.ts'))
@@ -45,7 +45,7 @@ function buildBridge(output, ngc, major, sheets) {
     'export const sheets: string[] = ' + JSON.stringify(sheets.map(s => s.css)) + ';\n')
   const config = join(platform, 'tsconfig.json')
   writeFileSync(config, JSON.stringify({
-    compilerOptions: {strict: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler',
+    compilerOptions: {strict: true, allowJs: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler',
       experimentalDecorators: true, types: [], skipLibCheck: true, rootDir: '.', outDir: './out'},
     angularCompilerOptions: {compilationMode: 'full', strictTemplates: true},
     files: ['workspace/bridge.ts'],
@@ -67,6 +67,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
       i.module === dep.module && i.specifier === dep.specifier)))
   const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
+  const mediaSites = report.globals.filter(site => site.adapter === 'media')
   const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const eventSites = report.globals.filter(site => site.adapter === 'event')
   const treeSites = report.globals.filter(site => ['lookup','children'].includes(site.adapter))
@@ -119,7 +120,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls, viewportSites,
-    preload:report.preload, preloadSites, eventSites, treeSites, scrollSites,
+    preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')

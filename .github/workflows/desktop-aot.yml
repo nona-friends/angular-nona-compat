@@ -55,6 +55,21 @@ jobs:
           docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
             -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh lookup 2>&1 | tee receipts/gtk.log
           sha256sum -c receipts/SHA256SUMS
+      - name: Resize a GTK window using the original responsive helper and CSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ci/unchanged/media.test.mjs out/desktop-tools out/desktop-tools/client --elf
+          cd out/desktop-tools/media-native
+          mkdir receipts
+          test -x application
+          sha256sum application > receipts/SHA256SUMS
+          docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+            -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh media 2>&1 | tee receipts/gtk.log
+          test "$(cat receipts/native.exit)" = 0
+          grep -Fx 'PASS responsive destroyed' receipts/events.log
+          test "$(grep -Fxc 'PASS responsive destroyed' receipts/events.log)" = 1
+          sha256sum -c receipts/SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -65,4 +80,6 @@ jobs:
             out/desktop-tools/build/styles.json
             out/desktop-tools/lookup-native/lookup-proof.json
             out/desktop-tools/lookup-native/receipts/
+            out/desktop-tools/media-native/media-proof.json
+            out/desktop-tools/media-native/receipts/
           if-no-files-found: error

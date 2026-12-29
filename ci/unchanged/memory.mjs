@@ -88,7 +88,7 @@ assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
 assert.equal('MutationObserver' in ctx,false);
-if(['module','major','styles','lookup'].includes(process.argv[2])){
+if(['module','major','styles','lookup','media'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -239,6 +239,72 @@ if(ctx.rejectBootstrap){
   assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
+} else if(process.argv[2]==='media'){
+  assert.equal('matchMedia' in ctx,false);
+  const page=app.instance;
+  const query=page.query;
+  const first=button('Retained');
+  const marker=all('text').find(n=>n.props.text==='Marker');
+  assert.ok(first && marker);
+  const events=[];
+  const removed=()=>assert.fail('removed listener');
+  const abort=new AbortController();
+  let once=0,legacy=0;
+  const count=()=>legacy++;
+  for(let i=0;i<100;i++){
+    query.addEventListener('change',removed);
+    query.removeEventListener('change',removed);
+  }
+  query.addEventListener('change',removed,{signal:abort.signal});
+  abort.abort();
+  query.addEventListener('change',()=>++once,{once:true});
+  query.addListener(count);
+  function observe(e){
+    assert.equal(e.target,query);
+    assert.equal(e.currentTarget,this);
+    assert.equal(this,query);
+    assert.equal(e.matches,page.read());
+    assert.equal(e.media,'(min-width: 768px)');
+    query.removeEventListener('change',removed);
+    events.push(e);
+  }
+  query.addEventListener('change',observe);
+  query.addEventListener('change',observe);
+  query.addEventListener('change',removed);
+  let propertyChanges=0;
+  query.onchange=()=>propertyChanges++;
+  const resize=(width,height)=>win.opts.onEvent({type:'resize',width,height});
+  for (const [w,h,color,n] of [[640,640,'#123456',0],[700,640,'#2468ab',0],[700,550,'#abcdef',0],
+      [680,550,'#123456',0],[768,550,'#abcdef',1],[768,550,'#abcdef',1],[880,600,'#2468ab',1],
+      [767,600,'#2468ab',2],[500,640,'#123456',2],[820,660,'#2468ab',3]]){
+    resize(w,h);
+    const wide=w>=768;
+    await until(()=>captions().includes((wide?'Wide ':'Compact ')+n) && marker.props.color===color);
+    assert.equal(page.wide(),wide);
+    assert.equal(page.read(),wide);
+    assert.equal(query.matches,wide);
+    assert.equal(events.length,n);
+    assert.equal(propertyChanges,n);
+    assert.equal(first,button('Retained'));
+    assert.equal(captions().includes('Wide rules'),wide);
+    assert.equal(captions().includes('Narrow rules'),!wide);
+    if(n===1)query.removeListener(count);
+  }
+  assert.equal(once,1);
+  assert.equal(legacy,1);
+  assert.ok(events.every(e=>e.currentTarget===null));
+  assert.deepEqual(diagnostics,[]);
+  if(process.argv.includes('--destroy')){
+    app.app.destroy();
+    await Promise.resolve();
+  }
+  app.close();
+  resize(640,640);
+  assert.ok(page.subscription.closed);
+  assert.equal(query.onchange,null);
+  assert.equal(events.length,3);
+  assert.throws(()=>query.addListener(count),/closed/);
+  console.log('PASS original signals, media change events, CSS-only frames and teardown');
 } else if(process.argv[2]==='styles'){
   const heading=all('text').find(n=>n.props.text==='Пример');
   assert.ok(heading);
@@ -259,6 +325,7 @@ if(ctx.rejectBootstrap){
     await until(()=>captions().includes('Size '+width+'x'+height+' / '+events+' / '+events+' / 1'));
     assert.equal(button('Count 0'),first);
   }
+  assert.deepEqual([...app.instance.mediaZones],[true,false,true,false]);
   first.bounds={x:15,y:30,width:120,height:30};
   for(let i=1;i<=2;i++){
     const pt={button:1,x:8,y:9,modifiers:5};
