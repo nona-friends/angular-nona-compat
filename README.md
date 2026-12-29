@@ -60,6 +60,21 @@ XHR, observers, frames and custom elements are disabled before Zone loads.
 Zone's common patches also wrap function and object stringification and
 may wrap an existing host fetch. The adapter does not provide fetch.
 Zone plug-ins, Node-specific patches and other polyfills are unsupported.
+
+Direct calls to `setTimeout`, `clearTimeout`, `setInterval` and
+`clearInterval` in emitted application modules use a shared native timer
+pool. Unqualified calls and direct calls on `window` or `globalThis` work
+with function callbacks, additional arguments and numeric IDs. The linker
+uses lexical bindings and keeps the original AOT files. No `window` object
+is installed. String callbacks and a browser-specific callback receiver
+are unsupported. Known indirect timer references, detached global receivers
+and computed access to unknown globals stop the build. Dependencies keep
+their own timer calls. One application owns the pool per bundle. It drains
+when the window closes, the application is destroyed or bootstrap rejects.
+This does not cover unrelated top-level exceptions before bootstrap.
+The `timerCalls` arrays in the inspection and build reports list locations
+in emitted JS. Inspection alone does not run these calls.
+
 The style adapter handles a subset of selectors, component scoping, variables,
 visibility, flex direction, spacing, text size, alignment and hex colors.
 It reports unsupported selectors and rules. Unsupported properties or values

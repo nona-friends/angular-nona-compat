@@ -9,6 +9,7 @@ import type {TreeNode, TreeRenderer} from '../src/tree.js';
 import {StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
 import {sheets} from './sheets.js';
+import {disposeTimers} from './timers.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -111,6 +112,15 @@ function bindEvents(renderer: TreeRenderer) {
   };
 }
 
+async function bootstrap<T>(start: () => Promise<T>): Promise<T> {
+  try {
+    return await start();
+  } catch (error) {
+    disposeTimers();
+    throw error;
+  }
+}
+
 async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: NativePlatform['start']) {
   const selector = (root as any).ɵcmp?.selectors?.[0]?.[0];
   if (!selector) throw Error('Expected an AOT component with an element selector');
@@ -126,43 +136,50 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
       return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};
     },
     presentation: createPresentation(css),
+    dispose: disposeTimers,
     start,
   });
+  if (opened.app.destroyed) disposeTimers();
+  // Angular notifies ApplicationRef listeners before the component hooks.
+  // Let synchronous ngOnDestroy callbacks finish before draining the pool.
+  else opened.app.onDestroy(() => queueMicrotask(disposeTimers));
   nativeHost.ready?.(opened);
   return opened.app;
 }
 
 export function bootstrapApplication(root: Type<unknown>, config?: ApplicationConfig) {
-  return mount(root, config);
+  return bootstrap(() => mount(root, config));
 }
 
 // Angular owns initialization, the NgModuleRef and bootstrap of its declared root.
 export function platformBrowser(extraProviders: StaticProvider[] = []) {
   return {
-    async bootstrapModule<T>(moduleType: Type<T>, options: {applicationProviders?: ApplicationConfig['providers']} = {}) {
-      if (Object.keys(options).some(k => k !== 'applicationProviders')) throw Error('Unsupported native bootstrapModule options');
-      const bootstrap = (moduleType as any).ɵmod?.bootstrap;
-      const roots = typeof bootstrap === 'function' ? bootstrap() : bootstrap;
-      if (roots?.length !== 1) throw Error('Native bootstrapModule requires one declared AOT bootstrap component');
-      let ref: NgModuleRef<T> | undefined;
-      await mount(roots[0], undefined, async (_renderer, scheduling, providers = [], factory) => {
-        const platform = platformCore(extraProviders);
-        try {
-          ref = await platform.bootstrapModule(moduleType, {
-            applicationProviders: [
-              ErrorHandler, {provide: ɵINJECTOR_SCOPE, useValue: 'root'}, ...scheduling, ...providers,
-              ...(options.applicationProviders ?? []), {provide: RendererFactory2, useValue: factory},
-            ],
-          });
-          const app = ref.injector.get(ApplicationRef);
-          if (app.components.length !== 1) throw Error('Expected one root instance');
-          return {app, destroy: () => { if (!platform.destroyed) platform.destroy(); }};
-        } catch (error) {
-          if (!platform.destroyed) platform.destroy();
-          throw error;
-        }
+    bootstrapModule<T>(moduleType: Type<T>, options: {applicationProviders?: ApplicationConfig['providers']} = {}) {
+      return bootstrap(async () => {
+        if (Object.keys(options).some(k => k !== 'applicationProviders')) throw Error('Unsupported native bootstrapModule options');
+        const components = (moduleType as any).ɵmod?.bootstrap;
+        const roots = typeof components === 'function' ? components() : components;
+        if (roots?.length !== 1) throw Error('Native bootstrapModule requires one declared AOT bootstrap component');
+        let ref: NgModuleRef<T> | undefined;
+        await mount(roots[0], undefined, async (_renderer, scheduling, providers = [], factory) => {
+          const platform = platformCore(extraProviders);
+          try {
+            ref = await platform.bootstrapModule(moduleType, {
+              applicationProviders: [
+                ErrorHandler, {provide: ɵINJECTOR_SCOPE, useValue: 'root'}, ...scheduling, ...providers,
+                ...(options.applicationProviders ?? []), {provide: RendererFactory2, useValue: factory},
+              ],
+            });
+            const app = ref.injector.get(ApplicationRef);
+            if (app.components.length !== 1) throw Error('Expected one root instance');
+            return {app, destroy: () => { if (!platform.destroyed) platform.destroy(); }};
+          } catch (error) {
+            if (!platform.destroyed) platform.destroy();
+            throw error;
+          }
+        });
+        return ref!;
       });
-      return ref!;
     },
   };
 }

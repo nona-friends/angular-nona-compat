@@ -33,25 +33,39 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       'import {provideZoneChangeDetection} from "@angular/core";',
       'import {platformBrowser} from "@angular/platform-browser";',
       'import {AppModule} from "./app.module";',
-      'void platformBrowser().bootstrapModule(AppModule, {applicationProviders:[provideZoneChangeDetection(' +
+      'const id = window.setTimeout(() => { throw Error("Cancelled timeout") }, 0);',
+      'if (!Number.isInteger(id) || id <= 0) throw Error("Expected a numeric timer id");',
+      'clearInterval(id);',
+      'if ((globalThis as any).rejectBootstrap) {',
+      '  window.setInterval(() => { throw Error("Interval survived rejection") }, 60000);',
+      '  void platformBrowser().bootstrapModule(class NoRoot {}).catch(error => (globalThis as any).rejected = error.message);',
+      '} else {',
+      '  void platformBrowser().bootstrapModule(AppModule, {applicationProviders:[provideZoneChangeDetection(' +
         (process.argv.includes('--coalesce') ? '{eventCoalescing: true}' : '') + ')]});',
+      '}',
     ].join('\n'),
     'src/app.module.ts': [
       'import "zone.js";',
-      'import {Component, NgModule, NgZone} from "@angular/core";',
+      'import {ApplicationRef, Component, inject, NgModule, NgZone} from "@angular/core";',
       'import {BrowserModule} from "@angular/platform-browser";',
       '@Component({standalone:false, selector:"app-root", templateUrl:"./page.html"})',
       'class Page { count = 0; active = NgZone.isInAngularZone();',
-      '  private timer = setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
+      '  private timer = window.setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
+      '  private pending?: number;',
+      '  constructor(){ if ((globalThis as any).failClose) inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") }) }',
+      '  private owned = window.setTimeout(() => { throw Error("Timer survived close") }, 60000);',
       '  increment(){',
       '    NgZone.assertInAngularZone();',
       '    if ((globalThis as any).Zone.currentTask?.type !== "eventTask") throw Error("Expected eventTask");',
       '    Promise.resolve().then(() => {',
       '      NgZone.assertInAngularZone();',
-      '      setTimeout(() => { NgZone.assertInAngularZone(); this.count++ }, 0);',
+      '      window.clearTimeout(this.pending);',
+      '      this.pending = window.setTimeout(() => { throw Error("Stale timeout") }, 0);',
+      '      window.clearTimeout(this.pending);',
+      '      this.pending = window.setTimeout((n: number) => { NgZone.assertInAngularZone(); this.count += n }, 0, 1);',
       '    });',
       '  }',
-      '  ngOnDestroy(){ clearInterval(this.timer); (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1 } }',
+      '  ngOnDestroy(){ window.clearInterval(this.timer); (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1 } }',
       '@NgModule({declarations:[Page], imports:[BrowserModule], bootstrap:[Page]}) export class AppModule {}',
     ].join('\n'),
     'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>',
@@ -65,13 +79,21 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       {cwd: tools, encoding:'utf8', timeout:elf ? 1000000 : 60000})
     assert.equal(build.status, 0, build.stderr.slice(-1600))
     const proof = JSON.parse(readFileSync(join(output,'native.json'), 'utf8'))
+    const graph = JSON.parse(readFileSync(join(output,'inspection.json'), 'utf8'))
+    assert.deepEqual(proof.timerCalls, graph.timerCalls)
+    assert.equal(proof.timerCalls.length, 10)
+    assert.equal(graph.globals.filter(site => site.adapter === 'timer').length, 9)
+    assert.match(readFileSync(join(output,'aot/src/main.js'), 'utf8'), /window\.setTimeout/)
     assert.equal(proof.versions['zone.js'], versions['node_modules/zone.js'].version)
     assert.deepEqual(proof.skippedPolyfills, [])
     assert.ok(proof.dependencies.includes('node_modules/zone.js/fesm2015/zone.js'))
     if (elf) assert.match(proof.elf.sha256, /^[0-9a-f]{64}$/)
-    const run = spawnSync(process.execPath, [memory, 'zone'], {cwd: output, encoding:'utf8', timeout:15000})
-    assert.equal(run.status, 0, run.stderr.slice(-1800))
-    console.log(run.stdout)
+    for (const scenario of ['zone','reject','close-error']) {
+      const run = spawnSync(process.execPath, [memory, scenario], {cwd: output, encoding:'utf8', timeout:15000})
+      assert.ifError(run.error)
+      assert.equal(run.status, 0, run.stderr.slice(-1800))
+      console.log(run.stdout)
+    }
     if (process.argv.includes('--keep')) console.log('Target ' + basename(output))
   } finally {
     if (!elf && !process.argv.includes('--keep')) rmSync(output, {recursive:true, force:true})

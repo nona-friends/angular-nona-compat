@@ -33,7 +33,7 @@ async function angularTarball() {
     'package.json', 'README.md', 'SPEC.md', 'SYSTEM-REQUIREMENTS.md',
     'consumer-cli.mjs', 'inspect-cli.mjs', 'aot-graph.mjs', 'tsconfig.base.json', 'ci/build-elf.sh',
     'workspace-cli.mjs', 'workspace/compile.mjs', 'workspace/native.mjs', 'workspace/styles.mjs',
-    'workspace/bridge.ts', 'workspace/css.ts', 'workspace/presentation.ts',
+    'workspace/bridge.ts', 'workspace/css.ts', 'workspace/presentation.ts', 'workspace/timers.ts',
     'src/tree.ts', 'src/runtime.ts', 'src/scene.ts', 'src/native.ts', 'src/controls.ts', 'optional/forms.ts',
     ...majors.flatMap(major => ['package.json', 'package-lock.json', 'scheduling.ts']
       .map(file => 'matrix/' + major + '/' + file)),

@@ -34,7 +34,7 @@ const flatten=n=>n?[n,...n.children.flatMap(flatten)]:[];
 const all=kind=>flatten(win?.root).filter(n=>n.kind===kind);
 const captions=()=>all('text').map(n=>n.props.text);
 const button=name=>all('button').find(n=>n.props.text===name);
-const flush=()=>process.argv[2]==='zone' ? app.frameApplied() : app.applied();
+const flush=()=>['zone','close-error'].includes(process.argv[2]) ? app.frameApplied() : app.applied();
 async function until(test){
   const start=performance.now();
   while(!test()){
@@ -61,8 +61,10 @@ async function emit(el,event,detail={}){
   el.events.get(event)(detail);
   await flush();
 }
+ctx.rejectBootstrap=process.argv[2]==='reject';
+ctx.failClose=process.argv[2]==='close-error';
 runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
-await until(()=>!!app);
+await until(()=>ctx.rejectBootstrap ? ctx.rejected : !!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
 if(['module','styles'].includes(process.argv[2])){
@@ -76,7 +78,15 @@ if(['module','styles'].includes(process.argv[2])){
   assert.equal('EventTarget' in ctx,false);
   assert.equal('XMLHttpRequest' in ctx,false);
 }
-if(process.argv[2]==='styles'){
+if(ctx.rejectBootstrap){
+  assert.match(ctx.rejected,/requires one declared AOT bootstrap component/);
+  assert.ok(!win && !app);
+  console.log('PASS interval cleanup after early module rejection');
+} else if(ctx.failClose){
+  assert.throws(()=>app.close(),/Close failure/);
+  assert.ok(win.closed);
+  console.log('PASS interval cleanup despite failing application destroy hook');
+} else if(process.argv[2]==='styles'){
   const heading=all('text').find(n=>n.props.text==='Пример');
   assert.ok(heading);
   assert.equal(heading.props.color,'#2468ab');
@@ -159,8 +169,8 @@ if(process.argv[2]==='styles'){
   assert.equal(header,all('entry')[0]);
   app.close();
 }
-assert.ok(win.closed && app.app.destroyed);
+if(!ctx.rejectBootstrap && !ctx.failClose) assert.ok(win.closed && app.app.destroyed);
 assert.equal([...nodes].reduce((n,x)=>n+x.events.size,0),0);
 assert.deepEqual(errors,[]);
 console.log('CSS diagnostics',diagnostics);
-console.log('PASS window close and listener cleanup');
+if(!ctx.rejectBootstrap && !ctx.failClose) console.log('PASS window close and listener cleanup');

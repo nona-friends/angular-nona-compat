@@ -102,9 +102,15 @@ The X11 test verifies two rendered count changes and a clean process exit.
 The probe runs against the
 Desktop profile (Angular 21.2.20, zone.js 0.15.1) and against the TodoMVC
 profile (21.2.11, 0.16.1, event coalescing enabled). This synthetic probe
-measures scheduling only.
+measures scheduling and direct host timers. The fixture keeps a long timeout
+alive across both clicks. Teardown has to cancel it for the process to exit.
+Separate processes check an early rejected bootstrap with a live interval
+and a throwing destroy handler. Each process must exit on its own. The
+Desktop inspection checks the two idle timer call sites without running
+any client code. No application feature coverage is inferred from the probe.
 
 ```sh
+node ci/unchanged/timers.test.mjs out/desktop-tools
 node ci/unchanged/zone.test.mjs out/desktop-tools
 node ci/unchanged/zone.test.mjs out/workspace --elf --coalesce
 mkdir -p out/workspace/receipts/zone

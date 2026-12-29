@@ -143,6 +143,10 @@ if (stage === 'prepare') {
   assert.doesNotMatch(generated.join('\n'),/@(?:tailwind|import|apply)\b/i)
   assert.ok(graph.globals.some(i => i.module === 'apps/desktop/src/app/app.component.js' &&
     i.key === 'ipc.platform.reloadProcess'))
+  const timers = graph.timerCalls.filter(site => site.module === 'apps/desktop/src/app/app.component.js' &&
+    site.key.startsWith('window.'))
+  assert.deepEqual(timers.map(site => site.key), ['window.clearTimeout','window.setTimeout'])
+  assert.ok(timers.every(site => site.adapter === 'timer' && site.line > 0 && site.column > 0))
   assert.ok(!existsSync(join(tools, 'build/source')))
   const js = name => read(join(output, 'apps/desktop/src/app', name + '.js'))
   assert.match(js('main'), /platformBrowser\(\)\.bootstrapModule\(AppModule,/)
@@ -158,7 +162,7 @@ if (stage === 'prepare') {
     applicationModules: graph.applicationModules, dependencies: graph.dependencies,
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
-    globals: graph.globals.length,
+    globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}

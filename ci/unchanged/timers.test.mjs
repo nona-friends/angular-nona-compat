@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {join, resolve} from 'node:path'
+import {test} from 'node:test'
+import {hostReferences} from '../../aot-graph.mjs'
+
+const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
+const babel = createRequire(join(tools,'package.json'))('@babel/core')
+const link = source => hostReferences(babel, source, 'src/main.js', './timers.js')
+
+test('only directly called unbound timers are linked, including in nested scopes', () => {
+  const code = [
+    'function local(window, setInterval) { window.setTimeout(1); setInterval(2); }',
+    'function f(_nativeTimers, setTimeout) { return window.setTimeout(setTimeout, 4); }',
+    'function g(globalThis) { globalThis.setTimeout(3); }',
+    'const text = "window.setTimeout";',
+    'window.clearTimeout(window.setTimeout(fn, 10));',
+    'clearInterval(globalThis.setInterval(fn));',
+    String.raw`w\u0069ndow.clearInterval(3);`
+  ].join('\n')
+  const out = link(code)
+  assert.deepEqual(out.timerCalls.map(s => s.key), ['window.setTimeout', 'window.clearTimeout',
+    'window.setTimeout', 'clearInterval', 'globalThis.setInterval', 'window.clearInterval'])
+  assert.equal(out.globals.length, 4)
+  assert.ok(out.globals.every(s => s.adapter === 'timer'))
+  assert.equal(out.globals[0].line, 2)
+  assert.match(out.code, /local\(window, setInterval\) { window\.setTimeout\(1\); setInterval\(2\); }/)
+  assert.match(out.code, /globalThis\.setTimeout\(3\)/)
+  assert.match(out.code, /"window\.setTimeout"/)
+  assert.doesNotMatch(out.code, /_nativeTimers\.setTimeout/)
+  assert.equal(link(out.code).timerCalls.length, 0)
+  assert.equal(link(out.code).globals.length, 0)
+})
+
+test('do not convert member reads, writes, other receivers, optional or computed calls', () => {
+  const code = [
+    'window.setTimeout = fn; const x = window.clearInterval;',
+    'window?.setTimeout(fn); window.clearTimeout?.(id); window["setTimeout"](fn);',
+    'const {setInterval} = window; new window.setTimeout(fn);',
+    'window.other.setTimeout(fn); window.setInterval.call(null, fn);',
+    'document.setTimeout(fn); ipc.clearTimeout(id);',
+  ].join('\n')
+  const out = link(code)
+  assert.equal(out.code,code)
+  assert.equal(out.globals.length,11)
+  assert.ok(out.globals.every(s => s.adapter === undefined))
+  assert.deepEqual(out.timerCalls,[])
+})
+
+test('parenthesized receivers still produce valid JavaScript', () => {
+  const out = link('(window).setTimeout(fn, 1); ((globalThis)).clearTimeout(id); (window.clearInterval)(2);')
+  assert.equal(out.timerCalls.length, 3)
+  assert.equal(link(out.code).globals.length, 0)
+})
+
+test('reject detached timer references, aliases and indirect global calls', () => {
+  assert.deepEqual(link('typeof globalThis !== "undefined"').globals, [])
+  assert.equal(link('globalThis.globalThis.clearTimeout(id)').globals.length, 1)
+  for (const code of ['const later = setInterval;', 'const cancel = globalThis.clearTimeout;',
+    'globalThis["setInterval"](fn);', 'globalThis.setTimeout?.(fn);', 'clearInterval?.(1);',
+    'globalThis[method](fn);', 'const host = globalThis;', 'globalThis.window.setTimeout(fn);']) {
+    const out = link(code)
+    assert.equal(out.code, code)
+    assert.equal(out.globals.length, 1, code)
+    assert.equal(out.globals[0].adapter, undefined)
+    assert.deepEqual(out.timerCalls, [])
+  }
+})

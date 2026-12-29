@@ -11,6 +11,7 @@ export interface NativePlatform {
   presentation: ScenePresentation;
   factory(renderer: TreeRenderer): RendererFactory2;
   start?: typeof createNativeApplication;
+  dispose?(): void;
 }
 
 export interface NativeClipboard {
@@ -104,7 +105,9 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
     if (closed) return;
     closed = true;
     clipboardWindow = undefined;
-    try { destroy(); } finally { scene.dispose(); }
+    try { destroy(); } finally {
+      try { scene.dispose(); } finally { platform?.dispose?.(); }
+    }
   }
   // A zoned application may keep an interval alive for its entire lifetime.
   // A completed Renderer2 batch can be painted without waiting for that timer.
