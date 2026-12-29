@@ -79,7 +79,7 @@ native linker and computed colors, text size and padding in memory.
 This gate exercises the native entry up to its host check. It establishes
 neither a successful Desktop link nor a launch or any route coverage.
 
-## Event target types
+## Event target types, window activation and focus
 
 The original settings search uses `event.target instanceof HTMLInputElement`
 and a `Node` check on the next focus target. The Desktop AOT inspection
@@ -98,18 +98,28 @@ test "$(grep -Fxc 'PASS guards destroy 1' "$dir/receipts/events.log")" = 1
 ```
 
 Run the Desktop compile step first. With `--elf`, the fixture reads the
-original search function from the output of that build. Without the flag,
-it uses TypeScript to transpile the pinned helper in isolation for the
-memory test. Both paths verify the source blob, use a separate npm lock
-and compare the application's two emitted modules with a direct ngc build.
+original search function and the `isNothingFocused` declaration from
+the emitted Desktop modules. Without the flag it transpiles those pinned
+sources in isolation for the memory test. Both paths verify both source
+blobs, use a separate npm lock and compare all three emitted modules with
+a direct ngc build.
 The input snapshot covers dependencies, build output and newly created
 files. The status moves from Ready through ranked matches and an empty
 result, then returns to Ready after Clear. The GTK check types into the
 native search field. The memory check also verifies selector errors, the
 retained input and the absence of an extra input event on reset.
 
-The hosted job keeps the receipt and GTK diagnostics only. The helper and
-its executable stay on the runner. This exercises the ranking function in
+The memory test sends duplicate activation notifications, keeps the
+focused field during deactivation and checks listener cleanup. It tests
+a hidden control and a CSS-hidden group before widget disposal. In Xvfb
+the X11 driver switches to a separate xmessage test window and back. It
+uses Tab and Return to remove a focused button. The Angular component
+uses `afterNextRender` to check the original predicate and restore focus.
+The driver then types into the field without clicking. This covers X11
+only. No window activation result can be inferred from a cross-build.
+
+The hosted job keeps the receipt and GTK diagnostics only. The helpers and
+their executable stay on the runner. This exercises two functions in
 an independent component. The Desktop settings screen, the dialog and the
 full client still require separate execution evidence.
 

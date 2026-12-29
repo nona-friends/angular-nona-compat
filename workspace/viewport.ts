@@ -54,7 +54,7 @@ function subscriptions(owner: 'window' | 'document') {
   const groups = new Map<string, Map<Callback,Registration>>();
   const properties = new Map<string,Handler>();
   function check(name: string, options?: boolean | EventListenerOptions) {
-    const windowEvent = owner === 'window' && (name === 'resize' || name === 'scroll');
+    const windowEvent = owner === 'window' && ['resize','scroll','focus','blur'].includes(name);
     if (!windowEvent && !['mousedown','mouseup','keydown','keyup'].includes(name)) {
       throw Error('Unsupported native ' + owner + ' event ' + name);
     }

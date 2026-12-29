@@ -252,12 +252,36 @@ if(ctx.rejectBootstrap){
   const page=app.instance;
   const entry=all('entry')[0], clear=button('Clear');
   assert.ok(entry && clear);
-  assert.deepEqual(captions(),['Ready']);
+  assert.deepEqual(captions(),['Ready','Inactive']);
+  const activate=active=>win.opts.onEvent({type:'activation',active});
+  assert.equal(page.nothing(),true);
+  assert.equal(page.current(),false);
+  activate(true);
+  activate(true);
+  await until(()=>captions().includes('Active'));
+  assert.equal(page.current(),true);
+  assert.equal(page.nothing(),true,'An active window can have no focused control');
+  assert.equal(page.transitions,1);
   entry.focus();
+  // A native edit changes the widget before delivering input. The renderer
+  // deliberately avoids writing the same text back over the selection.
+  entry.props.text='gen';
   await emit(entry,'input',{text:'gen'});
   await until(()=>captions().includes('Generator / Key generator / Tools'));
   const field=page.input;
   assert.equal(field,app.renderer.document.activeElement);
+  assert.equal(page.nothing(),false);
+  activate(false);
+  activate(false);
+  await until(()=>captions().includes('Inactive'));
+  assert.equal(page.current(),false);
+  assert.equal(page.nothing(),false);
+  assert.equal(field,app.renderer.document.activeElement);
+  assert.equal(page.transitions,2);
+  activate(true);
+  await until(()=>captions().includes('Active'));
+  assert.equal(field,app.renderer.document.activeElement);
+  assert.equal(entry.props.text,'gen');
   assert.ok(field.matches(':scope'));
   assert.ok(field.matches('section[role="group"] > input:is(#search,.another)'));
   assert.equal(field.closest('section, #search'),field);
@@ -265,6 +289,7 @@ if(ctx.rejectBootstrap){
   assert.equal(field.closest('div,section'),field.parentElement);
   assert.throws(()=>field.matches('input, :unsupported'),/Unsupported native query selector/);
   assert.throws(()=>field.closest(''),/Unsupported native query selector/);
+  entry.props.text='zzz';
   await emit(entry,'input',{text:'zzz'});
   await until(()=>captions().includes('No matches'));
   assert.equal(page.query(),'zzz');
@@ -274,7 +299,40 @@ if(ctx.rejectBootstrap){
   assert.equal(button('Clear'),clear);
   assert.equal(page.input,field);
   assert.deepEqual([page.inputs,page.reads,page.checks,page.query()],[2,2,1,'']);
+  const row=button('Remove row');
+  const doc=app.renderer.document;
+  const events=[];
+  for (const type of ['focus','blur','focusin','focusout']) {
+    doc.addEventListener(type,e=>events.push(e.type));
+  }
+  row.focus();
+  assert.deepEqual(events,['focusout','focusin']);
+  const removed=doc.activeElement;
+  assert.notEqual(removed,field);
+  await emit(row,'activate');
+  await until(()=>captions().includes('Restored') && !button('Remove row'));
+  assert.equal(removed.isConnected,false);
+  assert.equal(doc.activeElement,field);
+  assert.equal(page.nothing(),false);
+  assert.equal(page.current(),true);
+  assert.equal(page.transitions,3,'Control changes must not activate the window');
+  assert.equal(all('entry')[0],entry);
+  app.renderer.setStyle(field,'visibility','hidden');
+  assert.equal(page.nothing(),true,'Hidden field before the next native frame');
+  app.renderer.removeStyle(field,'visibility');
+  assert.equal(page.nothing(),false);
+  assert.equal(await page.hideGroup(),true,'CSS-hidden ancestor in afterNextRender');
+  await flush();
+  assert.equal(all('entry').length,0);
+  assert.equal(doc.activeElement,null);
   app.close();
+  activate(false);
+  activate(true);
+  assert.equal(page.current(),false);
+  assert.equal(page.transitions,3);
+  assert.equal(doc.defaultView.eventListeners.size,0);
+  assert.equal(row.events.size,0);
+  console.log('PASS independent window activity, focus loss and restoration after deletion');
   assert.equal(clear.events.size+entry.events.size,0);
   console.log('PASS native input guards, original ranking, text and comment checks, reset without echo');
 } else if(process.argv[2]==='animations'){

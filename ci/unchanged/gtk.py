@@ -66,6 +66,20 @@ def label(nodes, name):
 
 if sys.argv[3] == "guards":
     find(a.ROLE_LABEL, "Ready")
+    find(a.ROLE_LABEL, "Active")
+    # Keep the Angular window mapped so AT-SPI can observe both transitions.
+    with subprocess.Popen(["xmessage", "-title", "Focus peer", "Switch windows"]) as peer:
+        try:
+            other = subprocess.check_output(
+                ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Focus peer$"],
+                text=True, timeout=5).splitlines()[0]
+            subprocess.run(["xdotool", "windowactivate", "--sync", other], check=True, timeout=5)
+            find(a.ROLE_LABEL, "Inactive")
+            subprocess.run(["xdotool", "windowactivate", "--sync", wid], check=True, timeout=5)
+            find(a.ROLE_LABEL, "Active")
+        finally:
+            peer.terminate()
+    print("PASS GTK window activation and deactivation", flush=True)
     entry = find(a.ROLE_TEXT)
     click(entry)
     for query, expected in (("gen", "Generator / Key generator / Tools"), ("zzz", "No matches")):
@@ -75,6 +89,20 @@ if sys.argv[3] == "guards":
         print("PASS GTK input guards", expected, flush=True)
     click(find(a.ROLE_PUSH_BUTTON, "Clear"))
     until("clear", lambda nodes: entry_value(entry) == "" and label(nodes, "Ready"))
+    click(entry)
+    for button_name in ("Clear", "Remove row"):
+        key("Tab")
+        until("focus " + button_name, lambda nodes: any(
+            n.getRole() == a.ROLE_PUSH_BUTTON and n.name == button_name
+            and n.getState().contains(a.STATE_FOCUSED) for n in nodes))
+    key("Return")
+    until("restored", lambda nodes: label(nodes, "Restored") and not any(
+        n.getRole() == a.ROLE_PUSH_BUTTON and n.name == "Remove row" for n in nodes))
+    # No click. The renderer must have returned native keyboard focus to the field.
+    subprocess.run(["xdotool", "type", "gen"], check=True, timeout=5)
+    until("restored input", lambda nodes: entry_value(entry) == "gen"
+          and label(nodes, "Generator / Key generator / Tools"))
+    print("PASS GTK keyboard input after deleting a focused row", flush=True)
     key("alt+F4")
     sys.exit(0)
 

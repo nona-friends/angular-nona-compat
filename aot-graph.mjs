@@ -334,6 +334,28 @@ function mediaGuard(t, path) {
   }
 }
 
+// The retained tree has one bootstrap host, not separate HTML and BODY
+// elements. Only lower complete focus predicates that cannot expose either
+// sentinel to application code. Preserve all other document operations.
+function focusPredicate(t, {node,scope}) {
+  const field = expr => t.isMemberExpression(expr,{computed:false}) &&
+    t.isIdentifier(expr.object,{name:'document'}) ? expr.property.name : undefined
+  let values
+  if (t.isBinaryExpression(node) && ['===','!=='].includes(node.operator)) {
+    values = [node.left,node.right]
+    if (field(values[0]) === 'body') values.reverse()
+    if (field(values[0]) !== 'activeElement' || field(values[1]) !== 'body') return
+  } else if (t.isCallExpression(node) && t.isMemberExpression(node.callee,{computed:false}) &&
+      t.isIdentifier(node.callee.property,{name:'includes'}) && t.isArrayExpression(node.callee.object) &&
+      node.arguments.length === 1 && field(node.arguments[0]) === 'activeElement') {
+    const items = node.callee.object.elements
+    if (items.length !== 3 || !items.some(item => t.isNullLiteral(item)) ||
+        !items.some(item => field(item) === 'body') || !items.some(item => field(item) === 'documentElement')) return
+    values = [...items.filter(item => !t.isNullLiteral(item)),node.arguments[0]]
+  } else return
+  if (!scope.getBinding('document')) return values.map(value => value.object)
+}
+
 // A scalar read can use the stylesheet engine without exposing a document,
 // a style object, a pseudo-element or a callable browser API.
 function rootFontRead(t, node, scope) {
@@ -408,6 +430,7 @@ export function hostReferences(babel, code, module, imports, preload) {
   const childSites = new WeakSet()
   const mediaGuards = new WeakSet()
   const fontSites = new WeakSet()
+  const focusSites = new WeakSet()
   const nativeCalls = new WeakMap()
   function noteScroll(node,member,args) {
     const {line,column} = node.loc.start
@@ -433,7 +456,17 @@ export function hostReferences(babel, code, module, imports, preload) {
         [plan.fn.end,path.node.end,')'])
     },
   })
+  function noteFocus(path) {
+    const refs = focusPredicate(t,path)
+    if (!refs) return
+    for (const ref of refs) focusSites.add(ref)
+    if (imports) {
+      const negation = path.node.operator === '!==' ? '!' : ''
+      edits.push([path.node.start,path.node.end,'(' + negation + alias(path,'lookup') + '.noFocusedElement())'])
+    }
+  }
   babel.traverse(ast, {
+    BinaryExpression:noteFocus,
     MemberExpression(path) {
       const refs = rootFontRead(t,path.node,path.scope)
       if (!refs || !propertyRead(t,path)) return
@@ -456,7 +489,9 @@ export function hostReferences(babel, code, module, imports, preload) {
       const guard = mediaGuard(t,path)
       if (guard) for (const node of guard) mediaGuards.add(node)
     },
-    'CallExpression|OptionalCallExpression'({node}) {
+    'CallExpression|OptionalCallExpression'(path) {
+      noteFocus(path)
+      const {node} = path
       // An application helper may receive a row as a parameter. Inventory
       // the call independently of any global lookup, without rewriting it.
       const member = node.callee
@@ -479,6 +514,10 @@ export function hostReferences(babel, code, module, imports, preload) {
       }
       const {line, column} = path.node.loc.start
       const site = {module, line, column: column + 1, key}
+      if (focusSites.has(path.node)) {
+        found.push({...site,adapter:'focus'})
+        return
+      }
       const binary = path.parent
       if (nodeTests.has(name) && t.isBinaryExpression(binary,{operator:'instanceof'}) &&
           binary.right === path.node) {
@@ -513,6 +552,7 @@ export function hostReferences(babel, code, module, imports, preload) {
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
       if (direct && name === 'document') {
         if (method === 'activeElement' && propertyRead(t, cursor)) site.adapter = 'lookup'
+        if (method === 'hasFocus' && call && cursor.parent.arguments.length === 0) site.adapter = 'lookup'
         if (['getElementById','querySelector','querySelectorAll'].includes(method) &&
             call && cursor.parent.arguments.length === 1 &&
             !t.isSpreadElement(cursor.parent.arguments[0])) {
@@ -552,6 +592,7 @@ export function hostReferences(babel, code, module, imports, preload) {
           t.isStringLiteral(cursor.parent.arguments[0])) {
         site.event = cursor.parent.arguments[0].value
         if (name === 'window' && site.event === 'resize') site.adapter = 'viewport'
+        else if (name === 'window' && (site.event === 'focus' || site.event === 'blur')) site.adapter = 'event'
         else if (name === 'window' && site.event === 'scroll') {
           site.adapter = 'event'
           const callback = cursor.parent.arguments[1]

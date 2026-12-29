@@ -304,9 +304,11 @@ export class Scene {
     private readonly request: () => void, onClose: () => void, options: Props,
     private readonly minContentWidth?: number, private readonly presentation?: ScenePresentation) {
     renderer.document.bounds = node => this.live.get(node)?.widget.bounds;
-    this.window = new gui.Window({...options, onEvent: (event: {type: string; width?: number; height?: number}) => {
+    renderer.document.isHidden = node => this.hidden(node);
+    this.window = new gui.Window({...options, onEvent: (event: {type: string; width?: number; height?: number; active?: boolean}) => {
       if (this.closed) return;
       if (event.type === 'close') onClose();
+      if (event.type === 'activation' && typeof event.active === 'boolean') renderer.activate(event.active);
       if (event.type === 'resize' && event.width !== undefined && event.height !== undefined) {
         if (presentation?.resize?.(event.width, event.height) !== true || this.closed) return;
         // A synchronous resize during Window.open precedes frame scheduling.

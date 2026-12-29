@@ -182,7 +182,16 @@ if (stage === 'prepare') {
     site.key === 'window.onscroll' && site.event === 'scroll' && site.subscribes))
   assert.ok(eventSites.some(site => site.module === 'libs/angular/src/services/modal.service.js' &&
     site.key === 'document.addEventListener' && site.event === 'keyup'))
-  const treeSites = graph.globals.filter(site => ['children','lookup','typeGuard'].includes(site.adapter))
+  const treeSites = graph.globals.filter(site => ['children','lookup','typeGuard','focus'].includes(site.adapter))
+  const focusSites = treeSites.filter(s => s.adapter === 'focus')
+  const components = 'libs/components/src/'
+  assert.deepEqual(focusSites.filter(s => s.module === components + 'filter-menu/filter-tree.component.js')
+    .map(s => s.key),['document.activeElement','document.body','document.activeElement','document.body'])
+  assert.deepEqual(focusSites.filter(s => s.module === components + 'layout/layout.component.js')
+    .map(s => s.key),['document.documentElement','document.body','document.activeElement'])
+  assert.ok(treeSites.some(s => s.module === components + 'input/autofocus.directive.js' &&
+    s.key === 'document.hasFocus' && s.adapter === 'lookup'))
+  assert.ok(missing.globals.some(s => s.key === 'document.body.classList.add'))
   const mediaSites = graph.globals.filter(site => site.adapter === 'media')
   const styleSites = graph.globals.filter(site => site.adapter === 'rootFont')
   const fontHelper = 'libs/components/src/shared/root-font-size.js'
