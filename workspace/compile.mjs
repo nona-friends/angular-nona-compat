@@ -61,12 +61,14 @@ export function nativeOptions(build) {
 export async function runWorkspace(native) {
   const {positionals, values} = parseArgs({allowPositionals: true, options: {
     project: {type: 'string'}, tsconfig: {type: 'string'},
+    'style-plan': {type:'string'}, ...(!native ? {styles:{type:'boolean'}} : {}),
     ...(native ? {elf: {type: 'boolean'}, 'skip-script': {type: 'string', multiple: true}} : {}),
   }})
   const [workspace, destination] = positionals
   if (positionals.length !== 2 || !/^[a-zA-Z0-9][\w.-]*$/.test(destination)) {
     throw Error('Usage: ' + (native ? 'angular-nona' : 'angular-nona-inspect') +
-      ' <workspace> <new-folder-name> [--project name] [--tsconfig file]' + (native ? ' [--elf] [--skip-script path]' : ''))
+      ' <workspace> <new-folder-name> [--project name] [--tsconfig file] [--style-plan path]' +
+      (native ? ' [--elf] [--skip-script path]' : ' [--styles]'))
   }
   if (values.elf && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
   const tools = realpathSync('.')
@@ -144,7 +146,7 @@ export async function runWorkspace(native) {
   }
 
   mkdirSync(output)
-  let before, report, result
+  let before, report, result, styles
   try {
     before = snapshot(true)
     const projects = Object.entries(read(join(source, 'angular.json')).projects)
@@ -152,7 +154,8 @@ export async function runWorkspace(native) {
     if (projects.length !== 1) throw Error('Select one Angular application with --project')
     const [name, project] = projects[0]
     const build = (project.architect ?? project.targets)?.build
-    const options = native ? nativeOptions(build) : buildOptions(build)
+    const processStyles = native || values.styles || values['style-plan']
+    const options = processStyles ? nativeOptions(build) : buildOptions(build)
     const entry = local(options.browser ?? options.main)
     const config = local(values.tsconfig ?? options.tsConfig)
     if (!entry.endsWith('.ts') || entry.endsWith('.d.ts')) throw Error('Expected Angular TypeScript entry')
@@ -196,9 +199,18 @@ export async function runWorkspace(native) {
     const graph = await inspectGraph(graphInput)
     report = {project: name, entry, config, versions, input: before.input, ngcExit: 0, ...graph,
       nativeLink: 'not attempted', runtime: 'not tested'}
+    if (processStyles) {
+      const {prepareStyles} = await import('./styles.mjs')
+      const planFile = values['style-plan'] && realpathSync(values['style-plan'])
+      if (planFile && inside(app,planFile)) throw Error('Keep the style plan in the external toolchain')
+      styles = await prepareStyles({graphInput, options, output, planFile, report})
+      console.log('Processed global styles:', styles.summary.entries.length, 'from',
+        Object.keys(styles.summary.sources).length, 'files')
+      for (const warning of styles.summary.warnings) console.warn(warning)
+    }
     if (native) {
       const {buildNative} = await import('./native.mjs')
-      result = await buildNative({graphInput, report, options, values, output, ngc})
+      result = await buildNative({graphInput, report, options, values, output, ngc, prepared:styles})
     }
   } finally {
     try {
@@ -209,12 +221,19 @@ export async function runWorkspace(native) {
         }
       }
       if (report) write(join(output, 'inspection.json'), report)
+      if (styles) {
+        if (!native) {
+          mkdirSync(join(output,'styles'))
+          styles.sheets.forEach(({css},i) => writeFileSync(join(output,'styles',i + '.css'),css,{flag:'wx'}))
+        }
+        write(join(output,'styles.json'),styles.summary)
+      }
     } finally {
       rmSync(source, {recursive: true, force: true})
     }
   }
   if (result) write(join(output, 'native.json'), result)
-  if (!native) console.log('AOT and JS analysis only:', report.entry, report.applicationModules, 'application modules,',
+  if (!native) console.log('Build-time analysis only:', report.entry, report.applicationModules, 'application modules,',
     report.partialLibraries.length, 'linked library files,', report.externalImports.length, 'external imports,',
     report.globals.length, 'global references')
 }

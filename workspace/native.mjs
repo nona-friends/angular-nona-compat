@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
-import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
+import {copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {inspectGraph} from '../aot-graph.mjs'
 
@@ -29,23 +29,6 @@ function zoneRuntime({require, source}, runtime) {
   return version
 }
 
-function readStyles(options, source, tools) {
-  return (options.styles ?? []).map(item => {
-    const name = inputName(item)
-    if (item.inject === false || !name?.endsWith('.css') || isAbsolute(name)) {
-      throw Error('Expected a local global CSS file: ' + name)
-    }
-    const pkg = name.startsWith('node_modules/')
-    const base = pkg ? join(tools, 'node_modules') : source
-    const file = realpathSync(resolve(pkg ? tools : source, name))
-    const diff = relative(base, file)
-    if (diff === '..' || diff.startsWith('..' + sep) || isAbsolute(diff)) throw Error('CSS outside project: ' + name)
-    const css = readFileSync(file, 'utf8')
-    if (/@import\b/i.test(css.replace(/\/\*[^]*?\*\//g, ''))) throw Error('Unresolved CSS @import in ' + name)
-    return {name, css}
-  })
-}
-
 function buildBridge(output, ngc, major, sheets) {
   const platform = join(output, 'platform')
   mkdirSync(join(platform, 'src'), {recursive: true})
@@ -68,11 +51,13 @@ function buildBridge(output, ngc, major, sheets) {
   return {directory: join(platform, 'out'), bridge: join(platform, 'out/workspace/bridge.js')}
 }
 
-export async function buildNative({graphInput, report, options, values, output, ngc}) {
-  const {source, tools} = graphInput
+export async function buildNative({graphInput, report, options, values, output, ngc, prepared}) {
   const major = report.versions['@angular/core'].split('.')[0]
   if (major !== '21') throw Error('The experimental workspace runtime currently targets Angular 21')
-  const blocked = report.externalImports.filter(dep => !['@angular/platform-browser', 'zone.js'].includes(dep.specifier))
+  const blocked = report.externalImports.filter(dep =>
+    !['@angular/platform-browser', 'zone.js'].includes(dep.specifier) &&
+    !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
+      i.module === dep.module && i.specifier === dep.specifier)))
   if (blocked.length || report.globals.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
       ...report.globals.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key)]
@@ -91,8 +76,9 @@ export async function buildNative({graphInput, report, options, values, output, 
   for (const item of polyfills) {
     if (item !== 'zone.js') throw Error('Unsupported polyfill: ' + item)
   }
-  const styles = readStyles(options, source, tools)
+  const styles = prepared.sheets
   const platform = buildBridge(output, ngc, major, styles)
+  platform.entryCode = prepared.linked
   const versions = {...report.versions}
   if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
     versions['zone.js'] = zoneRuntime(graphInput, platform)

@@ -24,6 +24,7 @@ const names = [
   'lunr', '@types/lunr', 'ngx-toastr', 'node-forge', '@types/node-forge', 'oauth4webapi',
   'papaparse', '@types/papaparse', 'semver', '@types/semver', 'tldts', 'type-fest',
   'zxcvbn', '@types/zxcvbn', '@types/node', 'esbuild', '@babel/core',
+  'sass', 'postcss', 'postcss-import', 'postcss-nested', 'tailwindcss', '@tailwindcss/container-queries', 'autoprefixer',
 ]
 
 function fingerprint() {
@@ -97,7 +98,8 @@ if (stage === 'prepare') {
   copyFileSync(join(client, 'apps/desktop/desktop_native/napi/index.d.ts'), join(types, 'index.d.ts'))
   const output = join(tools, 'build/aot')
   const cli = join(modules, '.bin/angular-nona-inspect')
-  const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config],
+  const plan = resolve('ci/unchanged/desktop-styles.json')
+  const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config, '--style-plan', plan],
     {cwd: tools, stdio: 'inherit', env: {...process.env, NODE_OPTIONS: '--max-old-space-size=11000'}})
   assert.deepEqual(fingerprint(), input)
   if (result.error) throw result.error
@@ -113,6 +115,32 @@ if (stage === 'prepare') {
     i.specifier === '@angular/platform-browser'))
   assert.equal(graph.externalImports.filter(i => i.module === 'apps/desktop/src/app/main.js' &&
     i.kind === 'stylesheet').length, 2)
+  const styles = json(join(tools,'build/styles.json'))
+  assert.equal(styles.planSha256,hash(plan))
+  assert.equal(styles.imports.length,2)
+  assert.deepEqual(styles.entries.map(e => e.name), [
+    'apps/desktop/src/scss/styles.scss','apps/desktop/src/scss/tailwind.css',
+  ])
+  assert.deepEqual(styles.entries[0].pipeline, ['sass','postcss-import'])
+  assert.deepEqual(styles.entries[1].pipeline, ['postcss-import','postcss-nested','tailwindcss','autoprefixer'])
+  for (const key of json(plan).dependencies) assert.equal(styles.versions[key],versions[key])
+  assert.ok(styles.content.includes('apps/desktop/src/**/*.{html,ts,mdx}'))
+  assert.ok(styles.content.includes('libs/components/src/**/*.{html,ts,mdx}'))
+  for (const [name,digest] of Object.entries(styles.sources)) {
+    assert.equal(hash(join(name.startsWith('node_modules/') ? tools : client,name)),digest,name)
+  }
+  assert.ok(styles.sources['node_modules/@angular/cdk/overlay-prebuilt.css'])
+  assert.ok(styles.sources['libs/components/src/tw-theme.css'])
+  const generated = styles.entries.map(({sha256},index) => {
+    const css = join(tools,'build/styles',index+'.css')
+    assert.equal(hash(css),sha256)
+    return read(css)
+  })
+  assert.match(generated[0],/\.cdk-overlay-container\b/)
+  assert.match(generated[1],/\.tw-flex-col\s*\{/)
+  assert.match(generated[1],/\.tw-p-4\s*\{/)
+  assert.match(generated[1],/\.tw-bg-background-alt\s*\{/)
+  assert.doesNotMatch(generated.join('\n'),/@(?:tailwind|import|apply)\b/i)
   assert.ok(graph.globals.some(i => i.module === 'apps/desktop/src/app/app.component.js' &&
     i.key === 'ipc.platform.reloadProcess'))
   assert.ok(!existsSync(join(tools, 'build/source')))
@@ -131,6 +159,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length,
+    styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}
   save('receipt.json', report)

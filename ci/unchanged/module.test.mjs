@@ -27,15 +27,19 @@ test('default build inputs cannot silently fall back to development settings', (
 test('inspection and native build compile the same default entry and tsConfig', () => {
   const client = mkdtempSync(join(tools, 'default-config-'))
   const output = label => basename(client) + '-' + label
-  const production = {browser:'prod.ts', tsConfig:'tsconfig.prod.json'}
-  const build = {options:{browser:'dev.ts', tsConfig:'tsconfig.dev.json'},
+  const production = {browser:'prod.ts', tsConfig:'tsconfig.prod.json', styles:['prod.css']}
+  const build = {options:{browser:'dev.ts', tsConfig:'tsconfig.dev.json', styles:['dev.css']},
     defaultConfiguration:'production', configurations:{production}}
   const save = (file, data) => writeFileSync(join(client,file),
     typeof data === 'string' ? data : JSON.stringify(data))
   const report = (folder, file) => JSON.parse(readFileSync(join(tools,output(folder),file),'utf8'))
-  function compile(command, folder) {
-    const result = spawnSync(process.execPath,[command,client,output(folder)],
+  const snapshot = () => readdirSync(client,{recursive:true,withFileTypes:true}).map(file =>
+    [file.parentPath,file.name,file.isDirectory() ? null : readFileSync(join(file.parentPath,file.name),'utf8')]).sort()
+  function compile(command, folder, ...flags) {
+    const before = snapshot()
+    const result = spawnSync(process.execPath,[command,client,output(folder),...flags],
       {cwd:tools, encoding:'utf8', timeout:60000})
+    assert.deepEqual(snapshot(),before)
     assert.equal(result.status,0,result.stderr)
     const inspection = report(folder,'inspection.json')
     assert.equal(inspection.entry,production.browser)
@@ -52,6 +56,7 @@ test('inspection and native build compile the same default entry and tsConfig', 
       '@angular/common','@angular/platform-browser','@angular/compiler','@angular/compiler-cli']
       .map(dep=>['node_modules/'+dep,{version:require(dep+'/package.json').version}]))})
     for (const name of ['dev','prod']) {
+      save(name+'.css','app-root { color: ' + (name === 'prod' ? '#123456' : '#987654') + '; }')
       save('tsconfig.'+name+'.json',{compilerOptions:{module:'ESNext',target:'ES2022',types:[],
         moduleResolution:'bundler',experimentalDecorators:true,skipLibCheck:true},files:[name+'.ts']})
       save(name+'.ts',[
@@ -61,13 +66,27 @@ test('inspection and native build compile the same default entry and tsConfig', 
         'void bootstrapApplication(App);',
       ].join('\n'))
     }
+    const compiler = require.resolve('@angular/compiler-cli/package.json')
+    const ngc = join(dirname(compiler),JSON.parse(readFileSync(compiler,'utf8')).bin.ngc)
+    const baseline = spawnSync(process.execPath,[ngc,'-p',production.tsConfig,'--outDir','dist'],
+      {cwd:client,encoding:'utf8',timeout:60000})
+    assert.equal(baseline.status,0,baseline.stderr)
+    const expected = readFileSync(join(client,'dist/prod.js'),'utf8')
+    assert.match(expected,/prod view/)
     const inspect = join(dirname(cli),'inspect-cli.mjs')
-    const inspected = compile(inspect,'inspected')
-    assert.match(inspected,/prod view/)
-    assert.equal(compile(cli,'native'),inspected)
-    assert.equal(report('native','native.json').entry,production.browser)
+    assert.equal(compile(inspect,'inspected'),expected)
+    assert.equal(compile(inspect,'styled','--styles'),expected)
+    assert.equal(compile(cli,'native'),expected)
+    const native = report('native','native.json')
+    assert.equal(native.entry,production.browser)
+    const styles = report('styled','styles.json')
+    assert.deepEqual(styles.entries.map(entry=>entry.name),production.styles)
+    assert.deepEqual(report('native','styles.json'),styles)
+    assert.deepEqual(native.styles,styles.entries.map(({name,sha256})=>({name,sha256})))
+    assert.equal(readFileSync(join(tools,output('styled'),'styles/0.css'),'utf8'),
+      readFileSync(join(client,'prod.css'),'utf8'))
   } finally {
-    for (const label of ['inspected','native']) rmSync(join(tools,output(label)),{recursive:true,force:true})
+    for (const label of ['inspected','styled','native']) rmSync(join(tools,output(label)),{recursive:true,force:true})
     rmSync(client,{recursive:true,force:true})
   }
 })

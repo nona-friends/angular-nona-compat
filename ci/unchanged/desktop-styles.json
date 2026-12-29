@@ -1,0 +1,10 @@
+{
+  "postcss": "apps/desktop/postcss.config.js",
+  "tailwind": "apps/desktop/tailwind.config.js",
+  "dependencies": ["postcss", "postcss-nested", "autoprefixer", "@tailwindcss/container-queries"],
+  "configs": {
+    "apps/desktop/postcss.config.js": "b05d33fcc6b1d5dd11edf615bfeb405da862b18ce26c8d56d74dbef31a1eeb97",
+    "apps/desktop/tailwind.config.js": "80fc1efcbc1f13b21d63b991d7087c8ae495dc9a4bb7fad7a1c0a465ffbb456f",
+    "libs/components/tailwind.config.base.js": "429814fe8670037b1e9f613ef0a221de5e4afa66dbb0c4fa31f7a56f2dec9c9a"
+  }
+}

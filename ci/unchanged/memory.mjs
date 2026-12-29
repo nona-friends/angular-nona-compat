@@ -69,7 +69,7 @@ runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application
 await until(()=>ctx.failWindow ? ctx.startupError : !!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
-if(process.argv[2]==='module'){
+if(['module','styles'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -86,6 +86,15 @@ if(ctx.failWindow){
   assert.equal(ctx.destroyed,1);
   assert.equal(nodes.size,0);
   console.log('PASS NgModule teardown after window construction failure');
+} else if(process.argv[2]==='styles'){
+  const heading=all('text').find(n=>n.props.text==='Пример');
+  assert.ok(heading);
+  assert.equal(heading.props.color,'#2468ab');
+  assert.equal(heading.props.fontSize,27);
+  const section=all('row').find(n=>n.children.includes(heading));
+  assert.equal(section?.props.padding,16);
+  app.close();
+  console.log('PASS global CSS, Sass and Tailwind layout on the same native tree');
 } else if(process.argv[2]==='zone'){
   assert.ok(captions().includes('In zone true'));
   let idle=false;

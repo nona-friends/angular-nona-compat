@@ -68,6 +68,49 @@ within 400 ms and four logical pixels. Treat each upstream application as a
 separate compatibility check. The Angular 18–22 results for the earlier
 `angular-nona-build` command do not cover this new command.
 
+### Global styles
+
+The native build processes `angular.json` styles, then static side-effect
+imports in the emitted entry module, then its top-level `require()` calls.
+For example, an existing `import "./theme.css"` or `require("./main.scss")`
+can stay in main.ts. Only relative side-effect imports of CSS, SCSS and Sass
+are supported in the entry. CSS module values, lazy imports, styles imported
+by dependencies, assets and general Angular CLI plug-ins remain unsupported.
+The compiled stylesheet text goes to the renderer. The source tree and the
+emitted files under `aot/` keep the original imports.
+
+Install Sass for SCSS or indented Sass, plus PostCSS and postcss-import for
+CSS imports in the external tools directory. Use the versions in the
+application lock. Global Sass entries honor workspace-relative
+`stylePreprocessorOptions.includePaths` before searching the external
+node_modules. Plain CSS without imports needs no extra processor.
+To process just the build inputs and inspect the output sheets, use
+
+```sh
+./node_modules/.bin/angular-nona-inspect ../application analysis --styles
+```
+
+The inspector writes `styles/0.css`, `styles/1.css` and so on. Both commands
+record hashes, processing steps, emitted entry locations and warnings in
+`styles.json`. Compilation does not establish visual parity. The renderer
+still supports a subset of CSS. Component styles follow the AOT path.
+
+For a trusted Tailwind 3 project, both commands accept
+`--style-plan /path/to/plan.json` instead of automatic configuration
+discovery. The plan lives outside the application and enables style processing.
+Its `postcss` and `tailwind` keys name workspace-relative CommonJS files.
+The `configs` object maps every selected configuration file, including
+shared modules, to its SHA-256. List additional npm plugins used by those files
+in `dependencies` to check their installed versions against the application
+lock before loading the configuration. The tool does not infer arbitrary
+JavaScript dependencies. See the [Desktop plan](ci/unchanged/desktop-styles.json).
+Review the files before pinning their hashes. **This option runs JavaScript
+with the build user's permissions.** Only use trusted inputs and dependencies.
+Configuration hashes check identity and provide no isolation from that code.
+The preview accepts a PostCSS plugin array and Tailwind content globs rooted
+in the staged workspace. It runs this chain on global CSS entries. Sass
+entries use Sass and expand any residual CSS imports with postcss-import.
+
 ## Inspect an existing workspace (unreleased)
 
 The development package adds `angular-nona-inspect` for **build-time analysis**.
