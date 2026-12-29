@@ -1,0 +1,40 @@
+name: Unchanged Angular Desktop AOT
+on:
+  push:
+    branches: ['**']
+    paths: ['ci/unchanged/**', '.github/workflows/desktop-aot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+      - run: node --test --test-concurrency=1 ci/unchanged/lock.test.mjs
+      - uses: actions/checkout@v4
+        with:
+          repository: bitwarden/clients
+          ref: 6fdd01bf2bdcee11012e77942ebdff66062b3296
+          path: out/desktop-tools/client
+          persist-credentials: false
+          sparse-checkout: |
+            apps/desktop
+            libs
+      - run: node ci/unchanged/desktop.mjs prepare
+      - name: Install only the external build tools
+        working-directory: out/desktop-tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile the original Angular renderer and check source integrity
+        run: node ci/unchanged/desktop.mjs compile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-aot-receipt
+          path: out/desktop-tools/receipt.json
+          if-no-files-found: error
