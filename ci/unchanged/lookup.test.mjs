@@ -34,7 +34,8 @@ test('pinned upstream waitForElement in a standalone Angular view', () => {
     }}}}},
     'package.json': {name:'lookup-test',private:true},
     'package-lock.json': {packages},
-    'tsconfig.json': {compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'bundler',
+    'tsconfig.json': {compilerOptions:{target:'ES2016',module:'ES2020',moduleResolution:'bundler',
+      lib:['ES2021','DOM'],
       strict:true,types:[],skipLibCheck:true,experimentalDecorators:true},files:['src/main.ts'],
       angularCompilerOptions:{strictTemplates:true}},
     'src/main.ts': [
@@ -112,10 +113,12 @@ test('pinned upstream waitForElement in a standalone Angular view', () => {
       ['document.getElementById','MutationObserver','document.getElementById','document.body'])
     assert.ok(proof.application.includes('src/reveal-settings-row.js'))
     assert.ok(proof.scrollSites.some(s=>s.module==='src/reveal-settings-row.js' && s.block==='center'))
+    assert.ok(proof.scrollSites.some(s=>s.module==='src/main.js' && s.block==='nearest'))
     assert.equal(proof.window.scroll.minWidth,0)
     assert.ok(proof.dependencies.every(d=>!d.includes('node_modules/@angular/platform-browser/')))
     const emitted = readFileSync(join(output,'aot/src/reveal-settings-row.js'),'utf8')
     assert.match(emitted,/new MutationObserver/)
+    assert.match(emitted,/\.call\(row,\s*\{\s*block:\s*"center"/)
     assert.match(emitted,/export function waitForElement/)
     const exits = []
     for (const mode of ['--close','--destroy']) {

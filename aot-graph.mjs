@@ -82,6 +82,92 @@ function propertyRead(t, path) {
   return parent.callee !== node && parent.tag !== node
 }
 
+// TypeScript emits (tmp = value) === null || tmp === void 0 ? void 0 :
+// tmp.member for targets before ES2020. Recognize that exact expression.
+// Keep the original JS so getters and the receiver are evaluated once.
+function optionalGuard(t, node) {
+  const empty = expr => t.isUnaryExpression(expr,{operator:'void'}) && t.isNumericLiteral(expr.argument,{value:0})
+  if (!t.isConditionalExpression(node) || !empty(node.consequent) ||
+      !t.isLogicalExpression(node.test,{operator:'||'})) return
+  const {left,right} = node.test
+  if (!t.isBinaryExpression(left,{operator:'==='}) || !t.isNullLiteral(left.right) ||
+      !t.isAssignmentExpression(left.left,{operator:'='}) || !t.isIdentifier(left.left.left) ||
+      !t.isBinaryExpression(right,{operator:'==='}) || !empty(right.right) ||
+      !t.isIdentifier(right.left,{name:left.left.left.name})) return
+  return {value:left.left.right, name:right.left.name}
+}
+
+// In a chained access TypeScript may also save an indexed result as a
+// temporary receiver, as in (tmp = list[0]).focus.
+function receiverPart(t,node) {
+  if (t.isMemberExpression(node)) return 'object'
+  if (t.isCallExpression(node)) return 'callee'
+  if (t.isAssignmentExpression(node,{operator:'='}) && t.isIdentifier(node.left)) return 'right'
+}
+
+function optionalReceiver(t, path) {
+  if (path.parent.alternate === path.node && optionalGuard(t,path.parent)) path = path.parentPath
+  const assignment = path.parentPath
+  if (!assignment.isAssignmentExpression() || assignment.node.right !== path.node) return path
+  if (t.isMemberExpression(assignment.parent) && assignment.parent.object === assignment.node) {
+    return assignment
+  }
+  const condition = assignment.parentPath?.parentPath?.parentPath
+  const guard = optionalGuard(t,condition?.node)
+  if (!guard || guard.value !== path.node) return path
+  let use = condition.get('alternate')
+  for (let part; (part = receiverPart(t,use.node));) use = use.get(part)
+  return use.isIdentifier({name:guard.name}) ? use : path
+}
+
+// The optional method itself has a second guard and a .call(receiver,...)
+// invocation. Only count the call when both temporaries agree.
+function optionalMethod(t, node) {
+  const guard = optionalGuard(t,node)
+  if (!guard) return
+  const invoke = node.alternate
+  if (!t.isCallExpression(invoke) || !t.isMemberExpression(invoke.callee) || invoke.callee.computed ||
+      !t.isIdentifier(invoke.callee.object,{name:guard.name}) ||
+      !t.isIdentifier(invoke.callee.property,{name:'call'})) return
+  const inner = optionalGuard(t,guard.value)
+  const member = inner ? guard.value.alternate : guard.value
+  if (!t.isMemberExpression(member) || member.computed ||
+      !['focus','scrollIntoView'].includes(member.property.name)) return
+  const receiver = t.isAssignmentExpression(member.object,{operator:'='}) ? member.object.left : member.object
+  if (inner) {
+    let base = member.object
+    for (let part; (part = receiverPart(t,base));) base = base[part]
+    if (!t.isIdentifier(base,{name:inner.name})) return
+  }
+  if (!t.isIdentifier(receiver) ||
+      !t.isIdentifier(invoke.arguments[0],{name:receiver.name}) || receiver.name === guard.name) return
+  return {member, args:invoke.arguments.slice(1)}
+}
+
+function lookupProblem(t, result, method, nativeCalls) {
+  const invocation = path => (t.isCallExpression(path.parent) || t.isOptionalCallExpression(path.parent)) &&
+    path.parent.callee === path.node
+  const operation = path => !path.node.computed && t.isIdentifier(path.node.property) ?
+    path.node.property.name : '[computed]'
+  const problem = property => 'unsupported ' + method + ' result operation ' + property
+  result = optionalReceiver(t,result)
+  if (invocation(result) || result.parent.callee === result.node || result.parent.tag === result.node) {
+    return problem('call')
+  }
+  if (result.parent.object !== result.node) return
+  const access = result.parentPath
+  const property = operation(access)
+  const checked = nativeCalls.get(access.node)
+  if (property === 'focus' && (invocation(access) || checked?.key === 'focus')) return
+  // The alternate of a downlevel guard may not have been visited yet.
+  // A method read alone cannot authorize a subsequent call.
+  if (property === 'scrollIntoView' && (checked || invocation(access))) {
+    if (checked ? checked.block : scrollBlock(t,access.parent.arguments)) return
+    return 'scrollIntoView requires a literal block of nearest, start, center or end'
+  }
+  return problem(property)
+}
+
 // A zero-argument arrow can re-read the renderer tree on insertion or
 // removal. Reject any use that would need records, a DOM node or an
 // exposed observer object. Check the whole binding before editing it.
@@ -180,7 +266,13 @@ export function hostReferences(babel, code, module, imports, preload) {
   const aliases = new Map()
   const childSites = new WeakSet()
   const mediaGuards = new WeakSet()
-  const scrollCalls = new WeakMap()
+  const nativeCalls = new WeakMap()
+  function noteScroll(node,member,args) {
+    const {line,column} = node.loc.start
+    const site = {module, line, column:column + 1, key:'scrollIntoView', block:scrollBlock(t,args)}
+    scrollSites.push(site)
+    nativeCalls.set(member,site)
+  }
   function alias(path, exported) {
     if (!aliases.has(exported)) {
       const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
@@ -200,6 +292,12 @@ export function hostReferences(babel, code, module, imports, preload) {
     },
   })
   babel.traverse(ast, {
+    ConditionalExpression({node}) {
+      const call = optionalMethod(t,node)
+      if (!call) return
+      if (call.member.property.name === 'focus') nativeCalls.set(call.member,{key:'focus'})
+      else noteScroll(node,call.member,call.args)
+    },
     LogicalExpression(path) {
       const guard = mediaGuard(t,path)
       if (guard) for (const node of guard) mediaGuards.add(node)
@@ -210,10 +308,7 @@ export function hostReferences(babel, code, module, imports, preload) {
       const member = node.callee
       if (!(t.isMemberExpression(member) || t.isOptionalMemberExpression(member)) ||
           member.computed || !t.isIdentifier(member.property,{name:'scrollIntoView'})) return
-      const {line,column} = node.loc.start
-      const site = {module, line, column:column + 1, key:'scrollIntoView', block:scrollBlock(t,node.arguments)}
-      scrollSites.push(site)
-      scrollCalls.set(member,site)
+      noteScroll(node,member,node.arguments)
     },
     ReferencedIdentifier(path) {
       const name = path.node.name
@@ -247,15 +342,9 @@ export function hostReferences(babel, code, module, imports, preload) {
         if (method === 'activeElement' && propertyRead(t, cursor)) site.adapter = 'lookup'
         if (method === 'getElementById' && call && cursor.parent.arguments.length === 1 &&
             !t.isSpreadElement(cursor.parent.arguments[0])) {
-          const next = cursor.parentPath.parent
-          // Calls are visited before their receiver. A method read alone
-          // cannot authorize a subsequent call with unknown options.
-          if (next.object !== cursor.parent || (!next.computed && t.isIdentifier(next.property,{name:'focus'})) ||
-              scrollCalls.get(next)?.block) {
-            site.adapter = 'lookup'
-          } else if (scrollCalls.has(next)) {
-            site.reason = 'scrollIntoView requires a literal block of nearest, start, center or end'
-          }
+          const reason = lookupProblem(t,cursor.parentPath,method,nativeCalls)
+          if (reason) site.reason = reason
+          else site.adapter = 'lookup'
         }
       }
       if (direct && name !== 'document' && timer.test(method) && call) {

@@ -53,6 +53,42 @@ test('id lookup and focus are limited to direct reads from the active logical tr
   assert.equal(link('function local(document){return document.getElementById(id)}').globals.length,0)
 })
 
+test('TypeScript ES2016 optional chains preserve the receiver and blocked operations', () => {
+  const ts = createRequire(join(tools,'package.json'))('typescript')
+  const emit = source => ts.transpileModule(source,{
+    compilerOptions:{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.ES2020},
+  }).outputText
+  for (const value of ['document.getElementById(id)']) {
+    const input = emit(value+'?.select()')
+    assert.ok(!input.includes('?.'))
+    const out = link(input)
+    assert.equal(out.code,input)
+    assert.match(out.globals[0].reason,/operation select/)
+    for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.scrollIntoView({block:"nearest"})',
+      '?.scrollIntoView?.({block:"nearest"})', '.scrollIntoView?.({block:"nearest"})']) {
+      const good = link(emit(value + suffix))
+      assert.equal(good.globals[0].adapter,'lookup',good.code)
+      assert.equal(link(good.code).globals.length,0)
+      if (suffix.includes('scrollIntoView')) assert.deepEqual(good.scrollSites.map(s=>s.block),['nearest'])
+    }
+    for (const op of ['?.','.']) {
+      const bad = link(emit(value+op+'scrollIntoView?.({behavior:"smooth"})'))
+      assert.equal(bad.globals[0].adapter,undefined)
+      assert.match(bad.globals[0].reason,/scrollIntoView/)
+      assert.match(link(emit(value+op+'select?.()')).globals[0].reason,/operation select/)
+    }
+  }
+  const helper = emit('function reveal(row: HTMLElement) { row.scrollIntoView?.({block:"center"}) }')
+  const direct = emit('document.getElementById(id)?.scrollIntoView?.({block:"nearest"})')
+  assert.deepEqual(link(helper).scrollSites.map(s=>s.block),['center'])
+  assert.deepEqual(link(direct).scrollSites.map(s=>s.block),['nearest'])
+  for (const altered of [helper.replace('.call(row,','.call(other,'),helper.replace('.call(','.apply('),
+      helper.replace('=== null','!== null')]) {
+    assert.notEqual(altered,helper)
+    assert.deepEqual(link(altered).scrollSites,[])
+  }
+})
+
 test('scrollIntoView inventory includes helper parameters and preserves optional calls', () => {
   const helper = 'function reveal(row) {\n  row.scrollIntoView?.({block:"center"});\n}'
   const out = link(helper)
