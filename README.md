@@ -174,6 +174,22 @@ device queries, arbitrary dynamic query strings and detached API references
 remain unsupported. The compiler reports unresolved calls and the runtime
 checks interpolated dimensions again.
 
+For a root font measurement, the native linker accepts the read
+`getComputedStyle(document.documentElement).fontSize` and its
+`window.getComputedStyle` form. It also recognizes a `typeof document`
+conditional specifically guarding that read, optionally with `parseFloat`
+and a literal fallback. The read returns a pixel string. See `styleSites`
+in native.json. Only the scalar is exposed. Other fields, receivers,
+method aliases, writes and general document checks stay unresolved.
+
+The same CSS calculation drives the read and native `rem` lengths. The
+initial root size is 16 CSS pixels. On `html` or `:root` a size in `em`,
+`rem` or percent uses that initial size. Global styles are available before
+bootstrap. Media changes take effect before resize callbacks. The host
+inherits page typography but its own size and body rules do not redefine
+the root. This covers the native selector and length subset. There is
+no browser style object or general layout measurement API.
+
 For `mousedown`, `mouseup`, `keydown` and `keyup`, the linker connects direct
 `window` and `document` listener calls to the same event path as Angular.
 It also handles direct reads and assignments of `window.onmousedown` and

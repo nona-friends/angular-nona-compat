@@ -1,6 +1,8 @@
 import type {TreeRenderer} from '../src/tree.js';
 import {attachLookup, disposeLookup} from './lookup.js';
 import {parseMediaQuery} from './media-query.mjs';
+import {StyleEngine} from './css.js';
+import {sheets} from './sheets.js';
 export {lookup} from './lookup.js';
 
 declare const nativeOptions: {width: number; height: number};
@@ -28,7 +30,19 @@ let height = nativeOptions.height;
 let offsetX = 0;
 let offsetY = 0;
 let target: View | undefined;
+let engine: StyleEngine | undefined;
 let closed = false;
+
+// Module initializers can measure the global styles before Angular mounts.
+// Keep the same cascade when component styles and window changes arrive.
+export function nativeStyles() {
+  if (closed) throw Error('Native application closed');
+  if (!engine) {
+    engine = new StyleEngine(sheets);
+    engine.setViewport(width,height);
+  }
+  return engine;
+}
 type EventTarget = Pick<View,'addEventListener' | 'removeEventListener'>;
 type Registration = {invoke: Callback; remove: () => void};
 type Handler = {callback: Callback; invoke: Callback; slot: Callback};
@@ -230,6 +244,9 @@ export const viewport = {
   },
   get innerWidth() { return width; },
   get innerHeight() { return height; },
+  get rootFontSize() {
+    return nativeStyles().rootFontPixels() + 'px';
+  },
   get onmousedown() { return windowListeners.get('mousedown'); },
   set onmousedown(fn:Callback | null) { windowListeners.set('mousedown',fn); },
   get onmouseup() { return windowListeners.get('mouseup'); },
@@ -290,6 +307,7 @@ function emitWindowEvent(view: View, type: 'resize' | 'scroll') {
 
 export function disposeViewport() {
   closed = true;
+  engine = undefined;
   for (const list of observed) list.dispose();
   disposeLookup();
   windowListeners.dispose();

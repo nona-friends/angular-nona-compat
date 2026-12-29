@@ -7,13 +7,12 @@ import {CommonModule, PlatformLocation, ViewportScroller} from '@angular/common'
 import {openNative, type NativePlatform} from '../src/native.js';
 import {rendererProvider} from '../src/runtime.js';
 import type {TreeNode, TreeRenderer} from '../src/tree.js';
-import {queryDescendant, queryDescendants, selectorMatcher, StyleEngine} from './css.js';
+import {queryDescendant, queryDescendants, selectorMatcher, type StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
-import {sheets} from './sheets.js';
 import {moduleProviders, startModule} from './module.js';
 import {disposeTimers} from './timers.js';
 import {stopWatching} from './lookup.js';
-import {attachViewport, captureEvent, disposeViewport, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
+import {attachViewport, captureEvent, disposeViewport, nativeStyles, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -122,8 +121,7 @@ async function bootstrap<T>(start: () => Promise<T>): Promise<T> {
 async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: NativePlatform['start']) {
   const selector = (root as any).ɵcmp?.selectors?.[0]?.[0];
   if (!selector) throw Error('Expected an AOT component with an element selector');
-  const css = new StyleEngine(sheets);
-  css.setViewport(nativeOptions.width, nativeOptions.height);
+  const css = nativeStyles();
   const opened = await openNative(nativeHost, root, selector, nativeOptions, [
     {provide: PlatformLocation, useValue: new LocalHistory()},
     {provide: ViewportScroller, useValue: new NativeViewport()},

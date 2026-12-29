@@ -1,5 +1,5 @@
 // Based on the CSS engine from angular-nona-compat cda92a310f49cba9a1482f7f40abc84197d314cb.
-import type { TreeMatches, TreeNode } from '../src/tree.js';
+import { TreeNode, type TreeMatches } from '../src/tree.js';
 import {parseMediaQuery} from './media-query.mjs';
 
 type Declaration = { name: string; value: string; important: boolean };
@@ -37,16 +37,17 @@ function declarations(source: string): Declaration[] {
   });
 }
 
-function compound(source: string, scope?: TreeNode): Compound | null {
+function compound(source: string, scope?: TreeNode, ancestor = false): Compound | null {
   const tests: Compound['tests'] = [];
   let specificity = 0;
   const tag = /^[\w-]+|^\*/.exec(source);
   if (tag) {
     if (tag[0] !== '*') {
       const name = tag[0].toLowerCase();
-      // The single native root also carries the page's typography. There is
-      // no artificial html/body hierarchy in the logical tree.
-      tests.push(node => node.name === name || (!scope && !node.parent && (name === 'html' || name === 'body')));
+      // The host represents body. Keep html ancestor selectors on descendants,
+      // but compute the page's own declarations in a separate cascade.
+      tests.push(node => node.name === name || (!scope && !node.parent && node.name !== 'html' &&
+        (name === 'body' || ancestor && name === 'html')));
       specificity++;
     }
     source = source.slice(tag[0].length);
@@ -107,7 +108,8 @@ function compound(source: string, scope?: TreeNode): Compound | null {
       tests.push(node => {
         const focus = node.ownerDocument?.activeElement ?? null;
         switch (name) {
-          case 'root': return scope ? node.ownerDocument?.body === node : node.parent === null;
+          case 'root': return scope ? node.ownerDocument?.body === node :
+            !node.parent && (ancestor || node.name === 'html');
           case 'scope': return node === scope;
           case 'hover': return node.properties.get('native:hover') === true;
           case 'focus': return focus === node;
@@ -153,7 +155,11 @@ function parseSelector(source: string, scope?: TreeNode): Selector | null {
   if (current) pieces.push(current);
   if (depth || quote || next || !pieces.length || combinators.length !== pieces.length - 1) return null;
   const parts: Compound[] = [];
-  for (const piece of pieces) { const item = compound(piece, scope); if (!item) return null; parts.push(item); }
+  for (const piece of pieces) {
+    const item = compound(piece, scope, parts.length < pieces.length - 1);
+    if (!item) return null;
+    parts.push(item);
+  }
   return {parts, combinators, specificity: parts.reduce((sum, item) => sum + item.specificity, 0)};
 }
 
@@ -221,8 +227,22 @@ export function queryDescendants(root: TreeNode, selector: string, includeRoot =
   return Object.freeze(nodes) as TreeMatches;
 }
 
+export function pixels(raw: string): number | undefined {
+  return /^(?:0|(?:\d+(?:\.\d+)?|\.\d+)px)$/i.test(raw) ? parseFloat(raw) : undefined;
+}
+
 export class StyleEngine {
   readonly diagnostics = new Set<string>();
+  // Resolve html typography separately. This selector context has no parent,
+  // widget or document. Body and component styles cannot change the rem base.
+  private readonly page = new TreeNode('element','html');
+  rootFontPixels(): number {
+    const raw = this.computed(this.page).get('font-size');
+    if (raw === undefined || raw === 'medium') return 16;
+    const size = pixels(raw);
+    if (size !== undefined && Number.isFinite(size)) return size;
+    throw Error('Unsupported root font-size: ' + raw);
+  }
   private readonly stylesheets = new Set<string>();
   private readonly rules: Rule[] = [];
   private readonly media = new Set<Media>();
@@ -330,6 +350,14 @@ export class StyleEngine {
       }
       if (item.value === 'initial' || item.value === 'unset') { result.delete(name); continue; }
       const value = this.resolve(item.value, result, []);
+      if (name === 'font-size' && value !== null && node === this.page) {
+        // On the root itself all three units use the initial font size.
+        const relative = /^(\d+(?:\.\d+)?|\.\d+)(rem|em|%)$/i.exec(value);
+        if (relative) {
+          result.set(name, (16 * Number(relative[1]) / (relative[2] === '%' ? 100 : 1)) + 'px');
+          continue;
+        }
+      }
       if (value !== null) result.set(name, value); else if (!inherited.has(name)) result.delete(name);
     }
     return result;
@@ -338,7 +366,15 @@ export class StyleEngine {
   computed(node: TreeNode): Map<string, string> {
     const cached=this.frame?.get(node);
     if (cached) return cached;
-    const result=this.compute(node, node.parent ? this.computed(node.parent) : undefined);
+    const parent = node.parent ?? (node === this.page ? null : this.page);
+    const inheritedStyle = parent ? this.computed(parent) : undefined;
+    const result=this.compute(node, inheritedStyle);
+    // The native window has a single page surface. A body background takes
+    // precedence over the page canvas, even across different shorthands.
+    if (parent === this.page && !result.has('background') && !result.has('background-color')) {
+      const canvas = inheritedStyle?.get('background-color') ?? inheritedStyle?.get('background');
+      if (canvas) result.set('background-color',canvas);
+    }
     this.frame?.set(node,result);
     return result;
   }

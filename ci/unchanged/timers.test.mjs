@@ -60,6 +60,38 @@ test('guarded expressions execute once and nested checks run from the inside out
   assert.deepEqual(order,['count','get','input','#node'])
 })
 
+test('root font reads preserve scalar semantics without exposing a document or computed style object', () => {
+  const read = 'getComputedStyle(document.documentElement).fontSize'
+  const binding = /import \{ viewport as (\w+) \} from "\.\/viewport\.js";\s*$/
+  for (const [source,expected] of [[read,'13.5px'],['window.' + read,'13.5px'],
+    ['typeof document !== "undefined" ? parseFloat(' + read + ') || 16 : 16',13.5],
+    ['typeof document === "undefined" ? null : window.' + read,'13.5px']]) {
+    const out = link(source)
+    assert.ok(out.globals.length >= 2 && out.globals.every(s => s.adapter === 'rootFont'),source)
+    assert.deepEqual(link(out.code).globals,[])
+    const [,name] = out.code.match(binding)
+    let reads = 0
+    assert.equal(runInNewContext(out.code.replace(binding,''),{
+      [name]:{get rootFontSize() { reads++; return '13.5px' }},
+    }),expected)
+    assert.equal(reads,1)
+  }
+  const local = 'function local(document,getComputedStyle){return ' + read + '}'
+  assert.equal(link(local).code,local)
+  assert.deepEqual(link(local).globals,[])
+  for (const input of ['getComputedStyle(el).fontSize', 'getComputedStyle(document.documentElement)',
+    'getComputedStyle(document.documentElement, "::before").fontSize', 'getComputedStyle(node).columnGap',
+    'window.getComputedStyle(document.body).fontSize','getComputedStyle(document.documentElement).color',
+    'getComputedStyle?.(document.documentElement).fontSize', 'globalThis.getComputedStyle(element)',
+    'typeof document !== "undefined" ? doSomething() : null', 'const style = getComputedStyle',
+    'function f(document){return '+read+'}', 'function f(getComputedStyle){return '+read+'}',
+    read+' = "12px"', 'delete '+read, read+'++',read+'()']) {
+    const out = link(input)
+    assert.ok(out.globals.some(s => !s.adapter),input)
+    assert.equal(out.code,input)
+  }
+})
+
 test('media conditions use content bounds in pixels and keep unknown features unsupported', () => {
   const check = parseMediaQuery('print, SCREEN and (min-width: 768.5px) and (max-height: 640px)')
   assert.equal(check(768.5,640), true)

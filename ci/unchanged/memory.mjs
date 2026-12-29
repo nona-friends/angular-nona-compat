@@ -433,7 +433,9 @@ if(ctx.rejectBootstrap){
   assert.equal(check.events.size,0);
 } else if(process.argv[2]==='media'){
   assert.equal('matchMedia' in ctx,false);
+  assert.equal('getComputedStyle' in ctx,false);
   const page=app.instance;
+  assert.equal(page.initialSize,14);
   const query=page.query;
   const first=button('Retained');
   const marker=all('text').find(n=>n.props.text==='Marker');
@@ -471,7 +473,13 @@ if(ctx.rejectBootstrap){
       [767,600,'#2468ab',2],[500,640,'#123456',2],[820,660,'#2468ab',3]]){
     resize(w,h);
     const wide=w>=768;
-    await until(()=>captions().includes((wide?'Wide ':'Compact ')+n) && marker.props.color===color);
+    const measure=wide?27:21;
+    await until(()=>captions().includes((wide?'Wide ':'Compact ')+n) && marker.props.color===color &&
+      captions().includes('Size 14 / '+measure));
+    assert.equal(page.measure(),measure);
+    assert.equal(win.root.props.background,wide?'#fbf7ee':'#f4f7fa');
+    assert.equal(marker.props.fontSize,measure);
+    assert.equal(all('text').find(el=>el.props.text==='Size 14 / '+measure).props.fontSize,13);
     assert.equal(page.wide(),wide);
     assert.equal(page.read(),wide);
     assert.equal(query.matches,wide);
@@ -496,6 +504,7 @@ if(ctx.rejectBootstrap){
   assert.equal(query.onchange,null);
   assert.equal(events.length,3);
   assert.throws(()=>query.addListener(count),/closed/);
+  assert.throws(()=>page.measure(),/closed/);
   console.log('PASS original signals, media change events, CSS-only frames and teardown');
 } else if(process.argv[2]==='styles'){
   const heading=all('text').find(n=>n.props.text==='Пример');

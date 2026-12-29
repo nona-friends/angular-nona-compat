@@ -150,6 +150,8 @@ if sys.argv[3] == "target":
 
 if sys.argv[3] == "media":
     def responsive(nodes):
+        if not label(nodes, measure):
+            return None
         if not label(nodes, expected) or not label(nodes, active) or label(nodes, inactive):
             return None
         return next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON
@@ -161,8 +163,9 @@ if sys.argv[3] == "media":
         if width is not None:
             subprocess.run(["xdotool", "windowsize", "--sync", wid, str(width), "610"],
                            check=True, timeout=5)
-        until((active, expected), responsive)
-        print("PASS GTK", expected, active, flush=True)
+        measure = "Size 14 / 27" if wide else "Size 14 / 21"
+        until((active, expected, measure), responsive)
+        print("PASS GTK", expected, active, measure, flush=True)
     key("alt+F4")
     sys.exit(0)
 

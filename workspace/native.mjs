@@ -80,6 +80,7 @@ export async function buildNative({graphInput, report, options, values, output, 
       i.module === dep.module && i.specifier === dep.specifier)))
   const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
   const mediaSites = report.globals.filter(site => site.adapter === 'media')
+  const styleSites = report.globals.filter(site => site.adapter === 'rootFont')
   const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const eventSites = report.globals.filter(site => site.adapter === 'event')
   const treeSites = report.globals.filter(site => ['lookup','children','typeGuard'].includes(site.adapter))
@@ -147,7 +148,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   report.nativeLink = 'linked'
   const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies, builtins, timerCalls: report.timerCalls, viewportSites,
-    preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites,
+    preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites, styleSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')

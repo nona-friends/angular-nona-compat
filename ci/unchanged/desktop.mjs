@@ -184,6 +184,13 @@ if (stage === 'prepare') {
     site.key === 'document.addEventListener' && site.event === 'keyup'))
   const treeSites = graph.globals.filter(site => ['children','lookup','typeGuard'].includes(site.adapter))
   const mediaSites = graph.globals.filter(site => site.adapter === 'media')
+  const styleSites = graph.globals.filter(site => site.adapter === 'rootFont')
+  const fontHelper = 'libs/components/src/shared/root-font-size.js'
+  assert.deepEqual(styleSites.filter(s => s.module === fontHelper).map(s => s.key),
+    ['document','getComputedStyle','document.documentElement'])
+  assert.ok(!missing.globals.some(s => s.module === fontHelper))
+  assert.ok(missing.globals.some(s => s.module === 'libs/components/src/button-group/button-group.component.js' &&
+    s.key === 'getComputedStyle'))
   const responsive = mediaSites.filter(s => s.module === 'libs/components/src/utils/responsive-utils.js')
   assert.equal(responsive.filter(s => s.guard).length,4)
   assert.deepEqual(responsive.filter(s => !s.guard).map(s => s.query),
@@ -216,7 +223,7 @@ if (stage === 'prepare') {
   // document subscriptions in the entry. Nothing in the app is executed.
   const babel = createRequire(join(tools,'package.json'))('@babel/core')
   const {hostReferences} = await import(pathToFileURL(join(modules,compat.name,'aot-graph.mjs')))
-  for (const name of new Set([...preloadSites,...eventSites,...treeSites,...mediaSites].map(site => site.module))) {
+  for (const name of new Set([...preloadSites,...eventSites,...treeSites,...mediaSites,...styleSites].map(site => site.module))) {
     const before = read(join(output,name))
     const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
     const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
@@ -310,7 +317,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, treeSites, mediaSites,
+    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, treeSites, mediaSites, styleSites,
     scrollSites:graph.scrollSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
