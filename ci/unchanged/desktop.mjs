@@ -136,12 +136,19 @@ if (stage === 'prepare') {
     site.key === 'window.onmousedown' && site.event === 'mousedown'))
   assert.ok(eventSites.some(site => site.module === 'libs/angular/src/services/modal.service.js' &&
     site.key === 'document.addEventListener' && site.event === 'keyup'))
+  const treeSites = graph.globals.filter(site => ['children','lookup'].includes(site.adapter))
+  const settings = 'apps/desktop/src/app/accounts/settings/search/'
+  assert.deepEqual(treeSites.filter(s => s.module === settings + 'reveal-settings-row.js').map(s => s.key),
+    ['document.getElementById','MutationObserver','document.getElementById','document.body'])
+  assert.ok(graph.globals.some(s => s.module === settings + 'settings-search.component.js' &&
+    s.key === 'document.getElementById' && !s.adapter),'scrollIntoView needs native layout')
+  assert.ok(treeSites.some(s => s.key === 'document.activeElement'))
   // Check the real transformation on the original emitted modules in memory.
   // The remaining host requirements must stay visible, including the two
   // document subscriptions in the entry. Nothing in the app is executed.
   const babel = createRequire(join(tools,'package.json'))('@babel/core')
   const {hostReferences} = await import(pathToFileURL(join(modules,compat.name,'aot-graph.mjs')))
-  for (const name of new Set([...preloadSites,...eventSites].map(site => site.module))) {
+  for (const name of new Set([...preloadSites,...eventSites,...treeSites].map(site => site.module))) {
     const before = read(join(output,name))
     const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
     const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
@@ -214,7 +221,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops,
+    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, treeSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}

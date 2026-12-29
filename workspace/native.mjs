@@ -34,7 +34,8 @@ function buildBridge(output, ngc, major, sheets) {
   mkdirSync(join(platform, 'src'), {recursive: true})
   mkdirSync(join(platform, 'workspace'))
   for (const file of ['src/controls.ts', 'src/native.ts', 'src/scene.ts', 'src/runtime.ts', 'src/tree.ts',
-    'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts', 'workspace/timers.ts', 'workspace/viewport.ts']) {
+    'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts', 'workspace/timers.ts',
+    'workspace/viewport.ts', 'workspace/lookup.ts']) {
     copyFileSync(join(root, file), join(platform, file))
   }
   copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), join(platform, 'src/scheduling.ts'))
@@ -61,6 +62,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
   const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const eventSites = report.globals.filter(site => site.adapter === 'event')
+  const treeSites = report.globals.filter(site => ['lookup','children'].includes(site.adapter))
   const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
@@ -104,7 +106,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls, viewportSites,
-    preload:report.preload, preloadSites, eventSites,
+    preload:report.preload, preloadSites, eventSites, treeSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')

@@ -1,0 +1,76 @@
+import type {TreeNode, TreeRenderer} from '../src/tree.js';
+
+type DocumentTree = TreeRenderer['document'];
+let tree: DocumentTree | undefined;
+let closed = false;
+type Change = { notify(): void; queued: boolean };
+const watching = new Set<Change>();
+
+// Notify after the synchronous batch. The job belongs to the current
+// registration, so disconnect followed by start cannot revive an old job.
+function childrenChanged() {
+  for (const listener of watching) {
+    if (listener.queued) continue;
+    listener.queued = true;
+    queueMicrotask(() => {
+      listener.queued = false;
+      if (watching.has(listener)) listener.notify();
+    });
+  }
+}
+
+export function attachLookup(doc: DocumentTree) {
+  tree = doc;
+  if (watching.size) tree.childrenChanged = childrenChanged;
+}
+
+export function stopWatching() {
+  closed = true;
+  watching.clear();
+  if (tree) tree.childrenChanged = undefined;
+}
+
+export function disposeLookup() {
+  stopWatching();
+  tree = undefined;
+}
+
+export const lookup = {
+  // Traverse on demand. A retained but detached view must not win a
+  // duplicate ID lookup, and moving an @for row changes traversal order.
+  getElementById(value: string): TreeNode | null {
+    const id = String(value);
+    if (!tree || !id) return null;
+    const stack = [tree.body];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (node.kind !== 'element') continue;
+      if (node.id === id) return node;
+      for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+    }
+    return null;
+  },
+  get activeElement() {
+    const current = tree?.activeElement;
+    return current?.isConnected && !current.hiddenInTree ? current : tree?.body ?? null;
+  },
+  watch(callback: () => void) {
+    const zone = (globalThis as any).Zone?.current;
+    const notify = zone ? () => zone.runGuarded(callback) : callback;
+    let current: Change | undefined;
+    return {
+      start() {
+        if (closed) throw Error('Native application closed');
+        if (current) return;
+        current = {notify, queued:false};
+        watching.add(current);
+        if (tree) tree.childrenChanged = childrenChanged;
+      },
+      stop() {
+        if (current) watching.delete(current);
+        current = undefined;
+        if (!watching.size && tree) tree.childrenChanged = undefined;
+      },
+    };
+  },
+};

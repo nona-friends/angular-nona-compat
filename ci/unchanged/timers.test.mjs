@@ -8,6 +8,42 @@ const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const babel = createRequire(join(tools,'package.json'))('@babel/core')
 const link = source => hostReferences(babel, source, 'src/main.js', {timers:'./timers.js',viewport:'./viewport.js'})
 
+test('id lookup and focus are limited to direct reads from the active logical tree', () => {
+  const out = link('const a = document.getElementById(id); if (a && a === document.activeElement) a.focus();')
+  assert.deepEqual(out.globals.map(x => x.adapter), ['lookup','lookup'])
+  assert.equal(link(out.code).globals.length,0)
+  for (const input of ['document.activeElement = item', 'document.getElementById.call(x,id)',
+      'const lookup = document.getElementById', 'document.getElementById()', 'document?.getElementById(id)',
+      'document.getElementById(id)?.scrollIntoView?.()', 'document.body.innerHTML', 'document.hasFocus()']) {
+    assert.equal(link(input).code, input)
+    assert.ok(link(input).globals.some(x => !x.adapter),input)
+  }
+  assert.equal(link('function local(document){return document.getElementById(id)}').globals.length,0)
+})
+
+test('only notifications for structural changes can be linked without mutation records', () => {
+  const source = 'const o = new MutationObserver(() => { if (document.getElementById("row")) o.disconnect() });' +
+    'o.observe(document.body,{subtree:true,childList:true});'
+  const out = link(source)
+  assert.deepEqual(out.globals.map(x => x.adapter),['children','lookup','children'])
+  assert.equal(link(out.code).globals.length,0)
+  assert.doesNotMatch(out.code,/MutationObserver|document\.body|\.observe\(/)
+  const group = link(source.replace('o.observe','(o.observe)'))
+  babel.parseSync(group.code,{configFile:false,babelrc:false,sourceType:'module'})
+  assert.match(group.code,/o\.start\(\)/)
+  assert.equal(link(group.code).globals.length,0)
+  for (const input of [source.replace('() =>','records =>'), source.replace('() =>','function ()'),
+    source.replace('subtree:true','attributes:true'),source.replace('childList:true','childList:false'),
+    source.replace('childList:true','childList:true,characterData:true'),
+    source.replace('document.body','el'), source + 'use(o)', source + 'o.takeRecords()',
+    source.replace('const o','let o'), source.replace('o.observe','o.observe?.'),
+    'const C = MutationObserver', 'globalThis.MutationObserver',
+    'function wrap(document){' + source + '}']) {
+    assert.ok(link(input).globals.some(x => !x.adapter),input)
+    assert.ok(!link(input).globals.some(x => x.adapter === 'children'),input)
+  }
+})
+
 test('only directly called unbound timers are linked, including in nested scopes', () => {
   const code = [
     'function local(window, setInterval) { window.setTimeout(1); setInterval(2); }',

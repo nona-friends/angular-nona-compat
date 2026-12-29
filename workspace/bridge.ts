@@ -10,6 +10,7 @@ import {StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
 import {sheets} from './sheets.js';
 import {disposeTimers} from './timers.js';
+import {stopWatching} from './lookup.js';
 import {attachViewport, captureEvent, disposeViewport, resize} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
@@ -132,7 +133,11 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
   if (opened.app.destroyed) dispose();
   // Angular notifies ApplicationRef listeners before the component hooks.
   // Let synchronous ngOnDestroy callbacks finish before draining the pool.
-  else opened.app.onDestroy(() => queueMicrotask(dispose));
+  else opened.app.onDestroy(() => {
+    // Pending tree notifications must stop before component destruction.
+    stopWatching();
+    queueMicrotask(dispose);
+  });
   nativeHost.ready?.(opened);
   return opened.app;
 }

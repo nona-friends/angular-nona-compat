@@ -69,7 +69,8 @@ assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
-if(['module','styles'].includes(process.argv[2])){
+assert.equal('MutationObserver' in ctx,false);
+if(['module','styles','lookup'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -88,6 +89,75 @@ if(ctx.rejectBootstrap){
   assert.throws(()=>app.close(),/Close failure/);
   assert.ok(win.closed);
   console.log('PASS interval cleanup despite failing application destroy hook');
+} else if(process.argv[2]==='lookup'){
+  const page=app.instance;
+  const tree=app.renderer;
+  assert.equal(page.first(),'1');
+  const first=page.find('duplicate');
+  assert.equal(page.find(''),null);
+  page.rows.set([2,1]);
+  await until(()=>page.first()==='2');
+  assert.notEqual(page.find('duplicate'),first);
+  page.rows.set([1]);
+  await until(()=>page.first()==='1');
+  assert.equal(page.find('duplicate'),first);
+  let previous;
+  for (let i=0;i<2;i++){
+    await emit(button('Add field'),'activate');
+    await until(()=>captions().includes('Focused'));
+    const entry=page.find('строка');
+    assert.ok(entry && entry.isConnected && entry===tree.document.activeElement);
+    assert.notEqual(entry,previous);
+    assert.equal(tree.document.childrenChanged,undefined);
+    previous=entry;
+    await emit(button('Remove field'),'activate');
+    await until(()=>captions().includes('Removed') && !page.find('строка'));
+    assert.equal(entry.isConnected,false);
+    await emit(button('Check missing'),'activate');
+    await until(()=>captions().includes('Missing'));
+    assert.equal(tree.document.childrenChanged,undefined);
+  }
+  console.log('PASS original waitForElement, late and immediate matches, focus, removal and timeout');
+  const container=tree.createElement('div');
+  const child=tree.createElement('span');
+  const stop=page.monitor();
+  tree.appendChild(container,child);
+  await Promise.resolve();
+  assert.equal(page.notifications,0,'Detached subtree');
+  tree.appendChild(tree.host,container);
+  tree.removeChild(container,child);
+  tree.appendChild(container,child);
+  await Promise.resolve();
+  assert.equal(page.notifications,1,'One structural batch');
+  tree.setProperty(child,'id','original');
+  assert.equal(page.find('original'),child);
+  tree.setAttribute(child,'id','renamed');
+  assert.equal(page.find('original'),null);
+  assert.equal(page.find('renamed'),child);
+  tree.removeAttribute(child,'id');
+  assert.equal(page.find('renamed'),null);
+  await Promise.resolve();
+  assert.equal(page.notifications,1,'Attribute-only updates');
+  tree.removeChild(tree.host,container);
+  stop();
+  await Promise.resolve();
+  assert.equal(page.notifications,1,'Pending notification was cancelled');
+  for(let i=0;i<100;i++) page.monitor()();
+  assert.equal(tree.document.childrenChanged,undefined);
+  page.monitor();
+  tree.appendChild(tree.host,container);
+  if (process.argv.includes('--destroy')) {
+    app.app.destroy();
+    await Promise.resolve();
+    assert.equal(page.notifications,1,'No late delivery after ApplicationRef.destroy');
+    assert.equal(tree.document.childrenChanged,undefined);
+  }
+  app.close();
+  await Promise.resolve();
+  assert.equal(page.notifications,1);
+  assert.equal(ctx.destroyed,1);
+  assert.equal(tree.document.childrenChanged,undefined);
+  console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
 } else if(process.argv[2]==='styles'){
   const heading=all('text').find(n=>n.props.text==='Пример');
   assert.ok(heading);

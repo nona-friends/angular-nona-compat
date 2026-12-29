@@ -1,4 +1,6 @@
 import type {TreeRenderer} from '../src/tree.js';
+import {attachLookup, disposeLookup} from './lookup.js';
+export {lookup} from './lookup.js';
 
 declare const nativeOptions: {width: number; height: number};
 type View = TreeRenderer['document']['defaultView'];
@@ -149,6 +151,7 @@ export function attachViewport(doc: TreeRenderer['document']) {
   if (target || closed) throw Error('Expected one native application per bundle');
   const view = doc.defaultView;
   target = view;
+  attachLookup(doc);
   documentListeners.attach(doc);
   windowListeners.attach(view);
   Object.defineProperties(view, {
@@ -176,6 +179,7 @@ export function resize(w: number, h: number) {
 
 export function disposeViewport() {
   closed = true;
+  disposeLookup();
   windowListeners.dispose();
   documentListeners.dispose();
   target = undefined;
