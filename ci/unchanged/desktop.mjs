@@ -68,6 +68,7 @@ for (const name of ['@angular/core', '@angular/compiler', '@angular/compiler-cli
   assert.equal(versions[name], '21.2.20')
 }
 assert.equal(versions.typescript, '5.9.3')
+assert.equal(versions['zone.js'], '0.15.1')
 const stage = process.argv[2]
 const compat = json('package.json')
 const archive = compat.name + '-' + compat.version + '.tgz'
@@ -195,6 +196,9 @@ if (stage === 'prepare') {
   assert.ok(graph.applicationModules > 1000)
   assert.ok(graph.externalImports.some(i => i.module === 'apps/desktop/src/app/main.js' &&
     i.specifier === '@angular/platform-browser'))
+  const zoneImport = graph.externalImports.find(i => i.module === 'apps/desktop/src/app/app.module.js' &&
+    i.specifier === 'zone.js')
+  assert.equal(zoneImport?.kind, 'platform')
   assert.equal(graph.externalImports.filter(i => i.module === 'apps/desktop/src/app/main.js' &&
     i.kind === 'stylesheet').length, 2)
   const styles = json(join(tools,'build/styles.json'))
@@ -240,12 +244,14 @@ if (stage === 'prepare') {
   assert.match(js('main'), /provideZoneChangeDetection\(\)/)
   assert.match(js('main'), /ipc\.platform\.isDev/)
   assert.match(js('app.module'), /ɵɵdefineNgModule\(/)
+  assert.match(js('app.module'), /import\s+['"]zone\.js['"]/)
   assert.match(js('app-routing.module'), /ɵɵdefineNgModule\(/)
   assert.match(js('app.component'), /ɵɵdefineComponent\(/)
   const emitted = readdirSync(output, {recursive: true}).filter(name => name.endsWith('.js')).sort()
   const digest = createHash('sha256')
   for (const name of emitted) digest.update(name + '\0' + hash(join(output, name)))
   const report = {...input, node: process.version, angular: versions['@angular/core'],
+    zone: {version:versions['zone.js'], import:zoneImport, provider:'provideZoneChangeDetection'},
     typescript: versions.typescript, unchanged: true, ngcExit: graph.ngcExit, packageIntegrity: integrity,
     applicationModules: graph.applicationModules, dependencies: graph.dependencies,
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,

@@ -86,27 +86,38 @@ jobs:
         run: node ci/unchanged/preload.test.mjs out/major-${{ matrix.major }}
       - name: Compile the original entry point to a native ELF
         run: node ci/unchanged/majors.mjs compile ${{ matrix.major }} --elf
-      - name: Exercise the workspace ELF on GTK X11 in clean Ubuntu
+      - name: Compile Zone.js standalone and NgModule entry points
+        run: node ci/unchanged/zone-majors.test.mjs out/major-${{ matrix.major }} --elf
+      - name: Exercise all three workspace ELFs on GTK X11 in clean Ubuntu
         shell: bash
         working-directory: out/major-${{ matrix.major }}
         run: |
           set -euo pipefail
-          mkdir -p receipts
-          printf '%s\n' "$GITHUB_SHA" > receipts/commit.txt
           test -s receipt.json
-          test -s build/inspection.json
-          test -s build/native.json
-          test -x build/application
-          file build/application | tee receipts/file.txt
-          grep -E 'ELF 64-bit.*x86-64' receipts/file.txt
-          sha256sum build/application > receipts/SHA256SUMS
-          docker run --rm \
-            -v "$PWD/build/application:/native:ro" \
-            -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
-            -v "$PWD/receipts:/receipts" \
-            ubuntu:24.04 bash /ci/gtk.sh major 2>&1 | tee receipts/gtk.log
-          test "$(cat receipts/native.exit)" = 0
-          sha256sum -c receipts/SHA256SUMS
+          for app in build zone-standalone zone-module; do
+            scenario=major
+            logs=receipts
+            if [[ "$app" != build ]]; then
+              scenario=zone-major
+              logs=receipts/$app
+              test -s "$app/zone-proof.json"
+            fi
+            mkdir -p "$logs"
+            printf '%s\n' "$GITHUB_SHA" > "$logs/commit.txt"
+            test -s "$app/inspection.json"
+            test -s "$app/native.json"
+            test -x "$app/application"
+            file "$app/application" | tee "$logs/file.txt"
+            grep -E 'ELF 64-bit.*x86-64' "$logs/file.txt"
+            sha256sum "$app/application" > "$logs/SHA256SUMS"
+            docker run --rm \
+              -v "$PWD/$app/application:/native:ro" \
+              -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+              -v "$PWD/$logs:/receipts" \
+              ubuntu:24.04 bash /ci/gtk.sh "$scenario" 2>&1 | tee "$logs/gtk.log"
+            test "$(cat "$logs/native.exit")" = 0
+            sha256sum -c "$logs/SHA256SUMS"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -116,5 +127,7 @@ jobs:
             out/major-${{ matrix.major }}/build/inspection.json
             out/major-${{ matrix.major }}/build/native.json
             out/major-${{ matrix.major }}/build/application
+            out/major-${{ matrix.major }}/zone-*/*.json
+            out/major-${{ matrix.major }}/zone-*/application
             out/major-${{ matrix.major }}/receipts/
           if-no-files-found: error

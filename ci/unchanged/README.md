@@ -86,10 +86,17 @@ dir="out/major-$major"
 (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund)
 node ci/unchanged/preload.test.mjs "$dir"
 node ci/unchanged/majors.mjs compile "$major" --elf
+node ci/unchanged/zone-majors.test.mjs "$dir" --elf
 mkdir -p "$dir/receipts"
 docker run --rm -v "$PWD/$dir/build/application:/native:ro" \
   -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
   ubuntu:24.04 bash /ci/gtk.sh major
+for app in zone-standalone zone-module; do
+  mkdir -p "$dir/receipts/$app"
+  docker run --rm -v "$PWD/$dir/$app/application:/native:ro" \
+    -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts/$app:/receipts" \
+    ubuntu:24.04 bash /ci/gtk.sh zone-major
+done
 ```
 
 The browser build includes platform-browser and has its own lock and
@@ -103,9 +110,31 @@ X11 input must update the accessible labels twice, then closing the
 window must print the 2/4 destroy marker exactly once and exit cleanly.
 Each hosted row collects a separate `angular-workspace-gtk-<major>` artifact.
 
+The same row builds two additional Angular projects with Zone.js. The
+standalone project declares a polyfill in angular.json. The NgModule project
+imports Zone.js in TypeScript. Angular 18 uses 0.14.10. The other rows
+reuse the 0.15.1 integrity pin from the Angular 19 lock. Angular 21–22
+explicitly request zone change detection in the application providers.
+The zoneless control has the same installed Zone.js package.
+
+Each project installs regular npm dependencies in a separate directory
+using the npm cache populated by the first install. Its normal build runs
+ngc, the Angular linker and esbuild with the configured polyfills. Both
+Zone.js and platform-browser must appear in the browser graph. The
+external tool must emit identical AOT entry code, omit platform-browser
+from the native bundle and preserve all files including node_modules and dist.
+Two clicks update ordinary fields in the listener, Promise and timer.
+The constructor and all three callbacks check the active NgZone. The
+memory check verifies widget identity, listener cleanup and stale events.
+GTK X11 must show all three counts and log one teardown on close. Inspect
+`zone-proof.json` for the browser and AOT hashes and memory result, and the matching
+receipts directory for the process exit and system libraries.
+Without `--elf`, use `--keep` to retain only the build and memory evidence.
+
 For a new major, pin a core matrix row, add matching common and
-platform-browser lock entries in workspace-peers.json, review its scheduler
-and module bootstrap options, and extend the supported range and CI matrix.
+platform-browser lock entries in workspace-peers.json, review its scheduler,
+Zone.js peer range and module bootstrap options, and extend the supported
+range and CI matrix.
 Require both builds and the native event and teardown checks before
 recording that version as verified.
 

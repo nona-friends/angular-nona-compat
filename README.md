@@ -63,12 +63,23 @@ experimental provider on 18–19, stable provider on 20, and defaults on
 Angular 22 receives a frozen internal style host reference with only
 `head: null`. There is no global document or DOM provider.
 
-Zone.js support in this workspace preview is limited to Angular 21.
-A `zone.js` polyfill
-in angular.json or a static `import 'zone.js'` loads the locked ESM runtime
-(0.15.1 or 0.16.1) from the external tools directory. The native renderer
-captures the registration zone of Angular listeners. An explicit
-`provideZoneChangeDetection()` keeps Angular's actual NgZone. Native Angular
+The workspace preview loads Zone.js for a `zone.js` polyfill in angular.json
+or a static `import 'zone.js'`. Installing it alone leaves the bundle zoneless.
+The external tools directory must match the application's lockfile.
+
+| Angular | Accepted Zone.js pins | Scheduling when Zone.js loads |
+| --- | --- | --- |
+| 18 | 0.14.10 | Angular's NgZone by default |
+| 19–20 | 0.15.1 | Angular's NgZone by default |
+| 21–22 | 0.15.1 or 0.16.1 | Zoneless by default, NgZone with the app's `provideZoneChangeDetection()` |
+
+Both standalone and NgModule roots use Angular's own scheduler. For 21–22
+the NgModule adapter forwards `applicationProviders`. The preview rejects
+other module bootstrap options. The [matrix checks](ci/unchanged/README.md#angular-1822)
+use 0.14.10 on 18 and 0.15.1 on 19–22. The additional TodoMVC check uses
+0.16.1 on 21. Version acceptance alone does not establish native coverage.
+
+The renderer captures each listener's registration zone. Native Angular
 listeners run as event tasks so Angular can coalesce events. The native
 frame follows renderer mutations outside Angular's zone. A long-running
 interval does not block opening the window or painting updates. Promise,
@@ -483,9 +494,10 @@ matrix row supplies the remaining settings.
 
 The browser dependency check runs after TypeScript erases type-only
 imports. It also inspects resolved bundle inputs. A rejected dependency
-leaves the previous output untouched. All builds reject the Angular JIT
-compiler, `platform-browser-dynamic`, `platform-server` and Zone.js in
-the runtime bundle. An import check cannot detect every use of browser
+leaves the previous output untouched. The legacy `angular-nona-build` command
+rejects the Angular JIT compiler, `platform-browser-dynamic`, `platform-server`
+and Zone.js in the runtime bundle. Only the external `angular-nona` command
+supports the Zone.js paths above. An import check cannot detect every use of browser
 globals. Exercise the actual ELF before distributing an application.
 
 ## Native components

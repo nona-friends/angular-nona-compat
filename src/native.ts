@@ -122,7 +122,10 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
       Promise.resolve().then(() => app.whenStable()).then(paint);
   };
   try {
-    const instance = platform?.start ? app.components[0].instance : app.bootstrap(component, host.name).instance;
+    // Standalone bootstrap runs after the asynchronous injector setup. Enter
+    // the application's NgZone before constructors and listener registration.
+    const mount = () => app.bootstrap(component, host.name).instance;
+    const instance = platform?.start ? app.components[0].instance : zone ? zone.run(mount) : mount();
     if (!zone) await app.whenStable();
     scene.open();
     if (!closed) clipboardWindow = scene.window;

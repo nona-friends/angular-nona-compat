@@ -2,10 +2,15 @@
 import {transformAsync} from '@babel/core'
 import linker from '@angular/compiler-cli/linker/babel'
 import {build} from 'esbuild'
-import {readFileSync, writeFileSync} from 'node:fs'
+import {existsSync, readFileSync, writeFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
 
+const options = existsSync('angular.json')
+  ? JSON.parse(readFileSync('angular.json','utf8')).projects.sample.architect.build.options
+  : {browser:'src/main.ts'}
 const result = await build({
-  entryPoints: ['dist/src/main.js'], outfile: 'dist/browser.js', bundle: true,
+  entryPoints: ['dist/' + options.browser.replace(/\.ts$/, '.js')], outfile: 'dist/browser.js', bundle: true,
+  inject: (options.polyfills ?? []).map(name => fileURLToPath(import.meta.resolve(name))),
   format: 'esm', platform: 'browser', metafile: true,
   plugins: [{name: 'angular', setup(builder) {
     builder.onLoad({filter: /\.m?js$/}, async ({path}) => {

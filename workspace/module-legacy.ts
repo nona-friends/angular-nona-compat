@@ -1,4 +1,5 @@
 import type {ApplicationConfig, PlatformRef, Type} from '@angular/core';
+import {scheduling} from '../src/scheduling.js';
 
 type Providers = ApplicationConfig['providers'];
 export const moduleProviders: Providers = [];
@@ -10,7 +11,8 @@ export async function startModule<T>(platform: PlatformRef, type: Type<T>, provi
   if (moduleProviders.length) throw Error('Concurrent native module bootstrap is unsupported');
   moduleProviders.push(...providers);
   try {
-    return await platform.bootstrapModule(type, {ngZone: 'noop'});
+    // Only the legacy zoneless adapter supplies a scheduling override.
+    return await platform.bootstrapModule(type, scheduling.length ? {ngZone: 'noop'} : {});
   } finally {
     moduleProviders.length = 0;
   }

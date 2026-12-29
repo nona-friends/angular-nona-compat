@@ -93,7 +93,7 @@ if(['module','major','styles','lookup','media','target','query'].includes(proces
   assert.equal(marks.has('Zone'),false);
 } else {
   assert.equal(typeof ctx.Zone,'function');
-  // The two locked ESM versions mark each patch only when it is installed.
+  // The locked ESM versions mark each patch only when it is installed.
   const active=[...marks].filter(name=>name.startsWith('Zone:')).sort();
   assert.deepEqual(active,['Zone:ZoneAwarePromise','Zone:queueMicrotask','Zone:timers','Zone:toString','Zone:util']);
   assert.equal('EventTarget' in ctx,false);
@@ -444,6 +444,24 @@ if(ctx.rejectBootstrap){
   assert.equal(ctx.sizes,1);
   console.log('PASS changed native bounds, resize listeners, Angular HostListener and release');
   console.log('PASS Angular Zone, native listeners, Promise and timer updates without ticks');
+} else if(process.argv[2]==='zone-major'){
+  const control=button('Count 0');
+  assert.ok(control);
+  for(let n=0;n<=2;n++){
+    if(n)await emit(control,'activate');
+    const label='Promise '+n+' / Timer '+n;
+    await until(()=>button('Count '+n) && captions().includes(label));
+    assert.equal(button('Count '+n),control);
+    const {count,promises,timers}=app.instance;
+    assert.deepEqual([count,promises,timers],[n,n,n]);
+    console.log('PASS Count',n,label);
+  }
+  const stale=control.events.get('activate');
+  app.close();
+  stale({});
+  assert.equal(app.instance.count,2);
+  assert.equal(control.events.size,0);
+  assert.deepEqual(diagnostics,[]);
 } else if(process.argv[2]==='major'){
   const control=button('Count 0');
   assert.ok(control);
