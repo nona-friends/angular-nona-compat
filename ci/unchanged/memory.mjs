@@ -130,6 +130,12 @@ if(ctx.rejectBootstrap){
     await until(()=>captions().includes('Focused'));
     const entry=page.find('строка');
     assert.ok(entry && entry.isConnected && entry===tree.document.activeElement);
+    assert.equal(button('Disabled').props.enabled,false);
+    assert.equal(button('Remove field').props.enabled,true);
+    await emit(button('Disabled'),'activate');
+    assert.equal(page.unexpected(),false);
+    assert.equal(page.state(),'Focused');
+    assert.equal(tree.document.activeElement,entry);
     const row=page.find('section');
     assert.equal(row.querySelector('input:not([type="hidden"]),button:not([disabled])'),entry);
     assert.equal(row.querySelector('input:not([type="hidden"]),button').name,'button');
@@ -300,11 +306,23 @@ if(ctx.rejectBootstrap){
   const paragraph=all('text').find(n=>n.props.text==='Готово');
   assert.equal(paragraph.props.color,'#2468ab');
   assert.equal(paragraph.props.background,'#fffabc');
+  const label=all('text').find(n=>n.props.text==='Accessible name');
+  assert.ok(label.props.fontSize>0 && label.props.lineHeight>0);
+  assert.equal(label.props.color,'#00000000');
+  assert.equal(label.props.height,65);
+  const small=all('text').find(n=>n.props.text==='Small');
+  assert.equal(small.props.fontSize,1);
+  assert.equal(small.props.color,'#000000');
   await emit(first,'activate');
   await until(()=>button('Count 2'));
   assert.equal(paragraph,all('text').find(n=>n.props.text==='Готово'));
   assert.equal(paragraph.props.color,'#000000');
   assert.equal(paragraph.props.background,'#00000000');
+  assert.equal(label,all('text').find(n=>n.props.text==='Accessible name'));
+  assert.equal(label.props.color,'#000000');
+  assert.equal(label.props.fontSize,18);
+  assert.equal(label.props.lineHeight,22);
+  assert.equal(label.props.height,32);
   app.close();
   assert.equal(ctx.destroyed,1);
   console.log('PASS Angular module, click, view update, component CSS and teardown');
@@ -322,6 +340,9 @@ if(ctx.rejectBootstrap){
     await emit(header,'keyup',{keyval:0xff0d});
     await until(()=>captions().includes(text));
   }
+  const master=all('text').find(n=>n.props.text==='Toggle All Input');
+  assert.ok(master.props.fontSize>0 && master.props.lineHeight>0);
+  assert.equal(master.props.color,'#00000000');
   assert.equal(header,all('entry')[0]);
   await emit(all('toggle')[1],'change',{checked:true});
   await until(()=>captions().some(s=>s.includes('1 item left')));

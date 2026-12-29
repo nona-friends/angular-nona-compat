@@ -32,6 +32,13 @@ test('TypeScript ES2016 optional chains preserve the receiver and blocked operat
     const out = link(input)
     assert.equal(out.code,input)
     assert.match(out.globals[0].reason,/operation select/)
+    for (const suffix of ['?.[key]()','?.focus','?.()']) {
+      const blocked = emit(value + suffix)
+      const result = link(blocked)
+      assert.equal(result.globals[0].adapter,undefined,blocked)
+      assert.match(result.globals[0].reason,/unsupported getElementById result operation/)
+      assert.equal(result.code,blocked)
+    }
     for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.scrollIntoView({block:"nearest"})',
       '?.scrollIntoView?.({block:"nearest"})', '.scrollIntoView?.({block:"nearest"})']) {
       const good = link(emit(value + suffix))
