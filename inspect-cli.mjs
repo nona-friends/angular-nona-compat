@@ -38,6 +38,21 @@ function local(file) {
   return relative(source, resolve(source, file)).split(sep).join('/')
 }
 
+// Type-only imports disappear before esbuild sees them. Reject them while
+// copying the workspace, including re-exports and ambient declarations.
+function checkImports(file, bytes) {
+  if (!/\.[cm]?[jt]sx?$/i.test(file)) return
+  const code = bytes.toString('utf8')
+  if (!/angular-nona-compat|nona:|native-platform:|\\[ux]/.test(code)) return
+  const info = ts.preProcessFile(code, true, true)
+  for (const ref of [...info.importedFiles, ...info.typeReferenceDirectives]) {
+    if (/^(?:angular-nona-compat(?:\/|$)|nona:|native-platform:)/.test(ref.fileName)) {
+      const line = code.slice(0, ref.pos).split('\n').length
+      throw Error(file + ':' + line + ': unexpected native import ' + ref.fileName)
+    }
+  }
+}
+
 // Angular runs against a byte-for-byte staging copy. No node_modules from the
 // application or package scripts are used. Check additions as well as edits.
 function snapshot(copy) {
@@ -54,7 +69,10 @@ function snapshot(copy) {
       else {
         if (!item.isFile()) throw Error('Unsupported workspace file type: ' + path)
         const bytes = readFileSync(join(app, path))
-        if (copy) writeFileSync(join(source, path), bytes, {flag: 'wx'})
+        if (copy) {
+          checkImports(path, bytes)
+          writeFileSync(join(source, path), bytes, {flag: 'wx'})
+        }
         if (hash(readFileSync(join(source, path))) !== hash(bytes)) throw Error('Changed staged input: ' + path)
         digest.update(hash(bytes))
         count++

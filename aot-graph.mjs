@@ -11,16 +11,32 @@ function within(root, file) {
 
 // TypeScript paths survive compilation. Resolve aliases only against emitted
 // JS. Sending them back to .ts would bypass Angular's template compiler.
-export function aliasesFor(options, source) {
+export function emittedOptions(options, source, aot) {
   const paths = Object.create(null)
+  const projected = {paths}
+  if (options.baseUrl !== undefined) {
+    if (!within(source, options.baseUrl)) throw Error('TS baseUrl outside workspace')
+    projected.baseUrl = slash(join(aot, relative(source, options.baseUrl)))
+  }
   for (const [alias, targets] of Object.entries(options.paths ?? {})) {
     paths[alias] = targets.map(target => {
       const absolute = resolve(options.baseUrl ?? options.pathsBasePath ?? source, target)
       if (!within(source, absolute)) throw Error('Alias outside workspace: ' + alias)
-      return './' + slash(relative(source, absolute)).replace(/\.ts$/, '.js')
+      return slash(join(aot, relative(source, absolute))).replace(/\.ts$/, '.js')
     })
   }
-  return paths
+  return projected
+}
+
+export function declarationCount(babel, ast) {
+  const t = babel.types
+  let calls = 0
+  t.traverseFast(ast, node => {
+    if (!t.isCallExpression(node)) return
+    const fn = t.isMemberExpression(node.callee) ? node.callee.property : node.callee
+    if (t.isIdentifier(fn) && /^ɵɵngDeclare[A-Z]/.test(fn.name)) calls++
+  })
+  return calls
 }
 
 export function platformImport(name) {
@@ -69,7 +85,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   }
   const result = await build({
     absWorkingDir: tools,
-    tsconfigRaw: {compilerOptions: {baseUrl: aot, paths: aliasesFor(options, source)}},
+    tsconfigRaw: {compilerOptions: emittedOptions(options, source, aot)},
     entryPoints: [join(aot, emitted)], write: false, bundle: true, metafile: true,
     platform: 'neutral', target: 'es2022', format: 'esm', mainFields: ['module', 'main'],
     define: {ngJitMode: 'false', ngDevMode: 'false', ngServerMode: 'false'},
@@ -90,11 +106,16 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
         if (!/\.[cm]?js$/.test(path)) return
         const code = readFileSync(path, 'utf8')
         if (!code.includes('ɵɵngDeclare')) return
-        const transformed = await babel.transformAsync(code, {
-          filename: path, configFile: false, babelrc: false, compact: false,
+        const config = {filename: path, configFile: false, babelrc: false}
+        const ast = babel.parseSync(code, config)
+        const declarations = declarationCount(babel, ast)
+        if (!declarations) return
+        const transformed = await babel.transformFromAstAsync(ast, code, {
+          ...config, ast: true, cloneInputAst: false, compact: false,
           sourceMaps: false, plugins: [[linker, {linkerJitMode: false}]],
         })
-        partialLibraries.push(display(path))
+        if (declarationCount(babel, transformed.ast)) throw Error('Unlinked Angular declarations: ' + display(path))
+        partialLibraries.push({module: display(path), declarations})
         return {loader: 'js', resolveDir: dirname(path), contents: transformed.code}
       })
     }}],
@@ -108,5 +129,6 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   }
   externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier))
   return {applicationModules: application.length, dependencies: inputs.length - application.length,
-    partialLibraries: partialLibraries.sort(), externalImports, globals, jsWarnings: result.warnings.length}
+    partialLibraries: partialLibraries.sort((a, b) => a.module.localeCompare(b.module)),
+    externalImports, globals, jsWarnings: result.warnings.length}
 }

@@ -107,6 +107,7 @@ if (stage === 'prepare') {
   assert.equal(graph.config, config)
   assert.equal(graph.ngcExit, 0)
   assert.ok(graph.partialLibraries.length > 0)
+  assert.ok(graph.partialLibraries.every(lib => lib.declarations > 0))
   assert.ok(graph.applicationModules > 1000)
   assert.ok(graph.externalImports.some(i => i.module === 'apps/desktop/src/app/main.js' &&
     i.specifier === '@angular/platform-browser'))
@@ -128,6 +129,7 @@ if (stage === 'prepare') {
     typescript: versions.typescript, unchanged: true, ngcExit: graph.ngcExit, packageIntegrity: integrity,
     applicationModules: graph.applicationModules, dependencies: graph.dependencies,
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
+    declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}
