@@ -586,6 +586,24 @@ if(ctx.rejectBootstrap){
   const first=button('Retained');
   const marker=all('text').find(n=>n.props.text==='Marker');
   assert.ok(first && marker);
+  const doc=app.renderer.document;
+  const view=doc.defaultView;
+  assert.equal(view.eventListeners.get('resize')?.size,1);
+  assert.equal(doc.eventListeners.get('keyup')?.size,1);
+  assert.equal(captions().includes('Key none'),true);
+  for(let i=0;i<100;i++){
+    const transient=page.keys.subscribe(()=>assert.fail('unsubscribed RxJS listener ran'));
+    assert.equal(doc.eventListeners.get('keyup')?.size,2);
+    transient.unsubscribe();
+    assert.equal(doc.eventListeners.get('keyup')?.size,1);
+  }
+  const activate=active=>win.opts.onEvent({type:'activation',active});
+  for(const active of [true,false,true]){
+    activate(active);
+    await until(()=>captions().includes(active?'Active':'Inactive'));
+  }
+  await emit(first,'keyup',{keyval:0xff1b});
+  await until(()=>captions().includes('Key Escape'));
   const events=[];
   const removed=()=>assert.fail('removed listener');
   const abort=new AbortController();
@@ -621,7 +639,7 @@ if(ctx.rejectBootstrap){
     const wide=w>=768;
     const measure=wide?27:21;
     await until(()=>captions().includes((wide?'Wide ':'Compact ')+n) && marker.props.color===color &&
-      captions().includes('Size 14 / '+measure));
+      captions().includes('Size 14 / '+measure) && captions().includes(w<681?'Small':'Large'));
     assert.equal(page.measure(),measure);
     assert.equal(win.root.props.background,wide?'#fbf7ee':'#f4f7fa');
     assert.equal(marker.props.fontSize,measure);
@@ -647,6 +665,11 @@ if(ctx.rejectBootstrap){
   app.close();
   resize(640,640);
   assert.ok(page.subscription.closed);
+  assert.ok(page.focused.closed && page.blurred.closed);
+  assert.equal(doc.eventListeners.size,0);
+  assert.equal(view.eventListeners.size,0);
+  assert.equal(page.small(),false);
+  console.log('PASS RxJS resize, activation, document keys and 100 unsubscribe cycles');
   assert.equal(query.onchange,null);
   assert.equal(events.length,3);
   assert.throws(()=>query.addListener(count),/closed/);
@@ -673,6 +696,7 @@ if(ctx.rejectBootstrap){
     assert.equal(button('Count 0'),first);
   }
   assert.deepEqual([...app.instance.mediaZones],[true,false,true,false]);
+  assert.deepEqual([...app.instance.resizeZones],[true,false,true,false]);
   first.bounds={x:15,y:30,width:120,height:30};
   for(let i=1;i<=2;i++){
     const pt={button:1,x:8,y:9,modifiers:5};
@@ -703,6 +727,8 @@ if(ctx.rejectBootstrap){
   assert.equal(app.instance.direct,2);
   assert.equal(app.instance.angular,2);
   assert.equal(ctx.sizes,1);
+  assert.deepEqual([...app.instance.resizeZones],[true,false,true,false]);
+  console.log('PASS independent RxJS registration zones and teardown');
   console.log('PASS changed native bounds, resize listeners, Angular HostListener and release');
   console.log('PASS Angular Zone, native listeners, Promise and timer updates without ticks');
 } else if(process.argv[2]==='zone-major'){

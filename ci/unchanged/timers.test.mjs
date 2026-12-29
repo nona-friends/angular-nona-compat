@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {join, resolve} from 'node:path'
 import {test} from 'node:test'
 import {runInNewContext} from 'node:vm'
-import {hostReferences} from '../../aot-graph.mjs'
+import {hostReferences, rxjsImporters} from '../../aot-graph.mjs'
 import {parseMediaQuery} from '../../workspace/media-query.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
@@ -490,6 +491,69 @@ test('reject detached timer references, aliases and indirect global calls', () =
     assert.equal(out.globals.length, 1, code)
     assert.equal(out.globals[0].adapter, undefined)
     assert.deepEqual(out.timerCalls, [])
+  }
+})
+
+test('tsconfig aliases named rxjs cannot grant access to native targets', () => {
+  const ts = createRequire(join(tools,'package.json'))('typescript')
+  const edge = {kind:'import-statement',original:'rxjs',path:'node_modules/rxjs/dist/esm/index.js'}
+  const inputs = {
+    'aot/page.js':{imports:[edge]},
+    'aot/alias.js':{imports:[{...edge,path:'aot/rxjs.js'}]},
+    'aot/other.js':{imports:[{...edge,path:'node_modules/rxjs-local/index.js'}]},
+    'aot/dynamic.js':{imports:[{...edge,kind:'dynamic-import'}]},
+    'aot/external.js':{imports:[{...edge,external:true}]},
+    'node_modules/library/main.js':{imports:[edge]},
+  }
+  const dir = mkdtempSync(join(tools,'rxjs-resolution-'))
+  const source = join(dir,'source')
+  const options = {moduleResolution:ts.ModuleResolutionKind.Bundler,baseUrl:source}
+  const resolveEdges = () => [...rxjsImporters(inputs,{tools,aot:join(tools,'aot'),source,ts,options})]
+  try {
+    mkdirSync(source)
+    assert.deepEqual(resolveEdges(),['page.js'])
+    // A declaration with a JS implementation may leave no AOT module.
+    // esbuild would then fall back to the package despite TS paths.
+    writeFileSync(join(source,'local.js'),'export function fromEvent() {}')
+    writeFileSync(join(source,'local.d.ts'),'export declare function fromEvent(...args: any[]): void;')
+    options.paths = {rxjs:['./local.js']}
+    assert.deepEqual(resolveEdges(),[])
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('RxJS links only the target of a bound fromEvent with a supported literal event', () => {
+  const rx = source => hostReferences(babel,source,'main.js',{viewport:'./viewport.js'},undefined,false,true)
+  const prefix = 'import {fromEvent as listen} from "rxjs"; '
+  const code = prefix + [
+    'listen(window,"resize").pipe(adapt);', 'listen(window,"focus");', 'listen(window,"blur");',
+    'listen(window,"scroll");', 'listen(document,"keyup");', 'listen(window,"mousedown");',
+    'function local(window) { return listen(window,"focus") }',
+  ].join('\n')
+  const out = rx(code)
+  assert.deepEqual(out.globals.map(s=>s.event),['resize','focus','blur','scroll','keyup','mousedown'])
+  assert.ok(out.globals.every(s=>s.adapter==='event' && s.rxjs))
+  assert.deepEqual(out.globals.filter(s=>s.subscribes).map(s=>s.event),['scroll'])
+  assert.match(out.code,/listen\(\w+,"resize"\)\.pipe\(adapt\)/)
+  assert.ok(out.code.includes('function local(window) { return listen(window,"focus") }'))
+  assert.match(out.code,/import \{ documentEvents as \w+ \}/)
+  assert.deepEqual(rx(out.code).globals,[])
+  assert.equal(link(code).code,code,'a bare specifier alone cannot establish the package identity')
+  for (const input of [
+    'function listen(){} listen(window,"focus")',
+    'import {fromEvent as listen} from "./local.js"; listen(window,"focus")',
+    'import {of as listen} from "rxjs"; listen(window,"focus")',
+    ...['function f(listen){listen(window,"focus")}', 'listen = other; listen(window,"focus")',
+      'listen(window,event)', 'listen?.(window,"resize")', 'listen("focus",window)',
+      'listen(document,"focus")', 'listen(window,"pointerup")', 'listen(window,"resize",select)',
+      'listen(document,"keyup",{capture:true})', 'listen(window,...args)',
+    ].map(body=>prefix+body),
+  ]) {
+    const rejected = rx(input)
+    assert.equal(rejected.code,input)
+    assert.equal(rejected.globals.length,1,input)
+    assert.equal(rejected.globals[0].adapter,undefined,input)
   }
 })
 

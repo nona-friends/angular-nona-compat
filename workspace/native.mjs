@@ -130,6 +130,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const platform = buildBridge(output, ngc, major, styles, zone, animations, hostValueSites.length > 0)
   platform.entryCode = prepared.linked
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
+  platform.rxjsModules = new Set(eventSites.filter(site => site.rxjs).map(site => site.module))
   const start = []
   const launch = launchModule(report.preload,preloadSites)
   if (launch) {

@@ -3,6 +3,7 @@ import {isBuiltin} from 'node:module'
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {parseMediaQuery} from './workspace/media-query.mjs'
+import {unwrittenImport} from './workspace/target.mjs'
 
 const slash = file => file.split(sep).join('/')
 function within(root, file) {
@@ -140,6 +141,41 @@ export function globalUses(babel, code, module) {
 
 const timer = /^(?:set|clear)(?:Timeout|Interval)$/
 const inputEvents = new Set(['mousedown','mouseup','keydown','keyup'])
+const windowEvents = new Set(['resize','focus','blur','scroll'])
+
+// Verify the actual import edge. A tsconfig path or a baseUrl module named
+// "rxjs" can implement a completely different function with the same name.
+export function rxjsImporters(inputs, {tools, aot, source, ts, options}) {
+  const modules = new Set()
+  const root = join(tools,'node_modules/rxjs')
+  const cache = ts.createModuleResolutionCache(source,
+    path => ts.sys.useCaseSensitiveFileNames ? path : path.toLowerCase(), options)
+  for (const [name,input] of Object.entries(inputs)) {
+    const file = resolve(tools,name)
+    if (!within(aot,file) || !input.imports.some(edge =>
+        edge.kind === 'import-statement' && edge.original === 'rxjs' && !edge.external &&
+        within(root,resolve(tools,edge.path)))) continue
+    // Missing JS output from a local alias can make esbuild fall back to
+    // the package. Require the source compiler to agree on its identity.
+    const mod = relative(aot,file)
+    const resolved = ts.resolveModuleName('rxjs',join(source,mod),options,ts.sys,cache).resolvedModule
+    if (resolved?.isExternalLibraryImport && within(root,resolved.resolvedFileName)) modules.add(slash(mod))
+  }
+  return modules
+}
+
+function fromEventName(t,path) {
+  const call = path.parent
+  if (!t.isCallExpression(call) || !t.isIdentifier(call.callee) ||
+      call.arguments.length !== 2 || call.arguments[0] !== path.node ||
+      !t.isStringLiteral(call.arguments[1])) return
+  const binding = path.scope.getBinding(call.callee.name)
+  if (!unwrittenImport(binding) || !binding.path.isImportSpecifier() ||
+      binding.path.parent.source.value !== 'rxjs' ||
+      !t.isIdentifier(binding.path.node.imported,{name:'fromEvent'})) return
+  const event = call.arguments[1].value
+  if (inputEvents.has(event) || (path.node.name === 'window' && windowEvents.has(event))) return event
+}
 
 // Only a literal block alignment has a corresponding native operation.
 // Preserve every argument at the call site, including optional chaining.
@@ -464,7 +500,7 @@ function cancellationPair(t, program) {
 
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
-export function hostReferences(babel, code, module, imports, preload, gtkRejectDrops = false) {
+export function hostReferences(babel, code, module, imports, preload, gtkRejectDrops = false, importsRxjs = false) {
   const found = []
   const timerCalls = []
   const scrollSites = []
@@ -623,6 +659,20 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
       const direct = cursor === path || ((name === 'window' || name === 'document' || name === 'globalThis') &&
         cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
+      if (importsRxjs && (name === 'window' || name === 'document') && cursor === path) {
+        const event = fromEventName(t,path)
+        if (event) {
+          // Keep RxJS creation, lazy registration and teardown intact.
+          site.adapter = 'event'
+          site.event = event
+          site.rxjs = true
+          if (event === 'scroll') site.subscribes = true
+          found.push(site)
+          if (imports) edits.push([path.node.start,path.node.end,
+            alias(path,name === 'window' ? 'viewport' : 'documentEvents')])
+          return
+        }
+      }
       if ((name === 'window' || name === 'document') && cursor === path && hostProvider(t,path)) {
         found.push({...site,adapter:'hostValue'})
         if (imports) edits.push([path.node.start,path.node.end,alias(path,'hostValues') + '.' + name])
@@ -826,7 +876,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
               launch:platform.launch && slash(platform.launch),
               timers:slash(join(platform.directory,'workspace/timers.js')),
               viewport:slash(join(platform.directory,'workspace/viewport.js')),
-            }, preload, gtkRejectDrops && path === join(aot,emitted))
+            }, preload, gtkRejectDrops && path === join(aot,emitted), platform.rxjsModules.has(display(path)))
             if (linked.globals.some(site => !site.adapter)) throw Error('Unresolved host access in ' + display(path))
             return {contents:linked.code, loader:'js', resolveDir:dirname(path)}
           }
@@ -857,8 +907,12 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier) ||
     (a.syntax ?? '').localeCompare(b.syntax ?? ''))
   const application = inputs.filter(file => within(aot, file))
+  const rxjs = rxjsImporters(result.metafile.inputs,{tools,aot,source,ts,options})
   if (!application.includes(join(aot, emitted))) throw Error('AOT entry missing from JS graph')
   if (platform) {
+    for (const name of platform.rxjsModules) {
+      if (!rxjs.has(name)) throw Error('RxJS event target import changed during native link in ' + name)
+    }
     if (!inputs.includes(platform.bridge)) throw Error('Missing native bootstrap from @angular/platform-browser')
     const dependencies = inputs.filter(file => within(join(tools, 'node_modules'), file)).map(display)
     if (!dependencies.some(p => p.startsWith('node_modules/@angular/core/'))) throw Error('Missing Angular runtime')
@@ -880,7 +934,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   for (const file of application) {
     if (!/\.[cm]?js$/.test(file)) continue
     const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file), undefined, preload,
-      gtkRejectDrops && file === join(aot,emitted))
+      gtkRejectDrops && file === join(aot,emitted), rxjs.has(display(file)))
     globals.push(...refs.globals)
     timerCalls.push(...refs.timerCalls)
     scrollSites.push(...refs.scrollSites)

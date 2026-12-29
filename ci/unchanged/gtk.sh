@@ -4,7 +4,7 @@ if [ "${1:-}" != "--xvfb" ]; then
   test -z "${DISPLAY:-}"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  if [[ "${1:-}" == guards ]]; then
+  if [[ "${1:-}" == guards || "${1:-}" == media ]]; then
     apt-get install -y -qq --no-install-recommends x11-utils >/tmp/focus-packages
   elif [[ "${1:-}" == host-values ]]; then
     apt-get install -y -qq --no-install-recommends locales >/tmp/locale-packages
@@ -96,6 +96,8 @@ elif [[ "$2" == host-values ]]; then
 elif [[ "$2" == drops ]]; then
   test "$(grep -Fxc 'PASS drops destroy 1' /receipts/events.log)" = 1
   test "$(grep -c '^PASS drops destroy' /receipts/events.log)" = 1
+elif [[ "$2" == media ]]; then
+  test "$(grep -Fxc 'PASS responsive destroyed' /receipts/events.log)" = 1
 elif [[ "$2" == guards ]]; then
   test "$(grep -Fxc 'PASS window active' /receipts/events.log)" -ge 2
   test "$(grep -Fxc 'PASS window inactive' /receipts/events.log)" -ge 1
