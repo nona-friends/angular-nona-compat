@@ -40,8 +40,16 @@ installing the original type declaration. It checks the checkout fingerprint
 again after the command and verifies the emitted Angular definitions.
 
 ```sh
-./node_modules/.bin/angular-nona-inspect client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json --style-plan ../../ci/unchanged/desktop-styles.json --preload-plan ../../ci/unchanged/desktop-preload.json
+./node_modules/.bin/angular-nona client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json --style-plan ../../ci/unchanged/desktop-styles.json --preload-plan ../../ci/unchanged/desktop-preload.json --elf --source-locations
 ```
+
+This command currently must **exit 2**. The driver expects successful AOT
+followed by rejection in the native host check. It requires source locations
+for both entry listeners at lines 20 and 21 and the reload request in
+app.component.ts. It checks for unresolved binary and Node imports, compares
+all unresolved globals with the inspection and rejects any bundle or ELF.
+A crash, unrelated failure or unexpected success fails this test. Replace
+the negative assertions with launch tests when these requirements are met.
 
 The [preload plan](desktop-preload.json) pins the original exposure, object
 exports, platform module and build flag function. The driver checks the
@@ -53,8 +61,27 @@ two document listeners. They still block native linking. A separate
 synthetic application exercises a different exposure and build flag,
 including execution without Electron, a preload or a global bridge.
 
-The original Desktop inspection uploads three JSON files. receipt.json records input and output
-fingerprints, package integrity, compiler versions and exit status.
+The hosted workflow splits the GTK builds across three runners. Each runner
+checks out the same revision, installs its own packed toolchain and compiles
+the original Desktop entry. The lookup and input checks read helpers from
+that local AOT output. No client sources or compiled modules move between
+runners. The compiler and linker diagnostics for Desktop remain separate
+from the GTK tests on independent applications.
+
+Each group uploads its own `desktop-check-*` diagnostics, including partial
+results on failure when available. The final `desktop` job requires all
+groups to pass. It compares the upstream revision, input tree, package
+integrity and AOT output hashes, then checks the per-scenario ELF digests,
+exit codes and logs before publishing `desktop-aot-receipt`. Run
+`node --test --test-concurrency=1 ci/desktop-receipts.test.mjs` to check
+the workflow assignments and rejection of mismatched receipts locally.
+
+The combined artifact includes four JSON files for the original application.
+receipt.json records the input and output fingerprints, package integrity,
+compiler versions, separate AOT and CLI exit codes and native link status.
+build/requirements.json lists the blocking imports and globals, with exact
+original locations where available. Source maps stay in the build directory.
+The ngc JavaScript digest includes sourceMappingURL comments in this run.
 build/inspection.json lists partial libraries, external imports and free
 host references in application JS. Angular Linker transforms partial libraries
 in memory. The JS inventory keeps platform, binary and stylesheet imports
@@ -64,7 +91,8 @@ the checkout. build/styles.json records hashes, origins and warnings. The
 driver verifies generated selectors and CSS hashes without uploading the
 generated CSS. An independent Angular workspace exercises the installed
 native linker and computed colors, text size and padding in memory.
-The Desktop check does not test native linking, launch or routes.
+This gate exercises the native entry up to its host check. It establishes
+neither a successful Desktop link nor a launch or any route coverage.
 
 ## Event target types
 

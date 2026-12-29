@@ -5,6 +5,7 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, 
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {parseArgs} from 'node:util'
 import {inspectGraph} from '../aot-graph.mjs'
+import {NativeRequirementsError} from './requirements.mjs'
 
 export function nativeOptions(build) {
   const selected = build?.defaultConfiguration
@@ -24,13 +25,14 @@ export async function runWorkspace(native) {
     project: {type: 'string'}, tsconfig: {type: 'string'}, entry: {type: 'string'},
     'preload-plan': {type:'string'},
     'style-plan': {type:'string'}, ...(!native ? {styles:{type:'boolean'}} : {}),
-    ...(native ? {elf: {type: 'boolean'}, 'skip-script': {type: 'string', multiple: true}} : {}),
+    ...(native ? {elf: {type: 'boolean'}, 'source-locations': {type:'boolean'},
+      'skip-script': {type: 'string', multiple: true}} : {}),
   }})
   const [workspace, destination] = positionals
   if (positionals.length !== 2 || !/^[a-zA-Z0-9][\w.-]*$/.test(destination)) {
     throw Error('Usage: ' + (native ? 'angular-nona' : 'angular-nona-inspect') +
       ' <workspace> <new-folder-name> [--project name | --entry file] [--tsconfig file] [--style-plan path] [--preload-plan path]' +
-      (native ? ' [--elf] [--skip-script path]' : ' [--styles]'))
+      (native ? ' [--elf] [--source-locations] [--skip-script path]' : ' [--styles]'))
   }
   if (values.elf && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
   const tools = realpathSync('.')
@@ -103,7 +105,7 @@ export async function runWorkspace(native) {
   }
 
   mkdirSync(output)
-  let before, report, result, styles
+  let before, report, result, styles, refusal
   try {
     before = snapshot(true)
     const root = read(join(source, 'package.json'))
@@ -157,7 +159,8 @@ export async function runWorkspace(native) {
     write(tsconfig, {
       extends: './source/' + config,
       compilerOptions: {rootDir: './source', outDir: './aot', noEmit: false, noEmitOnError: true,
-        sourceMap: false, declaration: false, incremental: false},
+        sourceMap: !!values['source-locations'], declaration: false, incremental: false,
+        ...(values['source-locations'] ? {inlineSourceMap:false, inlineSources:false, sourceRoot:'', mapRoot:''} : {})},
       angularCompilerOptions: {compilationMode: 'full'},
     })
     const parsed = ts.getParsedCommandLineOfConfigFile(tsconfig, {}, {
@@ -182,7 +185,8 @@ export async function runWorkspace(native) {
     const graph = await inspectGraph(graphInput)
     report = {project: name, entry, config, versions, input: before, ngcExit: 0, ...graph,
       preload: graphInput.preload,
-      nativeLink: 'not attempted', runtime: 'not tested'}
+      nativeLink: 'not attempted', elfBuild: values.elf ? 'not attempted' : 'not requested',
+      runtime: 'not tested'}
     if (processStyles) {
       const {prepareStyles} = await import('./styles.mjs')
       const planFile = values['style-plan'] && realpathSync(values['style-plan'])
@@ -196,12 +200,18 @@ export async function runWorkspace(native) {
       const {buildNative} = await import('./native.mjs')
       result = await buildNative({graphInput, report, options, values, output, ngc, prepared:styles})
     }
+  } catch (error) {
+    if (report?.nativeLink === 'linking') report.nativeLink = 'failed'
+    if (report?.elfBuild === 'building') report.elfBuild = 'failed'
+    if (!(error instanceof NativeRequirementsError)) throw error
+    report.nativeLink = 'blocked'
+    refusal = error
   } finally {
     try {
       if (before && snapshot(false).sha256 !== before.sha256) throw Error('Application inputs changed')
       if (report) write(join(output, 'inspection.json'), report)
       if (styles) {
-        if (!native) {
+        if (!native || refusal) {
           mkdirSync(join(output,'styles'))
           styles.sheets.forEach(({css},i) => writeFileSync(join(output,'styles',i + '.css'),css,{flag:'wx'}))
         }
@@ -210,6 +220,10 @@ export async function runWorkspace(native) {
     } finally {
       rmSync(source, {recursive: true, force: true})
     }
+  }
+  if (refusal) {
+    write(join(output,'requirements.json'),refusal.requirements)
+    throw refusal
   }
   if (result) write(join(output, 'native.json'), result)
   if (!native) console.log('Build-time analysis only:', report.entry, report.applicationModules, 'application modules,',

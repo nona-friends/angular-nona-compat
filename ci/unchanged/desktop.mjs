@@ -100,7 +100,7 @@ if (stage === 'prepare') {
   mkdirSync(types)
   copyFileSync(join(client, 'apps/desktop/desktop_native/napi/index.d.ts'), join(types, 'index.d.ts'))
   const output = join(tools, 'build/aot')
-  const cli = join(modules, '.bin/angular-nona-inspect')
+  const cli = join(modules, '.bin/angular-nona')
   const plan = resolve('ci/unchanged/desktop-styles.json')
   const flags = resolve('ci/unchanged/desktop-preload.json')
   // OSS production build. Use the same public constant that DefinePlugin
@@ -110,12 +110,40 @@ if (stage === 'prepare') {
   assert.match(read(webpack), /BIT_ENVIRONMENT: JSON\.stringify\(NODE_ENV\)/)
   assert.deepEqual(json(flags).defines, {BIT_ENVIRONMENT:'production'})
   const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config,
-    '--style-plan', plan, '--preload-plan', flags],
-    {cwd: tools, stdio: 'inherit', env: {...process.env, NODE_OPTIONS: '--max-old-space-size=11000'}})
+    '--style-plan', plan, '--preload-plan', flags, '--elf', '--source-locations'],
+    {cwd: tools, stdio: ['ignore','inherit','pipe'], encoding:'utf8', maxBuffer:8 * 1024 * 1024,
+      env: {...process.env, NODE_OPTIONS: '--max-old-space-size=11000'}})
   assert.deepEqual(fingerprint(), input)
   if (result.error) throw result.error
-  assert.equal(result.status, 0, 'Desktop inspection exit ' + (result.signal ?? result.status))
+  process.stderr.write(result.stderr)
+  // This is a negative link test. A compiler crash, generic error, skipped
+  // entry point or unexpected executable must all fail the workflow.
+  assert.equal(result.status, 2, 'Expected host requirements exit, got ' + (result.signal ?? result.status))
+  assert.match(result.stderr, /Unsupported host requirements\. See requirements\.json/)
+  assert.match(result.stderr, /apps\/desktop\/src\/app\/main\.ts:20:1 document\.addEventListener\("dragover"\)/)
+  for (const file of ['platform','application','application.js','native.json']) {
+    assert.ok(!existsSync(join(tools,'build',file)),file)
+  }
   const graph = json(join(tools, 'build/inspection.json'))
+  const missing = json(join(tools, 'build/requirements.json'))
+  assert.equal(graph.nativeLink,'blocked')
+  assert.equal(graph.elfBuild,'not attempted')
+  assert.equal(missing.entry,entry)
+  assert.equal(missing.elfRequested,true)
+  assert.deepEqual(missing.input, graph.input)
+  assert.deepEqual(missing.globals.map(({source,...site}) => site),graph.globals.filter(s => !s.adapter))
+  assert.deepEqual(missing.globals.filter(s => s.module === 'apps/desktop/src/app/main.js')
+    .map(s => [s.event,s.source]), [
+      ['dragover',{file:entry,line:20,column:1}],
+      ['drop',{file:entry,line:21,column:1}],
+    ])
+  assert.ok(missing.globals.some(s => s.key === 'ipc.platform.reloadProcess' &&
+    s.source?.file === 'apps/desktop/src/app/app.component.ts' && s.source.line === 234))
+  assert.ok(missing.imports.some(edge => edge.kind === 'node' && edge.specifier === 'crypto'))
+  assert.ok(missing.imports.some(edge => edge.kind === 'binary' && edge.specifier.endsWith('.wasm')))
+  const supported = new Set(['@angular/platform-browser','@angular/platform-browser/animations','zone.js'])
+  assert.deepEqual(missing.imports,graph.externalImports.filter(edge => !edge.binding &&
+    edge.kind !== 'stylesheet' && !supported.has(edge.specifier)))
   assert.equal(graph.entry, entry)
   assert.equal(graph.config, config)
   assert.equal(graph.ngcExit, 0)
@@ -286,7 +314,9 @@ if (stage === 'prepare') {
     scrollSites:graph.scrollSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
-    nativeLink: 'not tested', runtime: 'not tested'}
+    sourceMaps:true, nativeLink: graph.nativeLink, elfBuild:graph.elfBuild, cliExit:result.status,
+    unresolvedImports:missing.imports.length, unresolvedGlobals:missing.globals.length,
+    mappedGlobals:missing.globals.filter(s => s.source).length, elf:null, runtime: 'not tested'}
   save('receipt.json', report)
   const keys = new Map()
   for (const ref of graph.globals) keys.set(ref.key, (keys.get(ref.key) ?? 0) + 1)

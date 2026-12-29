@@ -42,7 +42,25 @@ On Linux x86-64, `--elf` downloads the pinned Nona 0.38.0 compiler, verifies
 its SHA-256 and produces the executable. Omitting the flag stops after linking
 `application.js` for Nona. The CLI writes the inspection report and a separate
 `native.json` with inputs, linked modules, skipped scripts and hashes. Neither
-report certifies execution. See the [reproducible TodoMVC check](ci/unchanged/README.md#todomvc).
+report certifies execution. In `inspection.json`, `nativeLink` describes the
+JavaScript link and `elfBuild` tracks the subsequent Nona compilation. A failure
+of the latter leaves the successful JS link visible. See the
+[reproducible TodoMVC check](ci/unchanged/README.md#todomvc).
+
+If the host check after AOT finds unresolved imports or global operations,
+`angular-nona` exits with code 2. It prints up to 20 diagnostics, prioritizing
+the entry module. `requirements.json` lists every site rejected by this
+check, including those in transitive modules. The build stops before creating
+the native bridge, bundle or executable. Other build failures still exit
+with a separate error. A clean host check alone cannot establish runtime support.
+
+Add `--source-locations` to request external source maps from ngc in the
+toolchain output. For unresolved globals the report retains the AOT position
+and adds a one-based source position only for an exact mapping inside the
+workspace. Unmapped sites use the emitted location. Imports identify their
+module and specifier. Source maps change the debug output of ngc, including
+the sourceMappingURL comment. Leave the flag off for byte comparisons with
+an ordinary build that disables maps.
 
 The native linker resolves the normal platform-browser import to a small
 adapter for standalone bootstrap, one-root NgModule bootstrap, title and

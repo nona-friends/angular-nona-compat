@@ -2,12 +2,16 @@ name: Unchanged Angular Desktop AOT
 on:
   push:
     branches: ['**']
-    paths: ['ci/unchanged/**', '.github/workflows/desktop-aot.yml', 'inspect-cli.mjs', 'workspace/**', 'aot-graph.mjs', 'package.json', 'src/**', 'workspace-cli.mjs', 'ci/build-elf.sh', 'matrix/21/**', 'tsconfig.base.json']
+    paths: ['ci/unchanged/**', 'ci/desktop-receipts*.mjs', '.github/workflows/desktop-aot.yml', 'inspect-cli.mjs', 'workspace/**', 'aot-graph.mjs', 'package.json', 'src/**', 'workspace-cli.mjs', 'ci/build-elf.sh', 'matrix/21/**', 'tsconfig.base.json']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  desktop:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [controls, platform, layout]
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -17,7 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.2
-      - run: node --test --test-concurrency=1 ci/unchanged/lock.test.mjs
+      - run: node --test --test-concurrency=1 ci/unchanged/lock.test.mjs ci/desktop-receipts.test.mjs
+        if: matrix.suite == 'controls'
       - uses: actions/checkout@v4
         with:
           repository: bitwarden/clients
@@ -32,18 +37,24 @@ jobs:
         working-directory: out/desktop-tools
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check the installed inspector on an independent standalone workspace
+        if: matrix.suite == 'controls'
         run: node ci/unchanged/inspect.test.mjs
       - name: Check binding and call syntax for host timers
+        if: matrix.suite == 'controls'
         run: node ci/unchanged/timers.test.mjs
       - name: Check reviewed preload fields and unsupported IPC
+        if: matrix.suite == 'controls'
         run: node ci/unchanged/preload.test.mjs
       - name: Exercise CSS imports and the installed native linker on an independent workspace
+        if: matrix.suite == 'controls'
         run: node ci/unchanged/styles.test.mjs
       - name: Exercise NgModule and zone.js against the versions in the Desktop lock
+        if: matrix.suite == 'controls'
         run: node ci/unchanged/zone.test.mjs
-      - name: Inspect original Desktop with the installed CLI and check source integrity
+      - name: Compile original Desktop and verify the expected native link refusal and source integrity
         run: node ci/unchanged/desktop.mjs compile
       - name: Run input type guards and the original search helper in an isolated GTK X11 window
+        if: matrix.suite == 'controls'
         shell: bash
         run: |
           set -euo pipefail
@@ -59,6 +70,7 @@ jobs:
           test "$(grep -c '^PASS guards destroy' receipts/events.log)" = 1
           sha256sum -c receipts/SHA256SUMS
       - name: Verify Angular opacity transitions in an independent Angular ELF on GTK X11
+        if: matrix.suite == 'controls'
         shell: bash
         run: |
           set -euo pipefail
@@ -74,6 +86,7 @@ jobs:
           test "$(grep -c '^PASS animations destroy' receipts/events.log)" = 1
           sha256sum -c receipts/SHA256SUMS
       - name: Verify static built-ins in an independent Angular ELF on GTK X11
+        if: matrix.suite == 'platform'
         shell: bash
         run: |
           set -euo pipefail
@@ -89,6 +102,7 @@ jobs:
           test "$(grep -c '^PASS builtins destroy' receipts/events.log)" = 1
           sha256sum -c receipts/SHA256SUMS
       - name: Run the original settings lookup helper in an isolated Angular view
+        if: matrix.suite == 'layout'
         shell: bash
         run: |
           set -euo pipefail
@@ -101,6 +115,7 @@ jobs:
             -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh lookup 2>&1 | tee receipts/gtk.log
           sha256sum -c receipts/SHA256SUMS
       - name: Resize a GTK window using the original responsive helper and CSS
+        if: matrix.suite == 'layout'
         shell: bash
         run: |
           set -euo pipefail
@@ -116,6 +131,7 @@ jobs:
           test "$(grep -Fxc 'PASS responsive destroyed' receipts/events.log)" = 1
           sha256sum -c receipts/SHA256SUMS
       - name: Check the original startup settings helpers on the Linux GTK target
+        if: matrix.suite == 'platform'
         shell: bash
         run: |
           set -euo pipefail
@@ -130,6 +146,7 @@ jobs:
           test "$(grep -Fxc 'PASS target destroyed' receipts/events.log)" = 1
           sha256sum -c receipts/SHA256SUMS
       - name: Measure GTK rows with the original Desktop item sizing directive
+        if: matrix.suite == 'layout'
         shell: bash
         run: |
           set -euo pipefail
@@ -146,10 +163,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: desktop-aot-receipt
+          name: desktop-check-${{ matrix.suite }}
+          overwrite: true
           path: |
             out/desktop-tools/receipt.json
             out/desktop-tools/build/inspection.json
+            out/desktop-tools/build/requirements.json
             out/desktop-tools/build/styles.json
             out/desktop-tools/guards-native/guards-proof.json
             out/desktop-tools/guards-native/receipts/
@@ -165,4 +184,32 @@ jobs:
             out/desktop-tools/target-native/receipts/
             out/desktop-tools/query-native/query-proof.json
             out/desktop-tools/query-native/receipts/
+          if-no-files-found: error
+
+  desktop:
+    runs-on: ubuntu-24.04
+    needs: check
+    if: always()
+    timeout-minutes: 10
+    steps:
+      - name: Require all groups to pass before combining their receipts
+        env:
+          RESULT: ${{ needs.check.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-check-*
+          path: out/checks
+      - run: node ci/desktop-receipts.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-aot-receipt
+          overwrite: true
+          path: out/combined
           if-no-files-found: error

@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {basename, join, resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {test} from 'node:test'
+import {withLocations} from '../../workspace/requirements.mjs'
 import {builtinBinding, checkLoaders, emittedOptions, globalUses, platformImport, projectBuiltin,
   declarationCount} from '../../aot-graph.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const require = createRequire(join(tools, 'package.json'))
 const cli = process.argv[3] ? resolve(process.argv[3]) : join(tools, 'node_modules/angular-nona-compat/inspect-cli.mjs')
+const native = resolve(cli,'../workspace-cli.mjs')
 
 test('project aliases and platform imports', () => {
   const source = resolve('workspace')
@@ -99,7 +101,36 @@ test('report free references only, including computed and optional access', () =
   assert.ok(sites.every(s => s.module === 'app.js' && s.line === 3))
 })
 
-test('ordinary standalone application, preserved inputs and output, no application execution', () => {
+test('map only exact columns inside the staged application', () => {
+  const dir = mkdtempSync(join(tools, 'locations-'))
+  try {
+    const source = join(dir,'source')
+    const aot = join(dir,'aot')
+    mkdirSync(source)
+    mkdirSync(aot)
+    writeFileSync(join(source,'main.ts'),'window.print()')
+    writeFileSync(join(dir,'external.ts'),'window.print()')
+    for (const [module,file] of [['main.js','../source/main.ts'],['other.js','../external.ts']]) {
+      writeFileSync(join(aot,module+'.map'),JSON.stringify({
+        version:3, sources:[file], names:[], mappings:'AAAA',
+      }))
+    }
+    const site = {module:'main.js',line:1,column:1,key:'window.print'}
+    const unmapped = [{...site,column:2},{...site,line:2},{...site,module:'other.js'},{...site,module:'absent.js'}]
+    assert.deepEqual(withLocations([site,...unmapped],{aot,source}),
+      [{...site,source:{file:'main.ts',line:1,column:1}},...unmapped])
+  } finally {
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+// Importing Electron brings in ambient Node declarations even with types: [].
+// Keep the standalone aliases and the Electron runtime refusal in independent
+// workspaces so each application is valid input to Angular's type checker.
+test('standalone project aliases, preserved inputs and output, no application execution', () => inspectStandalone(false))
+test('standalone Electron import, exact native diagnostics and preserved inputs', () => inspectStandalone(true))
+
+function inspectStandalone(electron) {
   const dir = mkdtempSync(join(tools, 'inspect-test-'))
   const client = join(dir, 'client')
   const data = {
@@ -121,16 +152,18 @@ test('ordinary standalone application, preserved inputs and output, no applicati
       'import {bootstrapApplication} from "@angular/platform-browser";',
       'import {title} from "@shared/value";',
       'import {suffix} from "shared/suffix";',
-      'import {title as mapped} from "path";',
-      'import {local} from "events";',
+      electron ? 'import {title as mapped} from "./value";' : 'import {title as mapped} from "path";',
+      electron ? 'import {local} from "./events";' : 'import {local} from "events";',
       '@Component({standalone:true, imports:[UpperCasePipe], selector:"app-root", templateUrl:"./page.html",styleUrl:"./page.css"})',
       'class App { title = title + suffix + mapped + local; }',
       'if (typeof document === "undefined") throw new Error("Do not run this application");',
+      'document.addEventListener("drop", event => event.preventDefault());',
       'void bootstrapApplication(App);',
     ].join('\n'),
     'src/page.html': '<main>{{ title | uppercase }}</main>',
     'src/page.css': 'main { padding: 12px; }',
-    'src/value.ts': 'export const title = "Пример";',
+    'src/value.ts': ['export const title = "Пример";', electron ? 'import "electron";' : '',
+      ...Array(22).fill('  window.print();')].join('\r\n'),
     'src/shared/suffix.ts': 'export const suffix = "!";',
     'src/events.ts': 'export const local = "local";',
   }
@@ -156,6 +189,7 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     assert.equal(graph.entry, 'src/main.ts')
     assert.equal(graph.applicationModules, 4)
     assert.ok(!graph.externalImports.some(dep => ['path','events'].includes(dep.specifier)))
+    assert.equal(graph.externalImports.some(dep => dep.specifier === 'electron'),electron)
     assert.ok(graph.partialLibraries.some(lib =>
       lib.module.startsWith('node_modules/@angular/common/') && lib.declarations > 0))
     assert.ok(graph.globals.some(r => r.key === 'document'))
@@ -165,16 +199,41 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     assert.match(run('result').stderr, /new output folder/)
     assert.equal(read('inspection.json'), receipt)
     assert.deepEqual(snapshot(), before)
-    writeFileSync(join(client, 'src/value.ts'), data['src/value.ts'] +
+    const link = label => spawnSync(process.execPath, [native,client,output(label),'--source-locations'],
+      {cwd:tools, encoding:'utf8', timeout:60000})
+    const attempt = link('blocked')
+    assert.ifError(attempt.error)
+    assert.equal(attempt.status, 2, attempt.stderr)
+    assert.match(attempt.stderr, /src\/main\.ts:11:1 document\.addEventListener\("drop"\)/)
+    assert.equal(attempt.stderr.match(/window\.print/g)?.length, electron ? 17 : 18)
+    const blocked = join(tools, output('blocked'))
+    const problem = JSON.parse(readFileSync(join(blocked,'requirements.json'), 'utf8'))
+    assert.equal(problem.entry,'src/main.ts')
+    assert.equal(problem.elfRequested,false)
+    assert.deepEqual(problem.imports.map(dep => dep.specifier),electron ? ['electron'] : [])
+    assert.equal(problem.globals.length, 24)
+    assert.equal(problem.globals.filter(s => s.key === 'window.print').length, 22)
+    assert.deepEqual(problem.globals.at(-1).source,{file:'src/value.ts', line:24, column:3})
+    assert.deepEqual(problem.globals.find(s => s.event === 'drop').source,
+      {file:'src/main.ts', line:11, column:1})
+    assert.equal(JSON.parse(readFileSync(join(blocked,'inspection.json'),'utf8')).nativeLink, 'blocked')
+    assert.ok(!JSON.stringify(problem).includes(tools))
+    for (const file of ['source','application','application.js','native.json','platform']) {
+      assert.ok(!existsSync(join(blocked,file)),file)
+    }
+    assert.deepEqual(snapshot(), before)
+    writeFileSync(join(client, 'src/events.ts'), data['src/events.ts'] +
       '\nexport type {TreeNode} from "angular-nona-compat/src/tree";')
-    assert.match(run('erased').stderr, /src\/value\.ts:2: unexpected native import/)
-    writeFileSync(join(client, 'src/value.ts'), data['src/value.ts'])
+    assert.match(run('erased').stderr, /src\/events\.ts:2: unexpected native import/)
+    writeFileSync(join(client, 'src/events.ts'), data['src/events.ts'])
     writeFileSync(join(client, 'package.json'), JSON.stringify({dependencies: {'angular-nona-compat': '*'}}))
     assert.match(run('leaked').stderr, /external toolchain/)
+    assert.equal(link('invalid').status, 1)
+    assert.ok(!existsSync(join(tools, output('invalid'), 'requirements.json')))
   } finally {
-    for (const label of ['result', 'leaked', 'erased']) {
+    for (const label of ['result', 'leaked', 'erased','blocked','invalid']) {
       rmSync(join(tools, output(label)), {recursive: true, force: true})
     }
     rmSync(dir, {recursive: true, force: true})
   }
-})
+}

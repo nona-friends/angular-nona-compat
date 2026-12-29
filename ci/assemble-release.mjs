@@ -33,7 +33,7 @@ async function angularTarball() {
     'package.json', 'README.md', 'SPEC.md', 'SYSTEM-REQUIREMENTS.md',
     'consumer-cli.mjs', 'inspect-cli.mjs', 'aot-graph.mjs', 'tsconfig.base.json', 'ci/build-elf.sh',
     'workspace-cli.mjs', 'workspace/compile.mjs', 'workspace/native.mjs', 'workspace/styles.mjs',
-    'workspace/preload.mjs', 'workspace/lookup.ts',
+    'workspace/preload.mjs', 'workspace/lookup.ts', 'workspace/requirements.mjs',
     'workspace/module-legacy.ts', 'workspace/module-current.ts',
     'workspace/animations.ts', 'workspace/opacity-player.ts',
     'workspace/media-query.mjs',
