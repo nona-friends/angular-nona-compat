@@ -4,6 +4,7 @@ import {copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {inspectGraph} from '../aot-graph.mjs'
+import {NativeRequirementsError, withLocations} from './requirements.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -84,14 +85,11 @@ export async function buildNative({graphInput, report, options, values, output, 
   const treeSites = report.globals.filter(site => ['lookup','children','typeGuard'].includes(site.adapter))
   const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
-    const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier +
-      (dep.syntax ? ' (' + dep.syntax + ')' : '')),
-      ...unresolved.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key +
-        (site.event === undefined ? '' : '(' + JSON.stringify(site.event) + ')') +
-        (site.reason ? ' (' + site.reason + ')' : ''))]
-    const first = diagnostics.filter(line => line.startsWith(graphInput.emitted + ':'))
-    const rest = diagnostics.filter(line => !line.startsWith(graphInput.emitted + ':'))
-    throw Error('Unsupported host requirements. See inspection.json\n' + [...first,...rest].slice(0, 20).join('\n'))
+    throw new NativeRequirementsError({
+      entry:report.entry, input:report.input, elfRequested:!!values.elf,
+      imports:blocked,
+      globals:values['source-locations'] ? withLocations(unresolved,graphInput) : unresolved,
+    },graphInput.emitted)
   }
   const skipped = new Set(values['skip-script'] ?? [])
   const scripts = (options.scripts ?? []).map(inputName)
@@ -118,6 +116,7 @@ export async function buildNative({graphInput, report, options, values, output, 
       throw Error('Native BrowserAnimationsModule requires matching Angular 21.2.20 and locked @angular/animations')
     }
   }
+  report.nativeLink = 'linking'
   const platform = buildBridge(output, ngc, major, styles, zone, animations)
   platform.entryCode = prepared.linked
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
@@ -145,6 +144,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const js = 'const nativeHost=process.getBuiltinModule("nona:gui");\nconst nativeOptions=' +
     JSON.stringify(window) + ';\n' + preamble + code
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
+  report.nativeLink = 'linked'
   const result = {project: report.project, versions, input: report.input,
     entry: report.entry, window, application, dependencies, builtins, timerCalls: report.timerCalls, viewportSites,
     preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites,
@@ -152,6 +152,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')
   if (values.elf) {
+    report.elfBuild = 'building'
     const target = join(output, 'out', major)
     mkdirSync(target, {recursive: true})
     copyFileSync(join(output, 'application.js'), join(target, 'probe.js'))
@@ -159,6 +160,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     const binary = join(output, 'application')
     copyFileSync(join(target, 'probe'), binary)
     result.elf = {target: 'linux-x64', sha256: sha(readFileSync(binary))}
+    report.elfBuild = 'built'
     console.log('Linux x64 ELF:', binary, result.elf.sha256)
   }
   return result

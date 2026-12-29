@@ -41,7 +41,7 @@ jobs:
         run: node ci/unchanged/styles.test.mjs
       - name: Exercise NgModule and zone.js against the versions in the Desktop lock
         run: node ci/unchanged/zone.test.mjs
-      - name: Inspect original Desktop with the installed CLI and check source integrity
+      - name: Compile original Desktop and verify the expected native link refusal and source integrity
         run: node ci/unchanged/desktop.mjs compile
       - name: Run input type guards and the original search helper in an isolated GTK X11 window
         shell: bash
@@ -150,6 +150,7 @@ jobs:
           path: |
             out/desktop-tools/receipt.json
             out/desktop-tools/build/inspection.json
+            out/desktop-tools/build/requirements.json
             out/desktop-tools/build/styles.json
             out/desktop-tools/guards-native/guards-proof.json
             out/desktop-tools/guards-native/receipts/
