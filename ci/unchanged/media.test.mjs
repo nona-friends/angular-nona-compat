@@ -49,13 +49,22 @@ test('original Angular breakpoint and root font helpers with native media condit
     'src/main.ts': [
       'import {Component, signal} from "@angular/core";',
       'import {bootstrapApplication} from "@angular/platform-browser";',
-      'import {fromEvent} from "rxjs";',
+      'import {takeUntilDestroyed, toSignal} from "@angular/core/rxjs-interop";',
+      'import {fromEvent, map, startWith} from "rxjs";',
       'import {isAtOrLargerThanBreakpoint, isAtOrLargerThanBreakpointSignal} from "./responsive-utils";',
       'import {getRootFontSizePx, remToPx} from "./root-font-size";',
       'const initial = getRootFontSizePx();',
       '@Component({selector:"app-root",standalone:true,templateUrl:"./page.html",styleUrl:"./page.css"})',
       'class Page {',
       '  wide = isAtOrLargerThanBreakpointSignal("md");',
+      '  small = toSignal(fromEvent(window,"resize").pipe(',
+      '    map(() => window.innerWidth), startWith(window.innerWidth), map(width => width < 681)',
+      '  ),{requireSync:true});',
+      '  active = signal(false);',
+      '  focused = fromEvent(window,"focus").pipe(takeUntilDestroyed()).subscribe(()=>this.active.set(true));',
+      '  blurred = fromEvent(window,"blur").pipe(takeUntilDestroyed()).subscribe(()=>this.active.set(false));',
+      '  keys = fromEvent<KeyboardEvent>(document,"keyup");',
+      '  last = toSignal(this.keys.pipe(map(e=>e.key)),{initialValue:"none"});',
       '  initialSize = initial;',
       '  measure() { return remToPx(1.5, getRootFontSizePx()); }',
       '  read() { return isAtOrLargerThanBreakpoint("md"); }',
@@ -71,6 +80,9 @@ test('original Angular breakpoint and root font helpers with native media condit
     ].join('\n'),
     'src/page.html': [
       '<button>Retained</button>',
+      '<p>{{small() ? "Small" : "Large"}}</p>',
+      '<p>{{active() ? "Active" : "Inactive"}}</p>',
+      '<p>Key {{last()}}</p>',
       '<p>{{wide() ? "Wide" : "Compact"}} {{changes()}}</p>',
       '<p class="marker">Marker</p>',
       '<p>Size {{ initialSize }} / {{ measure() }}</p>',
@@ -135,6 +147,12 @@ test('original Angular breakpoint and root font helpers with native media condit
     for (const [file,digest] of Object.entries(aot)) assert.equal(sha(join(output,'aot',file)),digest,file)
     const proof = JSON.parse(readFileSync(join(output,'native.json'),'utf8'))
     assert.equal(proof.input.count,Object.keys(fixture).length+2)
+    const rxjs = proof.eventSites.filter(site=>site.rxjs)
+    assert.deepEqual(rxjs.map(s=>[s.module,s.key,s.event]),[
+      ['src/main.js','window','resize'],['src/main.js','window','focus'],
+      ['src/main.js','window','blur'],['src/main.js','document','keyup'],
+    ])
+    assert.ok(proof.dependencies.some(d=>d.startsWith('node_modules/rxjs/')))
     assert.ok(proof.application.includes('src/root-font-size.js'))
     const fontSites = proof.styleSites.filter(s=>s.module==='src/root-font-size.js')
     assert.deepEqual(fontSites.map(s=>s.key),['document','getComputedStyle','document.documentElement'])
@@ -157,7 +175,7 @@ test('original Angular breakpoint and root font helpers with native media condit
     }
     assert.deepEqual(snapshot(),before)
     const evidence = {file,blob,fontFile,fontBlob,fontSites,angular:proof.versions['@angular/core'],js:proof.jsSha256,
-      elf:proof.elf,memoryExits:exits,sites,aot,unchangedEntries:before.length}
+      elf:proof.elf,memoryExits:exits,rxjs,sites,aot,unchangedEntries:before.length}
     if (elf) assert.match(proof.elf.sha256,/^[a-f0-9]{64}$/)
     if (elf || keep) {
       writeFileSync(join(output,'media-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})

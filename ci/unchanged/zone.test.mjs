@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {basename, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -52,6 +52,8 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       'import "zone.js";',
       'import {ApplicationRef, Component, HostListener, inject, NgModule, NgZone, Renderer2} from "@angular/core";',
       'import {BrowserModule} from "@angular/platform-browser";',
+      'import {fromEvent as listen} from "rxjs";',
+      'import {takeUntilDestroyed} from "@angular/core/rxjs-interop";',
       '@Component({standalone:false, selector:"app-root", templateUrl:"./page.html"})',
       'class Page { count = 0; active = NgZone.isInAngularZone();',
       '  private timer = window.setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
@@ -59,6 +61,7 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '  presses = 0; releases = 0; local = 0; global = 0; escapes = 0;',
       '  point = "";',
       '  mediaZones: boolean[] = [];',
+      '  resizeZones: boolean[] = [];',
       '  scene = "";',
       '  textPress(e: MouseEvent){',
       '    this.scene = [e.button,e.buttons,e.clientX,e.clientY,(e.target as Node).nodeType,e.target===e.currentTarget].join(",");',
@@ -77,6 +80,10 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '    if ((globalThis as any).failClose) inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") });',
       '    const aborted = new AbortController();',
       '    const zone = inject(NgZone);',
+      '    const sizes = listen(window,"resize").pipe(takeUntilDestroyed());',
+      '    const recordResize = () => this.resizeZones.push(NgZone.isInAngularZone());',
+      '    sizes.subscribe(recordResize);',
+      '    zone.runOutsideAngular(() => sizes.subscribe(recordResize));',
       '    const inside = window.matchMedia("(min-width: 768px)");',
       '    const outside = window.matchMedia("(min-width: 768px)");',
       '    const record = () => this.mediaZones.push(NgZone.isInAngularZone());',
@@ -147,8 +154,12 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     }
     const plan = join(fixture,'preload.json')
     writeFileSync(plan, JSON.stringify(planFor(files)))
+    const snapshot = () => readdirSync(client,{recursive:true,withFileTypes:true}).map(item =>
+      [item.parentPath,item.name,item.isDirectory() ? null : readFileSync(join(item.parentPath,item.name),'utf8')]).sort()
+    const before = snapshot()
     const build = spawnSync(process.execPath, [cli, client, basename(output), '--preload-plan', plan, ...elf ? ['--elf'] : []],
       {cwd: tools, encoding:'utf8', timeout:elf ? 1000000 : 60000})
+    assert.deepEqual(snapshot(),before)
     assert.equal(build.status, 0, build.stderr.slice(-1600))
     const proof = JSON.parse(readFileSync(join(output,'native.json'), 'utf8'))
     const graph = JSON.parse(readFileSync(join(output,'inspection.json'), 'utf8'))
@@ -162,9 +173,11 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     assert.ok(proof.dependencies.every(name => !name.includes('node_modules/electron/')))
     assert.equal(proof.viewportSites.length, 12)
     assert.deepEqual(proof.eventSites.map(site => site.event),[
+      'resize',
       'mousedown','mousedown','mousedown','mousedown','mouseup','mouseup','mouseup','keyup',
     ])
     assert.ok(proof.viewportSites.every(site => site.adapter === 'viewport'))
+    assert.equal(proof.eventSites[0].rxjs,true)
     assert.equal(proof.timerCalls.length, 10)
     assert.equal(graph.globals.filter(site => site.adapter === 'timer').length, 9)
     assert.match(readFileSync(join(output,'aot/src/main.js'), 'utf8'), /window\.setTimeout/)

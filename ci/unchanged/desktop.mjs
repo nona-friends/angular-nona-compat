@@ -200,6 +200,14 @@ if (stage === 'prepare') {
     site.key === 'document.addEventListener')
   assert.deepEqual(unsupportedDrops.map(site => site.event),['dragover','drop'])
   const eventSites = graph.globals.filter(site => site.adapter === 'event')
+  const rxjs = eventSites.filter(site => site.rxjs)
+  assert.deepEqual(rxjs.map(site=>[site.module,site.key,site.event]),[
+    ['apps/desktop/src/app/accounts/settings-dialog.component.js','window','focus'],
+    ['libs/vault/src/cipher-view/item-details/item-details-v2.component.js','window','resize'],
+  ])
+  assert.deepEqual(graph.globals.filter(site => site.module === 'libs/components/src/utils/scroll-direction.js' &&
+    !site.adapter && ['window','document'].includes(site.key)).map(site=>site.key),
+    ['document','window','window','document'])
   const hostValueSites = graph.globals.filter(site => site.adapter === 'hostValue')
   const navigatorSites = graph.globals.filter(site => site.adapter === 'navigator')
   const serviceModule = 'libs/angular/src/services/jslib-services.module.js'
@@ -285,7 +293,10 @@ if (stage === 'prepare') {
     ...hostValueSites,...navigatorSites].map(site => site.module))) {
     const before = read(join(output,name))
     const linked = hostReferences(babel,before,name,
-      {timers:'./timers.js',viewport:'./viewport.js',launch:'./launch.js'},graph.preload)
+      {timers:'./timers.js',viewport:'./viewport.js',launch:'./launch.js'},graph.preload,false,
+      rxjs.some(site=>site.module===name))
+    assert.deepEqual(linked.globals.filter(site=>site.rxjs).map(site=>site.event),
+      rxjs.filter(site=>site.module===name).map(site=>site.event))
     const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
     assert.deepEqual(remaining.globals.map(site => site.key),
       linked.globals.filter(site => !site.adapter).map(site => site.key))

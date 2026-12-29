@@ -84,8 +84,7 @@ if sys.argv[3] == "host-values":
     key("alt+F4")
     sys.exit(0)
 
-if sys.argv[3] == "guards":
-    find(a.ROLE_LABEL, "Ready")
+def check_activation():
     find(a.ROLE_LABEL, "Active")
     # Keep the Angular window mapped so AT-SPI can observe both transitions.
     with subprocess.Popen(["xmessage", "-title", "Focus peer", "Switch windows"]) as peer:
@@ -100,6 +99,11 @@ if sys.argv[3] == "guards":
         finally:
             peer.terminate()
     print("PASS GTK window activation and deactivation", flush=True)
+
+
+if sys.argv[3] == "guards":
+    find(a.ROLE_LABEL, "Ready")
+    check_activation()
     entry = find(a.ROLE_TEXT)
     click(entry)
     for query, expected in (("gen", "Generator / Key generator / Tools"), ("zzz", "No matches")):
@@ -203,8 +207,15 @@ if sys.argv[3] in ("target", "target-packaged"):
 
 
 if sys.argv[3] == "media":
+    check_activation()
+    find(a.ROLE_LABEL, "Key none")
+    click(find(a.ROLE_PUSH_BUTTON, "Retained"))
+    key("Escape")
+    find(a.ROLE_LABEL, "Key Escape")
+    print("PASS GTK RxJS document keyup", flush=True)
+
     def responsive(nodes):
-        if not label(nodes, measure):
+        if not label(nodes, measure) or not label(nodes, size):
             return None
         if not label(nodes, expected) or not label(nodes, active) or label(nodes, inactive):
             return None
@@ -212,14 +223,16 @@ if sys.argv[3] == "media":
                      and n.name == "Retained"), None)
 
     for width, expected, wide in [(None, "Compact 0", False), (880, "Wide 1", True),
-                                  (670, "Compact 2", False), (810, "Wide 3", True)]:
+                                  (670, "Compact 2", False), (730, "Compact 2", False),
+                                  (810, "Wide 3", True)]:
+        size = "Small" if width is None or width < 681 else "Large"
         active, inactive = ("Wide rules", "Narrow rules") if wide else ("Narrow rules", "Wide rules")
         if width is not None:
             subprocess.run(["xdotool", "windowsize", "--sync", wid, str(width), "610"],
                            check=True, timeout=5)
         measure = "Size 14 / 27" if wide else "Size 14 / 21"
-        until((active, expected, measure), responsive)
-        print("PASS GTK", expected, active, measure, flush=True)
+        until((active, expected, measure, size), responsive)
+        print("PASS GTK", expected, active, measure, size, flush=True)
     key("alt+F4")
     sys.exit(0)
 

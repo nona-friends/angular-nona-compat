@@ -181,6 +181,20 @@ Direct function listeners support removal, `once` and cancellation by
 The linker requires literal names for direct event subscriptions. See
 `viewportSites` in native.json for the linked resize and dimension references.
 
+For RxJS, import `fromEvent` by name from `rxjs` (renaming the import is
+fine). The external linker recognizes calls such as
+`fromEvent(window, 'resize')` and `fromEvent(document, 'keyup')`. It checks
+the resolved package and local binding, then binds only the first argument
+to the renderer's event target. RxJS owns subscription and cleanup.
+Angular's `toSignal` and `takeUntilDestroyed` work with the same stream.
+See `eventSites` entries with `rxjs: true` in `native.json`.
+
+Use exactly two arguments and a literal event name. Window and document
+support `mousedown`, `mouseup`, `keydown` and `keyup`. Window also supports
+`resize`, `focus`, `blur` and `scroll`. A scroll stream requests a scrollable
+surface at link time. Dynamic names, options, capture, result selectors
+and pointer events on these global targets remain unresolved.
+
 CSS `@media` rules and direct `window.matchMedia(query)` calls share the
 same content dimensions. Supported conditions include width and height in
 pixels, their min/max variants, orientation, screen, all and print (inactive).
