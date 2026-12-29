@@ -61,7 +61,22 @@ two document listeners. They still block native linking. A separate
 synthetic application exercises a different exposure and build flag,
 including execution without Electron, a preload or a global bridge.
 
-The Desktop job uploads four JSON files for the original application.
+The hosted workflow splits the GTK builds across three runners. Each runner
+checks out the same revision, installs its own packed toolchain and compiles
+the original Desktop entry. The lookup and input checks read helpers from
+that local AOT output. No client sources or compiled modules move between
+runners. The compiler and linker diagnostics for Desktop remain separate
+from the GTK tests on independent applications.
+
+Each group uploads its own `desktop-check-*` diagnostics, including partial
+results on failure when available. The final `desktop` job requires all
+groups to pass. It compares the upstream revision, input tree, package
+integrity and AOT output hashes, then checks the per-scenario ELF digests,
+exit codes and logs before publishing `desktop-aot-receipt`. Run
+`node --test --test-concurrency=1 ci/desktop-receipts.test.mjs` to check
+the workflow assignments and rejection of mismatched receipts locally.
+
+The combined artifact includes four JSON files for the original application.
 receipt.json records the input and output fingerprints, package integrity,
 compiler versions, separate AOT and CLI exit codes and native link status.
 build/requirements.json lists the blocking imports and globals, with exact
