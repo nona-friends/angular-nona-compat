@@ -10,6 +10,61 @@ const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const babel = createRequire(join(tools,'package.json'))('@babel/core')
 const link = source => hostReferences(babel, source, 'src/main.js', {timers:'./timers.js',viewport:'./viewport.js'})
 
+test('Angular value providers retain their tokens, wrapper calls and host identity', () => {
+  const source = [
+    "import { WINDOW as target, DOC } from './tokens.js'",
+    "import { InjectionToken as Token } from '@angular/core'",
+    'const local = new Token("local")',
+    'const bindings = [wrap({provide:target,useValue:window}),',
+    '{useValue:document,provide:DOC},{provide:local,useValue:window}]',
+  ].join('\n')
+  const {globals,code}=link(source)
+  assert.deepEqual(globals.map(s=>[s.key,s.adapter]),[
+    ['window','hostValue'],['document','hostValue'],['window','hostValue']])
+  const out=link(code)
+  assert.deepEqual(out.globals,[])
+  assert.match(code,/wrap\(\{provide:target,useValue:\w+\.window\}\)/)
+  assert.match(code,/useValue:\w+\.document,provide:DOC/)
+  for (const sample of [
+    '{useValue:window}', '{provide:T,useValue:window,multi:true}',
+    '{provide:T,useValue:window,...overrides}', '{provide:T,["useValue"]:window}',
+    '{provide:T,useValue:window.document}', '{provide:T,useValue:document.body}',
+    '{provide:T,useValue:window,useValue:document}', '{provide:T,useFactory:()=>window}',
+    '{provide:getToken(),useValue:window}', '{provide:unknown,useValue:window}',
+    '{provide:T,useValue:globalThis.document}', '{provide:T,useValue:navigator}',
+  ]) {
+    const result = link("import {T} from './tokens.js'; register("+sample+")")
+    assert.ok(result.globals.length && result.globals.every(s=>!s.adapter),sample)
+  }
+  assert.deepEqual(link("import {T} from './tokens.js'; function p(window){return {provide:T,useValue:window}}").globals,[])
+})
+
+test('only direct native identity reads and string indexOf bind', () => {
+  const source = 'const a=navigator.language, b=navigator.userAgent, c=navigator.userAgent.indexOf(navigator.language), d=window.navigator.userAgent'
+  const {globals,code}=link(source)
+  assert.equal(globals.length,5)
+  assert.ok(globals.every(site=>site.adapter==='navigator'))
+  assert.deepEqual(link(code).globals,[])
+  for (const sample of [
+    'navigator', 'window.navigator', 'globalThis.navigator.language', 'navigator.userAgent()',
+    'navigator?.userAgent','navigator["language"]','navigator.language="a"',
+    'delete navigator.userAgent','++navigator.language', 'navigator.userAgent.indexOf',
+    'navigator.userAgent.indexOf?.("x")','navigator.userAgentData',
+    'navigator.language.toLowerCase()', 'navigator.userAgent.indexOf.call(null,"x")',
+    '({x:navigator.userAgent}=obj)', '[navigator.userAgent]=arr',
+  ]) assert.ok(link(sample).globals.some(site=>!site.adapter),sample)
+  assert.deepEqual(link('function f(navigator){return navigator.userAgent}').globals,[])
+  for (const statement of [
+    'navigator=replacement','window ||= replacement','({root:document}=refs)',
+    '[navigator]=list','for (navigator of list) {}','for (window in object) {}',
+  ]) {
+    const out=link(statement+'; const ua=navigator.userAgent')
+    assert.ok(out.globals.some(s=>!s.adapter && s.reason==='cannot assign a native host binding'),statement)
+    assert.ok(out.globals.some(s=>s.adapter==='navigator'))
+  }
+  assert.deepEqual(link('let navigator; [navigator]=list; for (let window of list) {}').globals,[])
+})
+
 test('free constructor guards preserve evaluation order and local bindings', () => {
   const samples = [
     'return (count(), get()) instanceof (HTMLInputElement)',

@@ -1,8 +1,8 @@
-import type {TreeRenderer} from '../src/tree.js';
+import {NativeDocument, type TreeRenderer} from '../src/tree.js';
 import {attachLookup, disposeLookup} from './lookup.js';
 import {parseMediaQuery} from './media-query.mjs';
 import {StyleEngine} from './css.js';
-import {sheets} from './sheets.js';
+import {hostProviders, sheets} from './sheets.js';
 export {lookup} from './lookup.js';
 
 declare const nativeOptions: {width: number; height: number};
@@ -43,19 +43,21 @@ export function nativeStyles() {
   }
   return engine;
 }
-type EventTarget = Pick<View,'addEventListener' | 'removeEventListener'>;
+type EventTarget = Pick<View,'addNativeListener' | 'removeNativeListener' | 'removeEventListener'>;
 type Registration = {invoke: Callback; remove: () => void};
 type Handler = {callback: Callback; invoke: Callback; slot: Callback};
 
 // Reuse the renderer's application-scoped targets. Subscriptions may precede
 // bootstrap, so capture their registration zone before attaching the tree.
-function subscriptions(owner: 'window' | 'document') {
+function subscriptions(owner: 'window' | 'document' | 'body' | 'html') {
   let destination: EventTarget | undefined;
   const groups = new Map<string, Map<Callback,Registration>>();
   const properties = new Map<string,Handler>();
   function check(name: string, options?: boolean | EventListenerOptions) {
     const windowEvent = owner === 'window' && ['resize','scroll','focus','blur'].includes(name);
-    if (!windowEvent && !['mousedown','mouseup','keydown','keyup'].includes(name)) {
+    const pageEvent = (owner === 'body' || owner === 'html') &&
+      ['click','input','change','focusin','focusout','submit'].includes(name);
+    if (!windowEvent && !pageEvent && !['mousedown','mouseup','keydown','keyup'].includes(name)) {
       throw Error('Unsupported native ' + owner + ' event ' + name);
     }
     if (options === true || (typeof options === 'object' && options?.capture)) {
@@ -71,7 +73,7 @@ function subscriptions(owner: 'window' | 'document') {
     const remove = () => {
       if (group.get(callback)?.invoke !== invoke) return;
       group.delete(callback);
-      destination?.removeEventListener(name, invoke);
+      destination?.removeNativeListener(name, invoke);
       signal?.removeEventListener('abort', remove);
     };
     const invoke: Callback = event => {
@@ -89,7 +91,7 @@ function subscriptions(owner: 'window' | 'document') {
     signal?.addEventListener('abort', remove, {once:true});
     groups.set(name,group);
     group.set(callback,{invoke,remove});
-    destination?.addEventListener(name,invoke);
+    destination?.addNativeListener(name,invoke);
   }
   function capture(name:string, callback:Callback) {
     if (typeof callback !== 'function') throw TypeError('Native listeners require a function');
@@ -117,7 +119,7 @@ function subscriptions(owner: 'window' | 'document') {
         } else remove(name,callback,options);
       };
       for (const [name,group] of groups) {
-        for (const {invoke} of group.values()) view.addEventListener(name,invoke);
+        for (const {invoke} of group.values()) view.addNativeListener(name,invoke);
       }
     },
     get(name:string) { return properties.get(name)?.callback ?? null; },
@@ -154,6 +156,8 @@ function subscriptions(owner: 'window' | 'document') {
 }
 const windowListeners = subscriptions('window');
 const documentListeners = subscriptions('document');
+const bodyListeners = subscriptions('body');
+const rootListeners = subscriptions('html');
 
 // A one-shot matches read must never keep a query or a component alive.
 // Observe only lists with subscribers, and notify only at boundary crossings.
@@ -236,6 +240,61 @@ class MediaList {
 }
 
 export const documentEvents = documentListeners.api;
+
+// Resolve the message locale at runtime. Never capture build-host settings
+// in a bundle or expose the process or its environment to a provider.
+declare const process: {env?: Record<string,string|undefined>};
+function systemLanguage() {
+  const env = process.env;
+  const locale = env?.LC_ALL || env?.LC_MESSAGES || env?.LANG || 'C';
+  const base = locale.split('.')[0];
+  if (base === 'C' || base === 'POSIX') return 'en-US';
+  const parts = /^([A-Za-z]{2,3})(?:[_-]([A-Za-z]{2}|[0-9]{3}))?$/.exec(base);
+  if (!parts || locale.includes('@')) throw Error('Unsupported native message locale for navigator.language');
+  return parts[1].toLowerCase() + (parts[2] ? '-' + parts[2].toUpperCase() : '');
+}
+
+let retained: NativeDocument | undefined;
+export function rendererDocument() {
+  if (closed) throw Error('Native application closed');
+  if (!retained) {
+    const doc = new NativeDocument(undefined, hostProviders ? nativeStyles().pageContext() : undefined);
+    // Pick the registry before the first module runs, even when the provider
+    // is declared in a later module. Do not replace live subscriptions.
+    if (doc.documentElement) {
+      Object.assign(doc, documentListeners.api);
+      Object.assign(doc.defaultView, windowListeners.api);
+      Object.assign(doc.body, bodyListeners.api);
+      Object.assign(doc.documentElement, rootListeners.api);
+      for (const target of [doc, doc.defaultView, doc.body, doc.documentElement]) {
+        for (const name of ['drag','dragstart','dragend','dragenter','dragleave','dragover','drop']) {
+          const reject = () => { throw Error('Unsupported native handler on' + name); };
+          Object.defineProperty(target,'on' + name,{get:reject, set:reject});
+        }
+      }
+    }
+    Object.defineProperty(doc.defaultView.navigator, 'language', {get:systemLanguage});
+    Object.defineProperties(doc.defaultView, {
+      navigator: {value:Object.freeze(doc.defaultView.navigator), writable:false, configurable:false},
+      document: {value:doc},
+      matchMedia: {value:(query:string) => viewport.matchMedia(query)},
+      innerWidth: {get: () => width},
+      innerHeight: {get: () => height},
+      onmousedown: {get: () => viewport.onmousedown, set: (callback:Callback | null) => { viewport.onmousedown = callback; }},
+      onmouseup: {get: () => viewport.onmouseup, set: (callback:Callback | null) => { viewport.onmouseup = callback; }},
+      onscroll: {get: () => viewport.onscroll, set: (callback:Callback | null) => { viewport.onscroll = callback; }},
+    });
+    retained = doc;
+  }
+  return retained;
+}
+
+export const hostValues = {
+  get document() { return rendererDocument(); },
+  get window() { return rendererDocument().defaultView; },
+  get navigator() { return rendererDocument().defaultView.navigator; },
+};
+
 declare const nativeDropPolicy: {enable():void; attach():void; refresh():void; dispose():void};
 export const dropPolicy = typeof nativeDropPolicy === 'undefined' ? undefined : nativeDropPolicy;
 export const viewport = {
@@ -267,18 +326,15 @@ export function attachViewport(doc: TreeRenderer['document']) {
   if (target || closed) throw Error('Expected one native application per bundle');
   const view = doc.defaultView;
   target = view;
-  nativeStyles().attachHost(doc.body);
+  nativeStyles().attachHost(doc.host);
   nativeStyles().onPageChange = () => doc.invalidate?.();
   attachLookup(doc);
   documentListeners.attach(doc);
   windowListeners.attach(view);
-  Object.defineProperties(view, {
-    innerWidth: {get: () => width},
-    innerHeight: {get: () => height},
-    onmousedown: {get: () => viewport.onmousedown, set: (callback:Callback | null) => { viewport.onmousedown = callback; }},
-    onmouseup: {get: () => viewport.onmouseup, set: (callback:Callback | null) => { viewport.onmouseup = callback; }},
-    onscroll: {get: () => viewport.onscroll, set: (callback:Callback | null) => { viewport.onscroll = callback; }},
-  });
+  if (doc.documentElement) {
+    bodyListeners.attach(doc.body);
+    rootListeners.attach(doc.documentElement);
+  }
 }
 
 export function resize(w: number, h: number) {
@@ -324,5 +380,10 @@ export function disposeViewport() {
   disposeLookup();
   windowListeners.dispose();
   documentListeners.dispose();
+  bodyListeners.dispose();
+  rootListeners.dispose();
   target = undefined;
+  retained?.eventListeners.clear();
+  retained?.defaultView.eventListeners.clear();
+  retained = undefined;
 }

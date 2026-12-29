@@ -9,6 +9,9 @@ class NativeEventTarget {
   readonly eventListeners = new Map<string, Set<Listener>>();
   private readonly once = new WeakMap<Listener, Set<string>>();
   addEventListener(name: string, callback: Listener, options?: unknown) {
+    this.addNativeListener(name, callback, options);
+  }
+  addNativeListener(name: string, callback: Listener, options?: unknown) {
     const scope = this instanceof TreeNode ? this.ownerDocument : this;
     scope?.validateListener?.(name);
     const listeners = this.eventListeners.get(name) ?? new Set<Listener>();
@@ -21,6 +24,9 @@ class NativeEventTarget {
     listeners.add(callback); this.eventListeners.set(name, listeners);
   }
   removeEventListener(name: string, callback: Listener, _options?: unknown) {
+    this.removeNativeListener(name, callback);
+  }
+  removeNativeListener(name: string, callback: Listener) {
     this.once.get(callback)?.delete(name);
     const listeners = this.eventListeners.get(name);
     listeners?.delete(callback);
@@ -29,7 +35,7 @@ class NativeEventTarget {
   deliver(name: string, event: unknown) {
     for (const callback of [...(this.eventListeners.get(name) ?? [])]) {
       if (!this.eventListeners.get(name)?.has(callback)) continue;
-      if (this.once.get(callback)?.has(name)) this.removeEventListener(name, callback);
+      if (this.once.get(callback)?.has(name)) this.removeNativeListener(name, callback);
       callback(event);
     }
   }
@@ -46,7 +52,10 @@ export class TreeNode extends NativeEventTarget {
   get childNodes() { return this.children; }
   get parentNode(): TreeNode | null { return this.parent; }
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
-  get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
+  get isConnected() {
+    const doc = this.ownerDocument;
+    return !!doc && (doc.documentElement ?? doc.body).contains(this);
+  }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
   get hasTabIndex() { return this.hasAttribute('tabindex') || this.properties.has('tabIndex'); }
   // Reflect [hidden] into the same attribute used by hidden and [attr.hidden].
@@ -85,6 +94,10 @@ export class TreeNode extends NativeEventTarget {
     return Boolean(this.properties.get('readOnly') ?? this.properties.get('readonly') ?? this.hasAttribute('readonly'));
   }
   get textContent(): string { return this.kind === 'text' ? this.value : this.children.map(child => child.textContent).join(''); }
+  get innerHTML(): string { return unsupported('innerHTML'); }
+  set innerHTML(_value: string) { unsupported('innerHTML'); }
+  get outerHTML(): string { return unsupported('outerHTML'); }
+  set outerHTML(_value: string) { unsupported('outerHTML'); }
   contains(node: TreeNode | null): boolean {
     for (; node; node = node.parent) if (node === this) return true;
     return false;
@@ -306,7 +319,7 @@ export function formOwner(control: TreeNode): TreeNode | null {
     for (const child of node.children) if (!unique(child)) return false;
     return true;
   };
-  return unique(doc.body) ? match : null;
+  return unique(doc.host) ? match : null;
 }
 
 export function submitOwner(button: TreeNode): TreeNode | null {
@@ -345,7 +358,25 @@ export class NativeDocument extends NativeEventTarget {
   });
   activeElement: TreeNode | null = null;
   windowActive = false;
-  constructor(readonly body: TreeNode) { super(); body.ownerDocument = this; }
+  // A module-level Angular value provider can capture the document before
+  // the root component selector is known. Bind its real host exactly once.
+  private root?: TreeNode;
+  constructor(body?: TreeNode, private readonly page?: {body:TreeNode; documentElement:TreeNode}) {
+    super();
+    if (page) page.body.ownerDocument = page.documentElement.ownerDocument = this;
+    if (body) this.attachHost(body);
+  }
+  attachHost(body: TreeNode) {
+    if (this.root) throw Error('Native document already attached');
+    this.root = body;
+    body.ownerDocument = this;
+  }
+  get body() { return this.page?.body ?? this.host; }
+  get documentElement() { return this.page?.documentElement; }
+  get host(): TreeNode {
+    if (!this.root) throw Error('Native document body is unavailable before Angular bootstrap');
+    return this.root;
+  }
   hasFocus() { return this.windowActive; }
   createTreeWalker(root: TreeNode, whatToShow: number, filter?: {acceptNode(node: TreeNode): number}) {
     if (whatToShow !== 1) throw Error('Only element tree traversal is supported');
@@ -370,8 +401,10 @@ export class TreeRenderer implements Renderer2 {
   readonly document: NativeDocument;
   readonly data = Object.create(null);
   private readonly destroyedRoots = new Set<TreeNode>();
-  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {}) {
-    this.document = new NativeDocument(host);
+  constructor(readonly host: TreeNode, private readonly changed: () => void = () => {},
+    document = new NativeDocument()) {
+    this.document = document;
+    this.document.attachHost(host);
     this.document.invalidate = changed;
     if (host.name === 'form') this.bindForm(host);
   }
@@ -420,6 +453,15 @@ export class TreeRenderer implements Renderer2 {
   }
   dispose() {
     this.document.pendingScroll = this.document.pendingFocus = undefined;
+    this.document.childrenChanged = this.document.validateListener = undefined;
+    this.document.defaultView.validateListener = undefined;
+    if (this.document.documentElement) {
+      for (const node of [this.document.documentElement, this.document.body]) {
+        node.ownerDocument = null;
+        node.eventListeners.clear();
+        node.listeners.clear();
+      }
+    }
     this.document.selectorMatcher = undefined;
     this.document.isHidden = undefined;
     this.document.bounds = this.document.queryAll = this.document.query = this.document.invalidate = undefined;
@@ -515,9 +557,15 @@ export class TreeRenderer implements Renderer2 {
   }
   setStyle(node: TreeNode, name: string, value: unknown) { node.styles.set(name, String(value)); this.changed(); }
   removeStyle(node: TreeNode, name: string) { node.styles.delete(name); this.changed(); }
+  // Page contexts participate in bubbling without changing Angular's
+  // parentNode() and sibling traversal at the application root.
+  private eventParent(node: TreeNode): TreeNode | null {
+    if (node === this.host && this.document.documentElement) return this.document.body;
+    return node.parent;
+  }
   observes(target: TreeNode, name: string) {
     if (this.document.eventListeners.has(name) || this.document.defaultView.eventListeners.has(name)) return true;
-    for (let node: TreeNode | null = target; node; node = node.parent) {
+    for (let node: TreeNode | null = target; node; node = this.eventParent(node)) {
       if (node.listeners.has(name) || node.eventListeners.has(name)) return true;
     }
     return false;
@@ -527,7 +575,7 @@ export class TreeRenderer implements Renderer2 {
     name = parts.shift()!;
     const modifiers = parts.map(part => part.toLowerCase());
     if (typeof target === 'string') {
-      const global = target === 'window' ? this.document.defaultView : target === 'document' ? this.document : target === 'body' ? this.host : null;
+      const global = target === 'window' ? this.document.defaultView : target === 'document' ? this.document : target === 'body' ? this.document.body : null;
       if (!global) return unsupported('global event target ' + target);
       target = global;
     }
@@ -551,8 +599,8 @@ export class TreeRenderer implements Renderer2 {
       return original(event);
     };
     if (!(target instanceof TreeNode)) {
-      target.addEventListener(name, callback);
-      return () => target.removeEventListener(name, callback);
+      target.addNativeListener(name, callback);
+      return () => target.removeNativeListener(name, callback);
     }
     const listeners = target.listeners.get(name) ?? new Set<Listener>();
     target.listeners.set(name, listeners);
@@ -589,7 +637,7 @@ export class TreeRenderer implements Renderer2 {
   dispatch(target: TreeNode, name: string, event: unknown = {}) {
     if (target.hiddenInTree) return {count: 0, defaultPrevented: false};
     const path: NativeEventTarget[] = [];
-    for (let node: TreeNode | null = target; node; node = node.parent) path.push(node);
+    for (let node: TreeNode | null = target; node; node = this.eventParent(node)) path.push(node);
     path.push(this.document, this.document.defaultView);
     let stopped = false;
     const input = Object.assign({target, type: name, currentTarget: null as NativeEventTarget | null, defaultPrevented: false,

@@ -25,10 +25,10 @@ def until(description, inspect):
             app = next((app for app in desktop if app.get_process_id() == pid), None)
             if app is not None:
                 showing = [n for n in walk(app) if n.getState().contains(a.STATE_SHOWING)]
-                last = [(n.getRoleName(), n.name) for n in showing]
                 result = inspect(showing)
                 if result:
                     return result
+                last = [(n.getRoleName(), n.name) for n in showing]
         except GLib.Error:
             pass  # A widget may have been replaced during traversal.
         time.sleep(.05)
@@ -40,10 +40,22 @@ def find(role, name=None):
                                                   and (name is None or n.name == name)), None))
 
 
-def click(node, dx=0):
+def sensitive(node):
+    # Nona 0.38 disables the clipping container. AT-SPI reports the
+    # button's own state separately, even with an insensitive ancestor.
+    while node is not None:
+        if not node.getState().contains(a.STATE_SENSITIVE):
+            return False
+        if node.getRole() == a.ROLE_FRAME:
+            return True
+        node = node.parent
+    raise AssertionError("Control disconnected from the GTK window")
+
+
+def click(node, dx=0, *, enabled=True):
     box = node.queryComponent().getExtents(a.WINDOW_COORDS)
     assert box.width > 0 and box.height > 0
-    assert node.getState().contains(a.STATE_SENSITIVE)
+    assert sensitive(node) == enabled
     assert abs(dx) < box.width / 2
     x = box.x + box.width // 2 + dx
     subprocess.run(["xdotool", "mousemove", "--window", wid, str(x),
@@ -63,6 +75,14 @@ def entry_value(node):
 def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
+
+if sys.argv[3] == "host-values":
+    find(a.ROLE_LABEL, "Ready ru-RU desktop")
+    click(find(a.ROLE_PUSH_BUTTON, "Check providers"))
+    find(a.ROLE_LABEL, "Clicked ru-RU desktop")
+    print("PASS original platform helper, native providers and runtime message locale")
+    key("alt+F4")
+    sys.exit(0)
 
 if sys.argv[3] == "guards":
     find(a.ROLE_LABEL, "Ready")
@@ -222,7 +242,13 @@ if sys.argv[3] in ("major", "zone-major"):
 
 
 if sys.argv[3] == "lookup":
-    find(a.ROLE_LABEL, "Ready")
+    # Read the control and the label confirming the previous action in
+    # one AT-SPI traversal. Each transition still needs a fresh snapshot.
+    def button_when(name, ready):
+        return until(name, lambda nodes: ready(nodes) and next((
+            n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON and n.name == name), None))
+
+    add = button_when("Add field", lambda nodes: label(nodes, "Ready"))
 
     def revealed(nodes):
         if not label(nodes, "Focused") or not label(nodes, "Scroll " + str(2 * iteration + 1)):
@@ -230,7 +256,7 @@ if sys.argv[3] == "lookup":
         first = next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON and n.name == "Disabled"), None)
         active = next((n for n in nodes if n.getRole() == a.ROLE_TEXT and
                        n.getState().contains(a.STATE_FOCUSED)), None)
-        if first is None or active is None or first.getState().contains(a.STATE_SENSITIVE):
+        if first is None or active is None or sensitive(first) or not sensitive(active):
             return None
         top = first.queryComponent().getExtents(a.WINDOW_COORDS)
         bottom = active.queryComponent().getExtents(a.WINDOW_COORDS)
@@ -238,13 +264,23 @@ if sys.argv[3] == "lookup":
         # span the row. Allow the native top inset reported by AT-SPI.
         center = (top.y + bottom.y + bottom.height) / 2
         if 288 <= center <= 352 and top.height > 0 and bottom.height > 0 and top.y < bottom.y:
-            return center
+            return center, first, active
 
     for iteration in range(2):
-        click(find(a.ROLE_PUSH_BUTTON, "Add field"))
-        center = until("original reveal, scroll event and native focus", revealed)
-        print("PASS GTK row center", center)
-        toggle = find(a.ROLE_PUSH_BUTTON, "Toggle lock")
+        click(add)
+        center, disabled, entry = until("original reveal, scroll event and native focus", revealed)
+        print("PASS GTK row center", center, flush=True)
+        key("x")
+        until("keyboard input at the revealed field", lambda nodes:
+              entry.getState().contains(a.STATE_FOCUSED) and entry_value(entry) == "x"
+              and label(nodes, "Focused") and label(nodes, "Scroll " + str(2 * iteration + 1)))
+        # A click outside the entry can blur it. The disabled control must
+        # never receive focus or activate. An activation latches a failure
+        # label that survives the following enabled Remove field click.
+        click(disabled, enabled=False)
+        toggle = button_when("Toggle lock", lambda nodes:
+              not disabled.getState().contains(a.STATE_FOCUSED) and entry_value(entry) == "x"
+              and label(nodes, "Focused") and label(nodes, "Scroll " + str(2 * iteration + 1)))
         locked_y = toggle.queryComponent().getExtents(a.WINDOW_COORDS).y
         click(toggle)
         find(a.ROLE_LABEL, "Locked")
@@ -252,20 +288,20 @@ if sys.argv[3] == "lookup":
         # Wait for another application action, then verify both the actual
         # position and the Angular event count across the locked wheel input.
         click(toggle)
-        find(a.ROLE_LABEL, "Unlocked")
-        until("locked wheel", lambda nodes: label(nodes, "Scroll " + str(2 * iteration + 1)))
+        remove = button_when("Remove field", lambda nodes:
+              label(nodes, "Unlocked") and label(nodes, "Scroll " + str(2 * iteration + 1)))
         assert toggle.queryComponent().getExtents(a.WINDOW_COORDS).y == locked_y
         print("PASS GTK preserved background scroll", flush=True)
-        click(find(a.ROLE_PUSH_BUTTON, "Remove field"))
-        until("removed field", lambda nodes: label(nodes, "Removed") and
+        click(remove)
+        check = button_when("Check missing", lambda nodes: label(nodes, "Removed") and
               label(nodes, "Scroll " + str(2 * iteration + 2)) and
               not any(n.getRole() == a.ROLE_TEXT for n in nodes))
-        click(find(a.ROLE_PUSH_BUTTON, "Check missing"))
-        find(a.ROLE_LABEL, "Missing")
+        print("PASS GTK keyboard input and disabled click", iteration + 1, flush=True)
+        click(check)
+        add = button_when("Add field", lambda nodes: label(nodes, "Missing"))
         print("PASS upstream waitForElement, GTK focus, removal and timeout", iteration + 1)
-    click(find(a.ROLE_PUSH_BUTTON, "Add field"))
-    until("recentered", lambda nodes: label(nodes, "Scroll 5") and label(nodes, "Focused"))
-    toggle = find(a.ROLE_PUSH_BUTTON, "Toggle lock")
+    click(add)
+    toggle = button_when("Toggle lock", lambda nodes: label(nodes, "Scroll 5") and label(nodes, "Focused"))
     click(toggle)
     find(a.ROLE_LABEL, "Locked")
     click(toggle)

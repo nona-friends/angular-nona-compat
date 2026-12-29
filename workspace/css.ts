@@ -105,7 +105,7 @@ function compound(source: string, scope?: TreeNode, surface?: TreeNode): Compoun
       tests.push(node => {
         const focus = node.ownerDocument?.activeElement ?? null;
         switch (name) {
-          case 'root': return scope ? node.ownerDocument?.body === node : node === surface?.parent;
+          case 'root': return scope ? node.ownerDocument?.host === node : node === surface?.parent;
           case 'scope': return node === scope;
           case 'hover': return node.properties.get('native:hover') === true;
           case 'focus': return focus === node;
@@ -242,8 +242,7 @@ export function pixels(raw: string): number | undefined {
 
 export class StyleEngine {
   readonly diagnostics = new Set<string>();
-  // Resolve html typography separately. This selector context has no parent,
-  // widget or document. Body and component styles cannot change the rem base.
+  // Resolve page typography separately from widget and component styles.
   private readonly page = new TreeNode('element','html');
   private readonly surface = new TreeNode('element','body');
   onPageChange?: () => void;
@@ -270,6 +269,17 @@ export class StyleEngine {
     for (const sheet of sheets) this.add(sheet);
   }
 
+  // Reuse the page selector contexts for injected document values. The
+  // Angular root remains independent and never acquires a synthetic parent.
+  pageContext() {
+    const body = this.surface, documentElement = this.page;
+    Object.defineProperty(body, 'classList', {value:this.bodyClasses, writable:false});
+    Object.defineProperty(documentElement, 'classList', {value:this.rootClasses, writable:false});
+    body.contains = node => node === body || !!body.children[0]?.contains(node);
+    documentElement.contains = node => node === documentElement || body.contains(node);
+    return {body, documentElement};
+  }
+
   attachHost(host?: TreeNode) {
     // CSS :has and :focus-within can inspect the app from the page. Keep this
     // link one-way so the Angular host never acquires a synthetic parent.
@@ -279,13 +289,14 @@ export class StyleEngine {
   }
 
   private classes(node: TreeNode) {
-    const tokens = new Set<string>();
+    const current = () => new Set((node.getAttribute('class') || '').split(/[\t\n\f\r ]+/).filter(Boolean));
     const validate = (name: string) => {
       if (!name || /[\t\n\f\r ]/.test(name)) throw new SyntaxError('Invalid page class token');
     };
     const update = (add: boolean, names: string[]) => {
       const values = names.map(name => String(name));
       values.forEach(validate);
+      const tokens = current();
       let changed = false;
       for (const name of values) {
         if (tokens.has(name) === add) continue;
@@ -295,15 +306,15 @@ export class StyleEngine {
       if (!changed) return;
       node.setAttribute('class',[...tokens].join(' '));
       this.frame?.clear();
-      this.onPageChange?.();
+      if (!node.ownerDocument?.invalidate) this.onPageChange?.();
     };
     return {
       add: (...names:string[]) => update(true,names),
       remove: (...names:string[]) => update(false,names),
-      contains: (name:string) => tokens.has(String(name)),
+      contains: (name:string) => current().has(String(name)),
       toggle(name:string,force?:boolean) {
         const key = String(name);
-        const add = force === undefined ? !tokens.has(key) : Boolean(force);
+        const add = force === undefined ? !current().has(key) : Boolean(force);
         update(add,[key]);
         return add;
       },

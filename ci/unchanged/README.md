@@ -81,6 +81,32 @@ native linker and computed colors, text size and padding in memory.
 This gate exercises the native entry up to its host check. It establishes
 neither a successful Desktop link nor a launch or any route coverage.
 
+## Angular value providers and platform reads
+
+After preparing the tools above, use the installed CLI and the pinned
+Nona compiler on Linux x86-64. Run from the compat root.
+
+```sh
+node ci/unchanged/host-values.test.mjs out/desktop-tools out/desktop-tools/client --elf
+node ci/unchanged/host-values-memory.mjs out/desktop-tools
+dir="$PWD/out/desktop-tools/host-values-native"
+mkdir "$dir/receipts"
+docker run --rm -v "$dir/application:/native:ro" -v "$PWD/ci/unchanged:/ci:ro" \
+  -v "$dir/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh host-values
+test "$(cat "$dir/receipts/native.exit")" = 0
+```
+
+Use `--keep` in place of `--elf` for just the first two commands.
+The separate Angular 21 application imports the original platform helper
+byte for byte. It compares all three emitted modules with plain ngc and
+checks the input tree including installed dependencies and build output.
+The memory test checks identity, page classes, listener removal, locale
+precedence and cleanup after failures. The X11 check generates a Russian
+locale in the container, reads the initial and clicked text through
+accessibility and verifies teardown. The Desktop AOT gate separately
+checks seven original source locations. Neither check establishes a
+Desktop window or coverage of any Desktop route.
+
 ## Event target types, window activation and focus
 
 The original settings search uses `event.target instanceof HTMLInputElement`
@@ -381,9 +407,16 @@ This executes the original `waitForElement`, `revealSettingsRow` and
 `clearSettingsRowHighlight` functions with a synthetic view. A hidden input
 and a disabled button precede the intended field. Two large spacers put
 the row outside the initial viewport. The X11 test checks the scroll
-counter, the center of the row, GTK focus, removal and timeout. In memory
-the test also covers highlighting with a fixture stylesheet, the plain row
-fallback, one-shot blur cleanup, duplicate IDs after tracked reordering,
+counter, the center of the row, GTK focus, removal and timeout. Nona 0.38
+sets sensitivity on the [clipping container](https://github.com/nona-friends/nona/blob/v0.38.0/src/runtime/gui-input.ts#L1608-L1610).
+AT-SPI can still report the button itself as sensitive. The driver checks
+the ancestor chain, types into the focused field and clicks the disabled
+button across two independent mounts. Clicking outside the field can
+blur it. The button must not take focus. An unexpected activation changes
+the Angular label permanently and fails the check after removal. In memory
+the test injects an activation even when the widget is disabled. It also
+covers highlighting with a fixture stylesheet, the plain row fallback,
+one-shot blur cleanup, duplicate IDs after tracked reordering,
 disconnection and pending callbacks on both application and window teardown.
 Only receipts for this view are uploaded. The test does not cover the
 Desktop settings route, actual theme colors, transitions or services.

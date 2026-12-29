@@ -8,6 +8,7 @@ import { Scene, type Gui, type NativeWindow, type ScenePresentation } from './sc
 import type { RendererFactory2 } from '@angular/core';
 
 export interface NativePlatform {
+  document?: TreeRenderer['document'];
   presentation: ScenePresentation;
   factory(renderer: TreeRenderer): RendererFactory2;
   start?: typeof createNativeApplication;
@@ -84,7 +85,7 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   let closed = false;
   let request = () => {};
   const host = new TreeNode('element', hostName);
-  const renderer = new TreeRenderer(host, () => request());
+  const renderer = new TreeRenderer(host, () => request(), platform?.document);
   let clipboardWindow: NativeWindow | undefined;
   const clipboard: NativeClipboard = {
     writeText(text) {
@@ -96,22 +97,34 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
       write.call(target, text);
     },
   };
-  const {app, destroy} = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
-    ...(typeof providers === 'function' ? providers(renderer) : providers),
-    {provide: NATIVE_CLIPBOARD, useValue: clipboard},
-  ], platform?.factory(renderer));
-  const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth, platform?.presentation);
+  let started: Awaited<ReturnType<typeof createNativeApplication>> | undefined;
+  let scene: Scene;
+  let zone: NgZone | null;
+  try {
+    started = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
+      ...(typeof providers === 'function' ? providers(renderer) : providers),
+      {provide: NATIVE_CLIPBOARD, useValue: clipboard},
+    ], platform?.factory(renderer));
+    zone = platform ? started.app.injector.get(NgZone) : null;
+    scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth, platform?.presentation);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  const {app} = started;
   function close() {
     if (closed) return;
     closed = true;
     clipboardWindow = undefined;
-    try { destroy(); } finally {
-      try { scene.dispose(); } finally { platform?.dispose?.(); }
+    try { started?.destroy(); } finally {
+      try {
+        if (scene) scene.dispose();
+        else renderer.dispose();
+      } finally { platform?.dispose?.(); }
     }
   }
   // A zoned application may keep an interval alive for its entire lifetime.
   // A completed Renderer2 batch can be painted without waiting for that timer.
-  const zone = platform ? app.injector.get(NgZone) : null;
   const paint = () => {
     pending = null;
     if (!closed) scene.commit();

@@ -6,6 +6,10 @@ if [ "${1:-}" != "--xvfb" ]; then
   apt-get update -qq
   if [[ "${1:-}" == guards ]]; then
     apt-get install -y -qq --no-install-recommends x11-utils >/tmp/focus-packages
+  elif [[ "${1:-}" == host-values ]]; then
+    apt-get install -y -qq --no-install-recommends locales >/tmp/locale-packages
+    localedef -i ru_RU -f UTF-8 ru_RU.UTF-8
+    locale -a | grep -Eix 'ru_RU\.utf-?8'
   elif [[ "${1:-}" == drops ]]; then
     apt-get install -y -qq --no-install-recommends python3-gi gir1.2-gtk-4.0 python3-xlib >/tmp/drop-packages
   fi
@@ -40,6 +44,8 @@ openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 if [[ "$2" == major || "$2" == zone-major ]]; then
   /native >/receipts/events.log &
+elif [[ "$2" == host-values ]]; then
+  LC_ALL= LC_MESSAGES=ru_RU.UTF-8 /native >/receipts/events.log 2>&1 &
 else
   /native >/receipts/events.log 2>&1 &
 fi
@@ -79,6 +85,10 @@ test ! -d "/proc/$pid"
 if [[ "$2" == major ]]; then
   test "$(grep -Fxc 'PASS workspace destroy 2 4' /receipts/events.log)" = 1
   test "$(grep -c '^PASS workspace destroy' /receipts/events.log)" = 1
+elif [[ "$2" == host-values ]]; then
+  if grep -Fq 'Locale not supported' /receipts/events.log; then exit 1; fi
+  test "$(grep -Fxc 'PASS host values destroy 1' /receipts/events.log)" = 1
+  test "$(grep -c '^PASS host values destroy' /receipts/events.log)" = 1
 elif [[ "$2" == drops ]]; then
   test "$(grep -Fxc 'PASS drops destroy 1' /receipts/events.log)" = 1
   test "$(grep -c '^PASS drops destroy' /receipts/events.log)" = 1
