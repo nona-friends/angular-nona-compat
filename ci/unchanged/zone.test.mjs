@@ -5,6 +5,7 @@ import {createRequire} from 'node:module'
 import {basename, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
+import {files, planFor} from './preload-fixture.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const require = createRequire(join(tools, 'package.json'))
@@ -21,6 +22,7 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     '@angular/platform-browser', 'zone.js'].map(name => ['node_modules/' + name,
     {version: require(name + '/package.json').version}]))
   const config = {
+    ...files,
     'angular.json': {projects: {normal: {projectType: 'application', architect: {
       build: {options: {browser: 'src/main.ts', tsConfig: 'tsconfig.json'}},
     }}}},
@@ -33,6 +35,8 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       'import {provideZoneChangeDetection} from "@angular/core";',
       'import {platformBrowser} from "@angular/platform-browser";',
       'import {AppModule} from "./app.module";',
+      'declare const shell: {flags:{preview:boolean}};',
+      'if (!shell.flags.preview) throw Error("Unexpected preload value");',
       'const id = window.setTimeout(() => { throw Error("Cancelled timeout") }, 0);',
       'if (!Number.isInteger(id) || id <= 0) throw Error("Expected a numeric timer id");',
       'clearInterval(id);',
@@ -101,12 +105,21 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     for (const [path, value] of Object.entries(config)) {
       writeFileSync(join(client, path), typeof value === 'string' ? value : JSON.stringify(value))
     }
-    const build = spawnSync(process.execPath, [cli, client, basename(output), ...elf ? ['--elf'] : []],
+    const plan = join(fixture,'preload.json')
+    writeFileSync(plan, JSON.stringify(planFor(files)))
+    const build = spawnSync(process.execPath, [cli, client, basename(output), '--preload-plan', plan, ...elf ? ['--elf'] : []],
       {cwd: tools, encoding:'utf8', timeout:elf ? 1000000 : 60000})
     assert.equal(build.status, 0, build.stderr.slice(-1600))
     const proof = JSON.parse(readFileSync(join(output,'native.json'), 'utf8'))
     const graph = JSON.parse(readFileSync(join(output,'inspection.json'), 'utf8'))
     assert.deepEqual(proof.timerCalls, graph.timerCalls)
+    assert.deepEqual(proof.preload,graph.preload)
+    assert.equal(proof.preload.fields['shell.flags.preview'].value, true)
+    assert.equal(proof.preloadSites.length, 1)
+    assert.equal(proof.preloadSites[0].key, 'shell.flags.preview')
+    assert.match(readFileSync(join(output,'aot/src/main.js'), 'utf8'), /shell\.flags\.preview/)
+    assert.ok(proof.application.every(name => !/(?:preload|exports|flags|build)\.js$/.test(name)))
+    assert.ok(proof.dependencies.every(name => !name.includes('node_modules/electron/')))
     assert.equal(proof.viewportSites.length, 12)
     assert.ok(proof.viewportSites.every(site => site.adapter === 'viewport'))
     assert.equal(proof.timerCalls.length, 10)

@@ -35,6 +35,8 @@ jobs:
         run: node ci/unchanged/inspect.test.mjs
       - name: Check binding and call syntax for host timers
         run: node ci/unchanged/timers.test.mjs
+      - name: Check reviewed preload fields and unsupported IPC
+        run: node ci/unchanged/preload.test.mjs
       - name: Exercise CSS imports and the installed native linker on an independent workspace
         run: node ci/unchanged/styles.test.mjs
       - name: Exercise NgModule and zone.js against the versions in the Desktop lock

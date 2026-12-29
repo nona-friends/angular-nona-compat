@@ -1,0 +1,15 @@
+{
+  "entry": "apps/desktop/src/preload.ts",
+  "fields": [
+    "ipc.platform.isDev"
+  ],
+  "defines": {
+    "BIT_ENVIRONMENT": "production"
+  },
+  "sources": {
+    "apps/desktop/src/preload.ts": "f91eb8d53ed4dabc6c9c31641ee59973c1d72b9f0b7246d0500ab1bb0f505533",
+    "apps/desktop/src/preload.base.ts": "1eae72f6ea72cdc2290bf35f050b10588a858dd5983ff16981c9c112c7a6355f",
+    "apps/desktop/src/platform/preload.ts": "9fe369f2b986fef1d982449ddccb0c41e2bc003aacd8301db68f408d06825482",
+    "apps/desktop/src/utils.ts": "33d7d15dbc1bfd1f6a95b1d03cb31e1d59295a6ef56ee80c3a1e4a9a4f0628d5"
+  }
+}

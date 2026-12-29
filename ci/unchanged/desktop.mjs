@@ -3,6 +3,8 @@ import {execFileSync, spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 import {join, resolve} from 'node:path'
+import {createRequire} from 'node:module'
+import {pathToFileURL} from 'node:url'
 import {buildProfile} from './lock.mjs'
 
 const revision = '6fdd01bf2bdcee11012e77942ebdff66062b3296'
@@ -99,7 +101,15 @@ if (stage === 'prepare') {
   const output = join(tools, 'build/aot')
   const cli = join(modules, '.bin/angular-nona-inspect')
   const plan = resolve('ci/unchanged/desktop-styles.json')
-  const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config, '--style-plan', plan],
+  const flags = resolve('ci/unchanged/desktop-preload.json')
+  // OSS production build. Use the same public constant that DefinePlugin
+  // injects into the preload. Do not import webpack or read the host env.
+  const webpack = join(client,'apps/desktop/webpack.base.js')
+  assert.equal(hash(webpack),'56245bc4788dabd4d8e79ec6e54d5a66b2c060376477f77f31a9464983dc06cb')
+  assert.match(read(webpack), /BIT_ENVIRONMENT: JSON\.stringify\(NODE_ENV\)/)
+  assert.deepEqual(json(flags).defines, {BIT_ENVIRONMENT:'production'})
+  const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config,
+    '--style-plan', plan, '--preload-plan', flags],
     {cwd: tools, stdio: 'inherit', env: {...process.env, NODE_OPTIONS: '--max-old-space-size=11000'}})
   assert.deepEqual(fingerprint(), input)
   if (result.error) throw result.error
@@ -108,6 +118,35 @@ if (stage === 'prepare') {
   assert.equal(graph.entry, entry)
   assert.equal(graph.config, config)
   assert.equal(graph.ngcExit, 0)
+  assert.equal(graph.preload.planSha256,hash(flags))
+  assert.deepEqual(graph.preload.sources,json(flags).sources)
+  const buildFlag = graph.preload.fields['ipc.platform.isDev']
+  assert.equal(buildFlag.module,'apps/desktop/src/utils.ts')
+  assert.equal(buildFlag.name,'isDev')
+  assert.equal(buildFlag.value,false)
+  const preloadSites = graph.globals.filter(site => site.adapter === 'preload')
+  assert.equal(preloadSites.length,6)
+  assert.ok(preloadSites.every(site => site.key === 'ipc.platform.isDev'))
+  assert.ok(preloadSites.some(site => site.module === 'apps/desktop/src/app/main.js'))
+  assert.equal(graph.globals.filter(site => !site.adapter && site.module === 'apps/desktop/src/app/main.js' &&
+    site.key === 'document.addEventListener').length,2)
+  // Check the real transformation on the original emitted modules in memory.
+  // The remaining host requirements must stay visible, including the two
+  // document subscriptions in the entry. Nothing in the app is executed.
+  const babel = createRequire(join(tools,'package.json'))('@babel/core')
+  const {hostReferences} = await import(pathToFileURL(join(modules,compat.name,'aot-graph.mjs')))
+  for (const name of new Set(preloadSites.map(site => site.module))) {
+    const before = read(join(output,name))
+    const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
+    const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
+    assert.deepEqual(remaining.globals.map(site => site.key),
+      linked.globals.filter(site => !site.adapter).map(site => site.key))
+    assert.equal(remaining.timerCalls.length,0)
+    if (name === 'apps/desktop/src/app/main.js') {
+      assert.match(linked.code,/if\s*\(\s*!\(false\)\s*\)/)
+      assert.match(linked.code,/bootstrapModule\(AppModule,/)
+    }
+  }
   assert.ok(graph.partialLibraries.length > 0)
   assert.ok(graph.partialLibraries.every(lib => lib.declarations > 0))
   assert.ok(graph.applicationModules > 1000)
@@ -156,6 +195,7 @@ if (stage === 'prepare') {
   const js = name => read(join(output, 'apps/desktop/src/app', name + '.js'))
   assert.match(js('main'), /platformBrowser\(\)\.bootstrapModule\(AppModule,/)
   assert.match(js('main'), /provideZoneChangeDetection\(\)/)
+  assert.match(js('main'), /ipc\.platform\.isDev/)
   assert.match(js('app.module'), /ɵɵdefineNgModule\(/)
   assert.match(js('app-routing.module'), /ɵɵdefineNgModule\(/)
   assert.match(js('app.component'), /ɵɵdefineComponent\(/)
@@ -168,7 +208,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-    viewport,
+    viewport, preloadSites, preload:graph.preload,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}

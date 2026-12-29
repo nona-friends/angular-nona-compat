@@ -22,13 +22,14 @@ export function nativeOptions(build) {
 export async function runWorkspace(native) {
   const {positionals, values} = parseArgs({allowPositionals: true, options: {
     project: {type: 'string'}, tsconfig: {type: 'string'},
+    'preload-plan': {type:'string'},
     'style-plan': {type:'string'}, ...(!native ? {styles:{type:'boolean'}} : {}),
     ...(native ? {elf: {type: 'boolean'}, 'skip-script': {type: 'string', multiple: true}} : {}),
   }})
   const [workspace, destination] = positionals
   if (positionals.length !== 2 || !/^[a-zA-Z0-9][\w.-]*$/.test(destination)) {
     throw Error('Usage: ' + (native ? 'angular-nona' : 'angular-nona-inspect') +
-      ' <workspace> <new-folder-name> [--project name] [--tsconfig file] [--style-plan path]' +
+      ' <workspace> <new-folder-name> [--project name] [--tsconfig file] [--style-plan path] [--preload-plan path]' +
       (native ? ' [--elf] [--skip-script path]' : ' [--styles]'))
   }
   if (values.elf && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
@@ -152,8 +153,15 @@ export async function runWorkspace(native) {
     const emitted = entry.replace(/\.ts$/, '.js')
     if (!existsSync(join(aot, emitted))) throw Error('No AOT output for ' + entry)
     const graphInput = {require, tools, aot, source, emitted, options: parsed.options}
+    if (values['preload-plan'] !== undefined) {
+      const file = realpathSync(values['preload-plan'])
+      if (inside(app,file) || inside(output,file)) throw Error('Keep the preload plan in the external toolchain')
+      const {readPreload} = await import('./preload.mjs')
+      graphInput.preload = readPreload(require('@babel/core'),source,file)
+    }
     const graph = await inspectGraph(graphInput)
     report = {project: name, entry, config, versions, input: before, ngcExit: 0, ...graph,
+      preload: graphInput.preload,
       nativeLink: 'not attempted', runtime: 'not tested'}
     if (processStyles) {
       const {prepareStyles} = await import('./styles.mjs')

@@ -138,6 +138,32 @@ The preview accepts a PostCSS plugin array and Tailwind content globs rooted
 in the staged workspace. It runs this chain on global CSS entries. Sass
 entries use Sass and expand any residual CSS imports with postcss-import.
 
+### Public build flags exposed through a preload
+
+An Electron project may read build flags in its Angular entry point. Both
+workspace commands accept an external `--preload-plan file.json` for a
+reviewed subset of those reads. Keep the plan outside the client. Its
+`entry` names a TypeScript preload relative to the workspace, `fields` lists
+the exact exposed property paths, `defines` supplies public build strings,
+and `sources` maps every traversed TypeScript file to its SHA-256 digest.
+See the [example plan](ci/unchanged/desktop-preload.json). Use the same
+public values as the original build. Never include secrets.
+
+The resolver follows one direct `contextBridge.exposeInMainWorld` call
+through relative imports and static object literals. It accepts a property
+initialized by calling an imported, zero-argument function with one return
+statement comparing a build string to a literal with `===` or `!==`.
+Only the resulting boolean is substituted during linking. The original
+emitted files and client sources are unchanged. Inspection reports source
+hashes, flag origins and qualifying reads. No preload code executes, no
+bridge object is created and no IPC method is implemented by this option.
+
+Review the pinned source chain for side effects and mutations before use.
+This option does not reproduce initialization side effects or analyze
+arbitrary program behavior. Unreviewed sources and unsupported flag
+expressions fail validation. Other uses of the exposed global, including
+calls, aliases, computed access and writes to a field, remain unresolved.
+
 ## Inspect an existing workspace (unreleased)
 
 The development package adds `angular-nona-inspect` for **build-time analysis**.
