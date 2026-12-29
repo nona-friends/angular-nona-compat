@@ -53,7 +53,7 @@ two document listeners. They still block native linking. A separate
 synthetic application exercises a different exposure and build flag,
 including execution without Electron, a preload or a global bridge.
 
-Only three JSON files are uploaded. receipt.json records input and output
+The original Desktop inspection uploads three JSON files. receipt.json records input and output
 fingerprints, package integrity, compiler versions and exit status.
 build/inspection.json lists partial libraries, external imports and free
 host references in application JS. Angular Linker transforms partial libraries
@@ -65,6 +65,42 @@ driver verifies generated selectors and CSS hashes without uploading the
 generated CSS. An independent Angular workspace exercises the installed
 native linker and computed colors, text size and padding in memory.
 The Desktop check does not test native linking, launch or routes.
+
+## Angular animation triggers
+
+The pinned Desktop entry imports OssModule, which in turn imports
+`BrowserAnimationsModule`. The graph check records this dependency. For
+runtime coverage, use the separate Angular 21.2.20 project below. The CLI
+and the original application's npm packages live in separate directories.
+
+```sh
+node ci/unchanged/animations.test.mjs out/desktop-tools out/desktop-tools/client --elf
+dir=out/desktop-tools/animations-native
+mkdir "$dir/receipts"
+docker run --rm -v "$PWD/$dir/application:/native:ro" -v "$PWD/ci/unchanged:/ci:ro" \
+  -v "$PWD/$dir/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh animations
+test "$(grep -Fxc 'PASS animations destroy 2 2' "$dir/receipts/events.log")" = 1
+```
+
+The fixture uses a standard NgModule, external HTML and CSS, Zone.js and
+Angular state triggers. The test compares the ngc output and hashes the
+input including node_modules and dist. The memory run checks intermediate
+colors, transition events, reversal, retained controls and cancellation
+during shutdown. The GTK X11 check clicks the real button and reads both
+status changes through accessibility before closing the window. It does
+not measure intermediate pixels. Omit `--elf` for the memory tests alone.
+
+The linker binds only the synchronous animations entry point. The native
+factory uses Angular's animation engine and renderer from
+`@angular/animations/browser`. In this revision the engine reads the root
+through `doc.body`. The existing logical tree supplies that reference
+directly, without a global document or a DOCUMENT provider. A native
+driver resolves tree queries and updates the text and background alpha
+channels. Only explicit opacity states and keyframes on separate text
+elements are covered. An isolated negative test imports the pinned
+upstream dialog trigger byte for byte and expects a diagnostic for its
+unsupported transform. No client code or dialog bundle is uploaded.
+These checks do not establish Desktop launch or dialog support.
 
 ## Native built-in modules
 

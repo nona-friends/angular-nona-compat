@@ -1,10 +1,11 @@
 import {
-  ApplicationModule, ApplicationRef, ErrorHandler, NgModule, RendererFactory2,
+  ApplicationModule, ApplicationRef, ErrorHandler, NgModule,
   platformCore, ɵINJECTOR_SCOPE, type ApplicationConfig, type NgModuleRef,
   type StaticProvider, type Type, type RendererType2,
 } from '@angular/core';
 import {CommonModule, PlatformLocation, ViewportScroller} from '@angular/common';
 import {openNative, type NativePlatform} from '../src/native.js';
+import {rendererProvider} from '../src/runtime.js';
 import type {TreeNode, TreeRenderer} from '../src/tree.js';
 import {queryDescendant, queryDescendants, StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
@@ -169,12 +170,12 @@ export function platformBrowser(extraProviders: StaticProvider[] = []) {
         const roots = typeof components === 'function' ? components() : components;
         if (roots?.length !== 1) throw Error('Native bootstrapModule requires one declared AOT bootstrap component');
         let ref: NgModuleRef<T> | undefined;
-        await mount(roots[0], undefined, async (_renderer, scheduling, providers = [], factory) => {
+        await mount(roots[0], undefined, async (renderer, scheduling, providers = [], factory) => {
           const platform = platformCore(extraProviders);
           try {
             ref = await startModule(platform, moduleType, [
               ErrorHandler, {provide: ɵINJECTOR_SCOPE, useValue: 'root'}, ...scheduling, ...providers,
-              ...(options.applicationProviders ?? []), {provide: RendererFactory2, useValue: factory},
+              ...(options.applicationProviders ?? []), rendererProvider(renderer, factory),
             ]);
             const app = ref.injector.get(ApplicationRef);
             if (app.components.length !== 1) throw Error('Expected one root instance');

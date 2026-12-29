@@ -31,13 +31,14 @@ function zoneRuntime({require, source}, major) {
   return {path: join(dirname(manifest), module), version}
 }
 
-function buildBridge(output, ngc, major, sheets, zone) {
+function buildBridge(output, ngc, major, sheets, zone, animations) {
   const platform = join(output, 'platform')
   mkdirSync(join(platform, 'src'), {recursive: true})
   mkdirSync(join(platform, 'workspace'))
   for (const file of ['src/controls.ts', 'src/native.ts', 'src/scene.ts', 'src/runtime.ts', 'src/tree.ts',
     'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts', 'workspace/timers.ts',
-    'workspace/viewport.ts', 'workspace/lookup.ts', 'workspace/media-query.mjs']) {
+    'workspace/viewport.ts', 'workspace/lookup.ts', 'workspace/media-query.mjs',
+    ...animations ? ['workspace/animations.ts', 'workspace/opacity-player.ts'] : []]) {
     copyFileSync(join(root, file), join(platform, file))
   }
   const scheduler = join(platform, 'src/scheduling.ts')
@@ -57,7 +58,7 @@ function buildBridge(output, ngc, major, sheets, zone) {
     compilerOptions: {strict: true, allowJs: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler',
       experimentalDecorators: true, types: [], skipLibCheck: true, rootDir: '.', outDir: './out'},
     angularCompilerOptions: {compilationMode: 'full', strictTemplates: true},
-    files: ['workspace/bridge.ts'],
+    files: ['workspace/bridge.ts', ...animations ? ['workspace/animations.ts'] : []],
   }))
   execFileSync(process.execPath, [ngc, '-p', config], {cwd: platform, stdio: 'inherit'})
   return {directory: join(platform, 'out'), bridge: join(platform, 'out/workspace/bridge.js')}
@@ -73,7 +74,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   }
   const blocked = report.externalImports.filter(dep =>
     !(dep.kind === 'node' && dep.binding) &&
-    !['@angular/platform-browser', 'zone.js'].includes(dep.specifier) &&
+    !['@angular/platform-browser', '@angular/platform-browser/animations', 'zone.js'].includes(dep.specifier) &&
     !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
       i.module === dep.module && i.specifier === dep.specifier)))
   const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
@@ -108,10 +109,23 @@ export async function buildNative({graphInput, report, options, values, output, 
   const styles = prepared.sheets
   const zone = polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')
     ? zoneRuntime(graphInput, major) : null
-  const platform = buildBridge(output, ngc, major, styles, zone)
+  const animations = report.externalImports.some(dep => dep.specifier === '@angular/platform-browser/animations')
+  if (animations) {
+    const lock = JSON.parse(readFileSync(join(graphInput.source, 'package-lock.json'), 'utf8'))
+    const pinned = lock.packages['node_modules/@angular/animations']?.version
+    if (version !== '21.2.20' || pinned !== version ||
+        graphInput.require('@angular/animations/package.json').version !== version) {
+      throw Error('Native BrowserAnimationsModule requires matching Angular 21.2.20 and locked @angular/animations')
+    }
+  }
+  const platform = buildBridge(output, ngc, major, styles, zone, animations)
   platform.entryCode = prepared.linked
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
   const versions = {...report.versions}
+  if (animations) {
+    platform.animations = join(platform.directory, 'workspace/animations.js')
+    versions['@angular/animations'] = version
+  }
   if (zone) {
     platform.zone = zone.path
     versions['zone.js'] = zone.version

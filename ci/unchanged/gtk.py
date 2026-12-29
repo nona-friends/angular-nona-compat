@@ -64,6 +64,18 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "animations":
+    find(a.ROLE_LABEL, "Ready")
+    for expected in ("bright 240ms 1 / 1", "dim 240ms 2 / 2"):
+        click(find(a.ROLE_PUSH_BUTTON, "Toggle"))
+        until(expected, lambda nodes: label(nodes, "Fade") and label(nodes, expected))
+        print("PASS GTK animation events", expected, flush=True)
+    with open("/receipts/events.log", encoding="utf-8") as events:
+        assert "PASS animations destroy" not in events.read()
+    key("alt+F4")
+    sys.exit(0)
+
+
 if sys.argv[3] == "builtins":
     find(a.ROLE_LABEL, "Ready")
     click(find(a.ROLE_PUSH_BUTTON, "Run"))

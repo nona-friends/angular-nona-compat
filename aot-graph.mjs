@@ -539,6 +539,8 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
           throw Error('Unexpected native import in ' + display(args.importer) + ': ' + args.path)
         }
         if (platform && args.path === '@angular/platform-browser') return {path: platform.bridge}
+        if (platform?.animations && args.path === '@angular/platform-browser/animations' &&
+            args.kind === 'import-statement') return {path: platform.animations}
         if (platform?.zone && args.path === 'zone.js' && args.kind === 'import-statement') return {path: platform.zone}
         const kind = platformImport(args.path)
         if (!kind) return

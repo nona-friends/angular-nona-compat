@@ -53,6 +53,14 @@ focus, form ownership, event targets and limited traversal for controls.
 The runtime exposes four NodeFilter constants, without a global window or
 document. A per-window history stack has no OS back-button integration.
 
+Projects using synchronous `BrowserAnimationsModule` can try the
+[opacity transition check](ci/unchanged/README.md#angular-animation-triggers)
+with Angular **21.2.20** and matching locked `@angular/animations`. This
+experimental path links Angular's trigger engine and plays opacity keyframes
+on individual text elements. It requires explicit values. Transforms, automatic
+style measurement, animation of a group of controls, Web Animations and the
+asynchronous provider are outside this preview.
+
 For existing projects the linker can bind static imports and literal
 `require()` calls for `buffer`, `events`, `path`, `stream`, `url` and `util`.
 Both `events` and `node:events`, for example, resolve to one module in

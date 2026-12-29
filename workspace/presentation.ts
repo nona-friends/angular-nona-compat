@@ -20,6 +20,13 @@ function direction(css:StyleEngine, node:TreeNode, kind:string) {
   return kind;
 }
 
+function translucent(color:unknown, opacity:number) {
+  const hex = String(color);
+  if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex)) throw Error('Unsupported native opacity color ' + hex);
+  const alpha = Math.round(opacity * parseInt(hex.slice(7) || 'ff', 16));
+  return hex.slice(0,7) + alpha.toString(16).padStart(2,'0');
+}
+
 function appearance(css:StyleEngine,node:TreeNode,kind:string,props:Record<string,unknown>) {
   const s=css.computed(node);
   const px=(key:string)=>{
@@ -53,6 +60,13 @@ function appearance(css:StyleEngine,node:TreeNode,kind:string,props:Record<strin
     props.lineHeight=Math.ceil(size*1.2);
   }
   if (kind==='row'||kind==='column'||kind==='text') props.pointerEvents=true;
+  if (!node.properties.has('native:animation')) return;
+  const opacity = Number(node.properties.get('native:animation-opacity') ?? (s.get('opacity') || '1'));
+  if (opacity !== 1) {
+    if (kind !== 'text' || !(opacity >= 0 && opacity <= 1)) throw Error('Unsupported native opacity on ' + kind);
+    props.color = translucent(props.color,opacity);
+    props.background = translucent(props.background,opacity);
+  }
 }
 
 interface Pointer {button:number; x:number; y:number; modifiers?:number}

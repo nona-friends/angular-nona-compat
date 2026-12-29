@@ -41,6 +41,7 @@ export class TreeNode extends NativeEventTarget {
   get nodeType() { return this.kind === 'element' ? 1 : this.kind === 'text' ? 3 : 8; }
   get tagName() { return this.name.toUpperCase(); }
   get childNodes() { return this.children; }
+  get parentNode(): TreeNode | null { return this.parent; }
   get parentElement(): TreeNode | null { return this.parent?.kind === 'element' ? this.parent : null; }
   get isConnected() { return this.ownerDocument?.body.contains(this) === true; }
   get id() { return String(this.properties.get('id') ?? this.getAttribute('id') ?? ''); }
@@ -99,7 +100,12 @@ export class TreeNode extends NativeEventTarget {
   readonly styles = new Map<string, string>();
   readonly style = new Proxy(Object.create(null), {
         get: (_, key) => key === 'setProperty' ? (name: string, value: string) => this.styles.set(name, value) : key === 'removeProperty' ? (name: string) => { const old = this.styles.get(name) ?? ''; this.styles.delete(name); return old; } : key === 'getPropertyValue' ? (name: string) => this.styles.get(name) ?? '' : this.styles.get(String(key)) ?? '',
-    set: (_, key, value) => { this.styles.set(String(key), String(value)); return true; },
+    set: (_, key, value) => {
+      const changed = this.styles.get(String(key)) !== String(value);
+      this.styles.set(String(key), String(value));
+      if (changed && key === 'opacity' && this.properties.has('native:animation')) this.ownerDocument?.invalidate?.();
+      return true;
+    },
   });
   get checked() { return Boolean(this.properties.get('checked') ?? this.hasAttribute('checked')); }
   set checked(value: boolean) { this.properties.set('checked', Boolean(value)); }

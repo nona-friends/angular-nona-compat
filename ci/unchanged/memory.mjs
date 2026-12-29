@@ -58,7 +58,7 @@ const flatten=n=>n?[n,...n.children.flatMap(flatten)]:[];
 const all=kind=>flatten(win?.root).filter(n=>n.kind===kind);
 const captions=()=>all('text').map(n=>n.props.text);
 const button=name=>all('button').find(n=>n.props.text===name);
-const flush=()=>['zone','close-error'].includes(process.argv[2]) ? app.frameApplied() : app.applied();
+const flush=()=>['zone','close-error','animations'].includes(process.argv[2]) ? app.frameApplied() : app.applied();
 async function until(test){
   const start=performance.now();
   while(!test()){
@@ -245,6 +245,57 @@ if(ctx.rejectBootstrap){
   assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
+} else if(process.argv[2]==='animations'){
+  assert.equal('Element' in ctx,false);
+  assert.equal('HTMLElement' in ctx,false);
+  const page=app.instance;
+  const control=button('Toggle');
+  const sample=()=>all('text').find(node=>node.props.text==='Fade');
+  await until(()=>sample()?.props.color==='#12345633' && captions().includes('Ready'));
+  const text=sample();
+  const frames=[text.props.color], events=[], elapsed=[];
+  const midway=process.argv.includes('--close-midway');
+  const reverse=process.argv.includes('--reverse');
+  let interrupted=0;
+  for(const [from,to,end] of [['dim','bright','#123456'],['bright','dim','#12345633']]){
+    const started=performance.now();
+    await emit(control,'activate');
+    events.push('fade start '+from+' '+to+' 240');
+    await until(()=>{
+      const color=text.props.color;
+      if(!/^#123456[0-9a-f]{2}$/i.test(color)) return false;
+      const alpha=parseInt(color.slice(-2),16);
+      if(reverse && from==='dim') return alpha>=0x65 && alpha<0xc0;
+      return alpha>=0x34 && alpha<=0xfe;
+    });
+    assert.equal(text,sample());
+    assert.deepEqual([...page.trace],events);
+    frames.push(text.props.color);
+    if(midway) break;
+    events.push('fade done '+from+' '+to+' 240');
+    if(reverse && from==='dim'){
+      interrupted=parseInt(text.props.color.slice(-2),16);
+      continue;
+    }
+    if(reverse) assert.ok(parseInt(text.props.color.slice(-2),16)<=interrupted+4, 'Opacity jumped on interruption');
+    const n=events.length/2;
+    await until(()=>text.props.color===end && captions().includes(to+' 240ms '+n+' / '+n));
+    elapsed.push(performance.now()-started);
+    assert.equal(control,button('Toggle'));
+    assert.equal(text,sample());
+    assert.deepEqual([...page.trace],events);
+    frames.push(end);
+  }
+  app.close();
+  assert.equal(control.events.size,0);
+  const finalColor=text.props.color;
+  // Check after the event loop drains so a surviving timer cannot pass silently.
+  process.once('beforeExit',()=>{
+    assert.equal(text.props.color,finalColor);
+    assert.deepEqual([...page.trace],events);
+    assert.deepEqual(errors,[]);
+    console.log('ANIMATION '+JSON.stringify({events,frames,elapsed}));
+  });
 } else if(process.argv[2]==='builtins'){
   const util=process.getBuiltinModule('node:util');
   assert.equal(ctx.TextEncoder,util.TextEncoder);
