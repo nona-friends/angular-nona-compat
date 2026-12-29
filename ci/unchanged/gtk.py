@@ -61,7 +61,7 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
-if sys.argv[3] == "zone":
+if sys.argv[3] in ("zone", "zone-destroy"):
     find(a.ROLE_LABEL, "In zone true")
 
     def size(nodes):
@@ -75,7 +75,8 @@ if sys.argv[3] == "zone":
     # logical client bounds and listener counts, not outer pixel sizes.
     def changed(nodes):
         value = size(nodes)
-        if value and value[2] == value[3] and value[2] > old[2] and value[4] == 1:
+        if (value and value[2] == value[3] and value[2] > old[2] and value[4] == 1
+                and label(nodes, f"Guarded {value[2] + 1}")):
             if (value[0] - old[0]) * direction > 24 and (value[1] - old[1]) * direction > 24:
                 return value
 
@@ -84,12 +85,15 @@ if sys.argv[3] == "zone":
         subprocess.run(["xdotool", "windowsize", "--sync", wid, str(width), str(height)],
                        timeout=5, check=True)
         old = until("native resize and listener agreement", changed)
-        print("PASS GTK resize", old)
+        print("PASS GTK resize and guarded listener", old)
     for count in range(2):
         click(find(a.ROLE_PUSH_BUTTON, f"Count {count}"))
         find(a.ROLE_PUSH_BUTTON, f"Count {count + 1}")
     print("PASS zone.js NgModule, two clicks and ordinary field updates after Promise and timer")
-    key("alt+F4")
+    if sys.argv[3] == "zone-destroy":
+        click(find(a.ROLE_PUSH_BUTTON, "Destroy module"))
+    else:
+        key("alt+F4")
     sys.exit(0)
 
 assert sys.argv[3] == "todomvc"

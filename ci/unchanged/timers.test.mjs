@@ -67,6 +67,36 @@ test('reject detached timer references, aliases and indirect global calls', () =
   }
 })
 
+test('a resize subscription can test window availability without claiming browser support', () => {
+  const condition = 'if (typeof window !== "undefined")'
+  const setup = 'this.lifetime = new AbortController(); this.sync();'
+  const subscribe = 'window.addEventListener("resize", this.sync.bind(this), {signal:this.lifetime.signal});'
+  const simple = 'window.addEventListener("resize", update);'
+  for (const body of [simple, '{' + setup + subscribe + '}']) {
+    const code = condition + body
+    const out = link(code)
+    assert.deepEqual(out.globals.map(s => [s.adapter,!!s.guard]), [['viewport',true],['viewport',false]])
+    assert.deepEqual(hostReferences(babel,code,'src/main.js').globals, out.globals)
+    assert.match(out.code, /typeof _nativeViewport\w* !== "undefined"/)
+    assert.equal(link(out.code).globals.length,0)
+  }
+  for (const code of ['typeof window', 'if (typeof window === "undefined") ' + simple,
+    condition + ' { openBrowser(); ' + simple + ' }', condition + simple + ' else fallback();',
+    condition + ' { ' + setup.replace('sync','other') + subscribe + ' }',
+    condition + ' { ' + setup + subscribe.replace('lifetime','other') + ' }',
+    condition + ' { ' + setup + subscribe.replace('resize','click') + ' }',
+    condition + ' { ' + setup + subscribe.replace('bind(this)','bind(other)') + ' }',
+    'function f(AbortController){' + condition + '{' + setup + subscribe + '}}',
+    condition + ' { let window = target; ' + simple + ' }',
+    condition + ' { window.addEventListener(topic, update); }']) {
+    const out = link(code)
+    assert.ok(out.globals.some(s => s.key === 'window' && !s.adapter), code)
+    assert.match(out.code, /typeof window/, code)
+  }
+  const local = 'function f(window) { ' + condition + simple + ' }'
+  assert.equal(link(local).code,local)
+})
+
 test('only size reads and explicit resize subscriptions can use the native viewport', () => {
   for (const code of ['window.innerWidth = 0;', 'window.innerHeight++;', 'delete window.innerHeight;',
     'for (window.innerHeight of values) {}', '[window.innerWidth] = size;', '({w:window.innerWidth}=size);',

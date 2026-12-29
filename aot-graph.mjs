@@ -67,6 +67,50 @@ function dimensionRead(t, path) {
   return parent.callee !== node && parent.tag !== node
 }
 
+// A browser test is not generally a viewport test. Accept only a positive
+// guard dedicated to a resize listener. A setup block may allocate a signal
+// and call the same bound method once to initialize its dimensions.
+function resizeGuard(t, path) {
+  const unary = path.parentPath
+  if (!unary.isUnaryExpression({operator:'typeof'})) return false
+  const test = unary.parentPath
+  const branch = test.parentPath
+  if (!test.isBinaryExpression({operator:'!=='}) || test.node.left !== unary.node ||
+      !t.isStringLiteral(test.node.right,{value:'undefined'}) ||
+      !branch.isIfStatement() || branch.node.test !== test.node || branch.node.alternate) return false
+
+  const body = branch.node.consequent
+  const lines = t.isBlockStatement(body) ? body.body : [body]
+  if (!lines.length || lines.length > 3 || !lines.every(line => t.isExpressionStatement(line))) return false
+  const listen = lines.at(-1).expression
+  const member = (node, key) => t.isMemberExpression(node) && !node.computed &&
+    t.isIdentifier(node.property) && (!key || node.property.name === key)
+  const own = node => member(node) && t.isThisExpression(node.object)
+  if (!t.isCallExpression(listen) || !member(listen.callee,'addEventListener') ||
+      !t.isIdentifier(listen.callee.object,{name:'window'}) ||
+      !t.isStringLiteral(listen.arguments[0],{value:'resize'})) return false
+  const [,callback,options] = listen.arguments
+  if (lines.length === 1) return listen.arguments.length === 2 &&
+    (t.isIdentifier(callback) || own(callback) || t.isFunctionExpression(callback) || t.isArrowFunctionExpression(callback))
+
+  const initial = lines.at(-2).expression
+  if (!t.isCallExpression(initial) || !own(initial.callee) || initial.arguments.length ||
+      !t.isCallExpression(callback) || !member(callback.callee,'bind') ||
+      !own(callback.callee.object) || initial.callee.property.name !== callback.callee.object.property.name ||
+      callback.arguments.length !== 1 || !t.isThisExpression(callback.arguments[0])) return false
+  if (lines.length === 2) return listen.arguments.length === 2
+
+  const assignment = lines[0].expression
+  if (!t.isAssignmentExpression(assignment,{operator:'='}) || !own(assignment.left) ||
+      !t.isNewExpression(assignment.right) || assignment.right.arguments.length ||
+      !t.isIdentifier(assignment.right.callee,{name:'AbortController'}) || path.scope.getBinding('AbortController') ||
+      listen.arguments.length !== 3 || !t.isObjectExpression(options) || options.properties.length !== 1) return false
+  const signal = options.properties[0]
+  return t.isObjectProperty(signal) && !signal.computed && t.isIdentifier(signal.key,{name:'signal'}) &&
+    member(signal.value,'signal') && own(signal.value.object) &&
+    assignment.left.property.name === signal.value.object.property.name
+}
+
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
 export function hostReferences(babel, code, module, imports) {
@@ -101,6 +145,10 @@ export function hostReferences(babel, code, module, imports) {
       }
       if (name === 'window' && direct) {
         const parent = cursor.parent
+        if (cursor === path && resizeGuard(t, path)) {
+          site.adapter = 'viewport'
+          site.guard = true
+        }
         const dimension = method === 'innerWidth' || method === 'innerHeight'
         if (dimension && dimensionRead(t, cursor)) {
           site.adapter = 'viewport'
@@ -116,7 +164,8 @@ export function hostReferences(babel, code, module, imports) {
           const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
           aliases.set(exported, path.scope.getProgramParent().generateUidIdentifier(hint).name)
         }
-        edits.push([cursor.node.start, cursor.node.end, aliases.get(exported) + '.' + method])
+        const replacement = aliases.get(exported) + (site.guard ? '' : '.' + method)
+        edits.push([cursor.node.start, cursor.node.end, replacement])
       }
       if (hostName.test(name)) found.push(site)
       if (!site.adapter && timer.test(name)) found.push(site)

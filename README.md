@@ -71,6 +71,9 @@ are unsupported. Known indirect timer references, detached global receivers
 and computed access to unknown globals stop the build. Dependencies keep
 their own timer calls. One application owns the pool per bundle. It drains
 when the window closes, the application is destroyed or bootstrap rejects.
+Native cleanup runs after synchronous Angular destruction, including timers
+scheduled by component teardown. An exception in an application destroy
+listener still propagates. Angular can skip later callbacks in this case.
 This does not cover unrelated top-level exceptions before bootstrap.
 The `timerCalls` arrays in the inspection and build reports list locations
 in emitted JS. Inspection alone does not run these calls.
@@ -83,9 +86,13 @@ allocation. Repeated allocations of the same size do not dispatch resize.
 Direct function listeners support removal, `once` and cancellation by
 `AbortSignal`. The event has a logical window target and is non-cancelable.
 The linker only accepts a literal resize event name for these direct window
-calls. Capture, string handlers, arbitrary EventTarget methods, feature tests
-on a global window and browser layout queries remain unsupported. See
-`viewportSites` in native.json for the linked application references.
+calls. A positive `if (typeof window !== "undefined")` can guard a resize
+subscription on its own. The block may also initialize the same bound method
+once, optionally with a new AbortController for that subscription. Only the
+guard reads the native viewport binding. There is no global window. Other
+platform checks, branches with `else`, capture, arbitrary EventTarget methods
+and browser layout queries remain unsupported. Guarded references appear
+with `guard: true` in the `viewportSites` list in native.json.
 
 The style adapter handles a subset of selectors, component scoping, variables,
 visibility, flex direction, spacing, text size, alignment and hex colors.
@@ -154,9 +161,17 @@ The CLI reads angular.json and the npm lock. Select an application in a
 multi-project workspace with `--project name`. Use `--tsconfig relative/file.json`
 when the upstream build chooses a more specific renderer configuration.
 The output folder name must be a single new directory under the tools directory.
-The command copies the workspace excluding Git metadata, node_modules,
-.angular and dist. It rejects symlinks, invokes the matching Angular compiler,
-resolves aliases against emitted JS and runs Angular Linker on partial libraries.
+Both commands use the build target's default configuration for the entry
+and TypeScript configuration. An explicit `--tsconfig` takes precedence.
+The compiler copy excludes Git metadata, node_modules, .angular and dist.
+Before and after compilation the tool also checks the three excluded build
+and dependency directories for changes, including new files, empty folders
+and link destinations. It never follows those links or includes the private
+check in reports. Large installations take additional time to read.
+Links in staged inputs are rejected. The tool invokes the matching Angular
+compiler, resolves aliases against emitted JS and runs Angular Linker on
+partial libraries. Destroying the public Angular application or module
+reference releases the native window after synchronous destroy hooks.
 
 Inspect `analysis/inspection.json` for free host references in participating
 application JS and external imports across the graph. Locations refer to the

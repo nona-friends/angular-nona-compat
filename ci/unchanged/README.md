@@ -104,10 +104,24 @@ Desktop profile (Angular 21.2.20, zone.js 0.15.1) and against the TodoMVC
 profile (21.2.11, 0.16.1, event coalescing enabled). This synthetic probe
 measures scheduling and direct host timers. The fixture keeps a long timeout
 alive across both clicks. Teardown has to cancel it for the process to exit.
-Separate processes check an early rejected bootstrap with a live interval
-and a throwing destroy handler. Each process must exit on its own. The
-Desktop inspection checks the two idle timer call sites without running
-any client code. No application feature coverage is inferred from the probe.
+Separate processes cover bootstrap rejection, window construction failure,
+native close, and public Angular module and application destruction. A component
+constructor or an environment provider factory can register a throwing
+application listener. The exception must still reach the caller. The native
+window must close and release listeners even if Angular stops running hooks.
+A successful component destroy hook schedules a second long timeout. Each
+process must exit on its own with no live application timers.
+The resize probe compares all emitted application modules with an ordinary
+ngc build before linking. The input files and directory listing must stay
+unchanged. The independent component reads the initial size and registers a
+bound resize handler inside a window availability check. Its count must match
+the direct handler count plus the initial call on both native resizes.
+Desktop inspection checks the guard and listener in the emitted dialog
+service. This does not execute dialog positioning or exercise an overlay.
+
+Desktop inspection checks the unqualified menu timer and both window idle
+timer calls in the emitted application component. The probe does not execute
+the Desktop component or count any application scenario as passed.
 
 The independent probe observes native window sizes through a direct listener
 and an Angular HostListener. In memory it checks deduplication, removal during

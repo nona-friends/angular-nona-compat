@@ -5,10 +5,40 @@ import {basename, join, resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {test} from 'node:test'
 import {emittedOptions, globalUses, platformImport, declarationCount} from '../../aot-graph.mjs'
+import {unstagedDigest} from '../../workspace/compile.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const require = createRequire(join(tools, 'package.json'))
 const cli = process.argv[3] ? resolve(process.argv[3]) : join(tools, 'node_modules/angular-nona-compat/inspect-cli.mjs')
+
+test('installed dependencies, caches and old output are checked even outside the AOT copy', () => {
+  const root = mkdtempSync(join(tools,'unstaged-'))
+  const digest = () => {
+    const check = unstagedDigest()
+    for (const item of readdirSync(root,{withFileTypes:true})) check.visit(join(root,item.name),item)
+    return check.finish()
+  }
+  try {
+    for (const name of ['dist','.angular','node_modules']) {
+      const path = join(root,name)
+      const initial = digest()
+      mkdirSync(path)
+      const empty = digest()
+      assert.notEqual(empty,initial)
+      const data = Buffer.alloc(256 * 1024 + 1)
+      writeFileSync(join(path,'generated'),data)
+      const added = digest()
+      assert.notEqual(added,empty)
+      data[data.length - 1] = 1
+      writeFileSync(join(path,'generated'),data)
+      assert.notEqual(digest(),added)
+      rmSync(join(path,'generated'))
+      assert.equal(digest(),empty)
+    }
+  } finally {
+    rmSync(root,{recursive:true,force:true})
+  }
+})
 
 test('project aliases and platform imports', () => {
   const source = resolve('workspace')
@@ -87,6 +117,10 @@ test('ordinary standalone application, preserved inputs and output, no applicati
   }
   try {
     mkdirSync(join(client, 'src/shared'), {recursive: true})
+    for (const name of ['dist','.angular','node_modules']) {
+      mkdirSync(join(client,name))
+      writeFileSync(join(client,name,'outside.ts'),'unrelated previous output')
+    }
     for (const [path, obj] of Object.entries(data)) {
       writeFileSync(join(client, path), typeof obj === 'string' ? obj : JSON.stringify(obj))
     }
@@ -97,6 +131,8 @@ test('ordinary standalone application, preserved inputs and output, no applicati
     const read = path => readFileSync(join(tools, output('result'), path), 'utf8')
     const receipt = read('inspection.json')
     const graph = JSON.parse(receipt)
+    assert.equal(graph.input.count,Object.keys(data).length)
+    assert.ok(!receipt.includes('outside.ts'))
     assert.equal(graph.entry, 'src/main.ts')
     assert.equal(graph.applicationModules, 3)
     assert.ok(graph.partialLibraries.some(lib =>

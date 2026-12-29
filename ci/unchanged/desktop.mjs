@@ -143,12 +143,13 @@ if (stage === 'prepare') {
   assert.doesNotMatch(generated.join('\n'),/@(?:tailwind|import|apply)\b/i)
   assert.ok(graph.globals.some(i => i.module === 'apps/desktop/src/app/app.component.js' &&
     i.key === 'ipc.platform.reloadProcess'))
-  const timers = graph.timerCalls.filter(site => site.module === 'apps/desktop/src/app/app.component.js' &&
-    site.key.startsWith('window.'))
-  assert.deepEqual(timers.map(site => site.key), ['window.clearTimeout','window.setTimeout'])
+  const timers = graph.timerCalls.filter(site => site.module === 'apps/desktop/src/app/app.component.js')
+  assert.deepEqual(timers.map(site => site.key), ['setTimeout','window.clearTimeout','window.setTimeout'])
   assert.ok(timers.every(site => site.adapter === 'timer' && site.line > 0 && site.column > 0))
   const viewport = graph.globals.filter(site => site.adapter === 'viewport')
   assert.equal(viewport.filter(site => site.key === 'window.innerWidth').length,3)
+  assert.deepEqual(viewport.filter(site => site.module === 'libs/components/src/dialog/dialog.service.js')
+    .map(site => [site.key, !!site.guard]), [['window',true],['window.addEventListener',false]])
   assert.deepEqual(viewport.filter(site => site.module.endsWith('/spotlight.service.js')).map(site => site.key),
     ['window.addEventListener','window.removeEventListener'])
   assert.ok(graph.globals.some(site => !site.adapter && site.key === 'window.getComputedStyle'))
