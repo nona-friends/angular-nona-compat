@@ -1,19 +1,58 @@
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {createRequire} from 'node:module'
-import {existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs'
+import {closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync,
+  realpathSync, rmSync, writeFileSync} from 'node:fs'
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {parseArgs} from 'node:util'
 import {inspectGraph} from '../aot-graph.mjs'
 
-export function nativeOptions(build) {
+// Check existing installations, caches and previous builds without copying
+// them into the compiler input. Hash link targets as text, never traverse
+// package manager links into external directories.
+export function unstagedDigest() {
+  const digest = createHash('sha256')
+  let buffer
+  function visit(path, item) {
+    digest.update(path + '\0')
+    if (item.isSymbolicLink()) digest.update('link\0' + readlinkSync(path) + '\0')
+    else if (item.isDirectory()) {
+      digest.update('dir\0')
+      for (const child of readdirSync(path,{withFileTypes:true})
+        .sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+        visit(join(path,child.name),child)
+      }
+    } else if (item.isFile()) {
+      buffer ??= Buffer.allocUnsafe(256 * 1024)
+      const file = createHash('sha256')
+      const fd = openSync(path,'r')
+      try {
+        for (;;) {
+          const size = readSync(fd,buffer)
+          if (!size) break
+          file.update(buffer.subarray(0,size))
+        }
+      } finally { closeSync(fd) }
+      digest.update('file\0').update(file.digest())
+    } else throw Error('Unsupported workspace file type: ' + path)
+  }
+  return {visit, finish: () => digest.digest('hex')}
+}
+
+function buildOptions(build) {
   const selected = build?.defaultConfiguration
   const config = selected ? build.configurations?.[selected] : {}
-  if (!config) throw Error('angular.json: missing default configuration ' + selected)
-  const options = {...build?.options, ...config}
+  if (!config || (selected && !Object.hasOwn(build.configurations, selected))) {
+    throw Error('angular.json: missing default configuration ' + selected)
+  }
+  return {...build?.options, ...config}
+}
+
+export function nativeOptions(build) {
+  const options = buildOptions(build)
   for (const key of ['fileReplacements', 'define', 'externalDependencies', 'loader']) {
     if (Object.keys(options[key] ?? {}).length) {
-      throw Error('angular.json: unsupported ' + key + ' in ' + (selected ?? 'build.options'))
+      throw Error('angular.json: unsupported ' + key + ' in ' + (build?.defaultConfiguration ?? 'build.options'))
     }
   }
   return options
@@ -75,13 +114,18 @@ export async function runWorkspace(native) {
   // application or package scripts are used. Check additions as well as edits.
   function snapshot(copy) {
     const digest = createHash('sha256')
+    const unstaged = unstagedDigest()
     let count = 0
     function visit(dir) {
       if (copy) mkdirSync(join(source, dir))
       for (const item of readdirSync(join(app, dir), {withFileTypes: true})
         .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-        if (['node_modules', '.angular', '.git', 'dist'].includes(item.name)) continue
+        if (item.name === '.git') continue
         const path = dir + item.name
+        if (['node_modules', '.angular', 'dist'].includes(item.name)) {
+          unstaged.visit(join(app,path),item)
+          continue
+        }
         digest.update(path + '\0')
         if (item.isDirectory()) visit(path + '/')
         else {
@@ -98,7 +142,7 @@ export async function runWorkspace(native) {
       }
     }
     visit('')
-    return {count, sha256: digest.digest('hex')}
+    return {input:{count, sha256:digest.digest('hex')}, unstaged:unstaged.finish()}
   }
 
   mkdirSync(output)
@@ -111,7 +155,7 @@ export async function runWorkspace(native) {
     const [name, project] = projects[0]
     const build = (project.architect ?? project.targets)?.build
     const processStyles = native || values.styles || values['style-plan']
-    const options = processStyles ? nativeOptions(build) : build?.options ?? {}
+    const options = processStyles ? nativeOptions(build) : buildOptions(build)
     const entry = local(options.browser ?? options.main)
     const config = local(values.tsconfig ?? options.tsConfig)
     if (!entry.endsWith('.ts') || entry.endsWith('.d.ts')) throw Error('Expected Angular TypeScript entry')
@@ -153,7 +197,7 @@ export async function runWorkspace(native) {
     if (!existsSync(join(aot, emitted))) throw Error('No AOT output for ' + entry)
     const graphInput = {require, tools, aot, source, emitted, options: parsed.options}
     const graph = await inspectGraph(graphInput)
-    report = {project: name, entry, config, versions, input: before, ngcExit: 0, ...graph,
+    report = {project: name, entry, config, versions, input: before.input, ngcExit: 0, ...graph,
       nativeLink: 'not attempted', runtime: 'not tested'}
     if (processStyles) {
       const {prepareStyles} = await import('./styles.mjs')
@@ -170,7 +214,12 @@ export async function runWorkspace(native) {
     }
   } finally {
     try {
-      if (before && snapshot(false).sha256 !== before.sha256) throw Error('Application inputs changed')
+      if (before) {
+        const after = snapshot(false)
+        if (after.input.sha256 !== before.input.sha256 || after.unstaged !== before.unstaged) {
+          throw Error('Application inputs changed')
+        }
+      }
       if (report) write(join(output, 'inspection.json'), report)
       if (styles) {
         if (!native) {

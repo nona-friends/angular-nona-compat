@@ -139,10 +139,8 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
     dispose: disposeTimers,
     start,
   });
-  if (opened.app.destroyed) disposeTimers();
-  // Angular notifies ApplicationRef listeners before the component hooks.
-  // Let synchronous ngOnDestroy callbacks finish before draining the pool.
-  else opened.app.onDestroy(() => queueMicrotask(disposeTimers));
+  // openNative runs the platform disposer after synchronous destroy hooks,
+  // including when application code destroys the Angular module directly.
   nativeHost.ready?.(opened);
   return opened.app;
 }

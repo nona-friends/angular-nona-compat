@@ -41,19 +41,24 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '  void platformBrowser().bootstrapModule(class NoRoot {}).catch(error => (globalThis as any).rejected = error.message);',
       '} else {',
       '  void platformBrowser().bootstrapModule(AppModule, {applicationProviders:[provideZoneChangeDetection(' +
-        (process.argv.includes('--coalesce') ? '{eventCoalescing: true}' : '') + ')]});',
+        (process.argv.includes('--coalesce') ? '{eventCoalescing: true}' : '') + ')]})',
+      '    .then(ref => { (globalThis as any).testModule = ref; }, error => {',
+      '      if (!(globalThis as any).failWindow) throw error;',
+      '      (globalThis as any).startupError = error.message;',
+      '    });',
       '}',
     ].join('\n'),
     'src/app.module.ts': [
       'import "zone.js";',
-      'import {ApplicationRef, Component, inject, NgModule, NgZone} from "@angular/core";',
+      'import {ApplicationRef, Component, ENVIRONMENT_INITIALIZER, inject, NgModule, NgZone} from "@angular/core";',
       'import {BrowserModule} from "@angular/platform-browser";',
       '@Component({standalone:false, selector:"app-root", templateUrl:"./page.html"})',
       'class Page { count = 0; active = NgZone.isInAngularZone();',
       '  private timer = window.setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
       '  private pending?: number;',
-      '  constructor(){ if ((globalThis as any).failClose) inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") }) }',
+      '  constructor(){ if ((globalThis as any).failClose && !(globalThis as any).failFactory) failOnClose(); }',
       '  private owned = window.setTimeout(() => { throw Error("Timer survived close") }, 60000);',
+      '  stop(){ (globalThis as any).testModule.destroy(); }',
       '  increment(){',
       '    NgZone.assertInAngularZone();',
       '    if ((globalThis as any).Zone.currentTask?.type !== "eventTask") throw Error("Expected eventTask");',
@@ -65,10 +70,22 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '      this.pending = window.setTimeout((n: number) => { NgZone.assertInAngularZone(); this.count += n }, 0, 1);',
       '    });',
       '  }',
-      '  ngOnDestroy(){ window.clearInterval(this.timer); (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1 } }',
-      '@NgModule({declarations:[Page], imports:[BrowserModule], bootstrap:[Page]}) export class AppModule {}',
+      '  ngOnDestroy(){',
+      '    window.clearInterval(this.timer);',
+      '    window.setTimeout(() => { throw Error("Destroy hook timer survived teardown") }, 60000);',
+      '    const count = ((globalThis as any).destroyed ?? 0) + 1;',
+      '    (globalThis as any).destroyed = count;',
+      '    console.log("PASS zone destroy " + this.count + " " + count);',
+      '  } }',
+      'function failOnClose(){ inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") }); }',
+      '@NgModule({declarations:[Page], imports:[BrowserModule], bootstrap:[Page], providers:[',
+      '  {provide:ENVIRONMENT_INITIALIZER, multi:true, useFactory: () => {',
+      '    if ((globalThis as any).failFactory) failOnClose();',
+      '    return () => {};',
+      '  }}]}) export class AppModule {}',
     ].join('\n'),
-    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>',
+    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>' +
+      '<button (click)="stop()">Destroy module</button>',
   }
   try {
     mkdirSync(join(client, 'src'), {recursive:true})
@@ -81,18 +98,20 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     const proof = JSON.parse(readFileSync(join(output,'native.json'), 'utf8'))
     const graph = JSON.parse(readFileSync(join(output,'inspection.json'), 'utf8'))
     assert.deepEqual(proof.timerCalls, graph.timerCalls)
-    assert.equal(proof.timerCalls.length, 10)
-    assert.equal(graph.globals.filter(site => site.adapter === 'timer').length, 9)
+    assert.equal(proof.timerCalls.length, 11)
+    assert.equal(graph.globals.filter(site => site.adapter === 'timer').length, 10)
     assert.match(readFileSync(join(output,'aot/src/main.js'), 'utf8'), /window\.setTimeout/)
     assert.equal(proof.versions['zone.js'], versions['node_modules/zone.js'].version)
     assert.deepEqual(proof.skippedPolyfills, [])
     assert.ok(proof.dependencies.includes('node_modules/zone.js/fesm2015/zone.js'))
     if (elf) assert.match(proof.elf.sha256, /^[0-9a-f]{64}$/)
-    for (const scenario of ['zone','reject','close-error']) {
-      const run = spawnSync(process.execPath, [memory, scenario], {cwd: output, encoding:'utf8', timeout:15000})
+    for (const scenario of [['zone','--close'], ['zone','--destroy-module'], ['zone','--fail-window'],
+      ['reject'], ['close-error'], ['close-error','--destroy-module'], ['close-error','--destroy-app'],
+      ['close-error','--early-listener','--destroy-module'], ['close-error','--early-listener','--destroy-app']]) {
+      const run = spawnSync(process.execPath, [memory, ...scenario], {cwd: output, encoding:'utf8', timeout:15000})
       assert.ifError(run.error)
-      assert.equal(run.status, 0, run.stderr.slice(-1800))
-      console.log(run.stdout)
+      assert.equal(run.status, 0, scenario.join(' ') + '\n' + run.stderr.slice(-1800))
+      console.log(scenario.join(' '),run.stdout)
     }
     if (process.argv.includes('--keep')) console.log('Target ' + basename(output))
   } finally {
