@@ -18,14 +18,25 @@ For the exact scope of recorded runs, see the source checkout's
 Use a separate directory for the toolchain. The workspace keeps its original
 `src/main.ts`, ordinary HTML, component and global CSS, package manifest,
 lockfile and TypeScript configuration. No compat import or special control is
-required. The preview accepts trusted npm workspaces using Angular 21. Install
-the packed development archive, matching build dependencies, esbuild and
-@babel/core in the external directory. Use a new output folder on each run.
+required. The preview targets trusted npm projects using Angular 18–22.
+Install the packed development archive, the project's locked build
+dependencies, esbuild and @babel/core in the external directory. Match
+@angular/common and @angular/platform-browser to the exact core version.
+Use a new output folder on each run.
 
 ```sh
 ./node_modules/.bin/angular-nona ../application native --elf
 ./native/application
 ```
+
+With `angular.json`, the CLI uses the configured application entry.
+For a project built with ngc and a custom bundler **without** angular.json,
+pass the project's existing TypeScript entry, for example
+`./node_modules/.bin/angular-nona ../application native --entry src/main.ts --elf`.
+The default configuration in that case is `tsconfig.json`. Use `--tsconfig`
+to specify a different file. The native build does not execute arbitrary
+bundler code or infer omitted build steps. See the
+[browser and native comparison](ci/unchanged/README.md#angular-1822).
 
 On Linux x86-64, `--elf` downloads the pinned Nona 0.38.0 compiler, verifies
 its SHA-256 and produces the executable. Omitting the flag stops after linking
@@ -46,8 +57,14 @@ The native path takes the default build configuration. File replacements,
 arbitrary bundler plugins, page scripts, SSR, shell markup outside the root
 component, asset copying and full CSS layout are outside this preview.
 Only named global scripts can be omitted with repeated `--skip-script path`.
-The CLI reports script omissions. Angular 21 uses its own default scheduler
-unless the application selects a different provider. A `zone.js` polyfill
+The CLI reports script omissions. Zoneless scheduling uses Angular's
+experimental provider on 18–19, stable provider on 20, and defaults on
+21–22. Older NgModule roots need BrowserModule to supply native providers.
+Angular 22 receives a frozen internal style host reference with only
+`head: null`. There is no global document or DOM provider.
+
+Zone.js support in this workspace preview is limited to Angular 21.
+A `zone.js` polyfill
 in angular.json or a static `import 'zone.js'` loads the locked ESM runtime
 (0.15.1 or 0.16.1) from the external tools directory. The native renderer
 captures the registration zone of Angular listeners. An explicit

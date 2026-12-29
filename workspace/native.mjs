@@ -39,6 +39,8 @@ function buildBridge(output, ngc, major, sheets) {
     copyFileSync(join(root, file), join(platform, file))
   }
   copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), join(platform, 'src/scheduling.ts'))
+  const adapter = Number(major) < 21 ? 'module-legacy.ts' : 'module-current.ts'
+  copyFileSync(join(root, 'workspace', adapter), join(platform, 'workspace/module.ts'))
   writeFileSync(join(platform, 'workspace/sheets.ts'),
     'export const sheets: string[] = ' + JSON.stringify(sheets.map(s => s.css)) + ';\n')
   const config = join(platform, 'tsconfig.json')
@@ -54,7 +56,12 @@ function buildBridge(output, ngc, major, sheets) {
 
 export async function buildNative({graphInput, report, options, values, output, ngc, prepared}) {
   const major = report.versions['@angular/core'].split('.')[0]
-  if (major !== '21') throw Error('The experimental workspace runtime currently targets Angular 21')
+  if (!['18', '19', '20', '21', '22'].includes(major)) throw Error('Unsupported Angular major ' + major)
+  const version = report.versions['@angular/core']
+  for (const dep of ['@angular/compiler', '@angular/compiler-cli', '@angular/common', '@angular/platform-browser']) {
+    const installed = report.versions[dep]
+    if (installed !== version) throw Error(dep + ': expected Angular ' + version + ', installed ' + installed)
+  }
   const blocked = report.externalImports.filter(dep =>
     !['@angular/platform-browser', 'zone.js'].includes(dep.specifier) &&
     !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
@@ -92,6 +99,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
   const versions = {...report.versions}
   if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
+    if (major !== '21') throw Error('Workspace zone.js support currently requires Angular 21')
     versions['zone.js'] = zoneRuntime(graphInput, platform)
     if (polyfills.length) {
       platform.polyfill = join(platform.directory, 'polyfill.js')

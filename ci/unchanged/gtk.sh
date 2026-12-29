@@ -33,13 +33,42 @@ fi
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
-/native >/receipts/events.log 2>&1 &
+if [[ "$2" == major ]]; then
+  /native >/receipts/events.log &
+else
+  /native >/receipts/events.log 2>&1 &
+fi
 pid=$!
-trap 'status=$?; if [ "$status" != 0 ]; then scrot -o /receipts/failure.png || true; kill "$pid" 2>/dev/null || true; fi; cat /receipts/events.log' EXIT
+waited=0
+record_exit() {
+  local result=0
+  wait "$pid" || result=$?
+  waited=1
+  echo "$result" > /receipts/native.exit
+  return "$result"
+}
+finish() {
+  local status=$?
+  if (( status != 0 )); then
+    scrot -o /receipts/failure.png || true
+    if (( ! waited )); then
+      if kill "$pid" 2>/dev/null; then
+        echo "GTK test terminated the native process" >&2
+      fi
+      record_exit || true
+    fi
+  fi
+  cat /receipts/events.log
+}
+trap finish EXIT
 id=$(timeout 15 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
 xdotool windowactivate "$id"
 timeout 10 bash -c 'until [ "$(xdotool getactivewindow)" = "$1" ]; do sleep .05; done' _ "$id"
 python3 /ci/gtk.py "$pid" "$id" "$2"
-wait "$pid"
+record_exit
 test ! -d "/proc/$pid"
+if [[ "$2" == major ]]; then
+  test "$(grep -Fxc 'PASS workspace destroy 2 4' /receipts/events.log)" = 1
+  test "$(grep -c '^PASS workspace destroy' /receipts/events.log)" = 1
+fi
 echo "PASS native GTK X11 $2 input, cleanup and exit 0"

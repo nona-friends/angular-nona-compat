@@ -9,6 +9,7 @@ import type {TreeNode, TreeRenderer} from '../src/tree.js';
 import {queryDescendant, StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
 import {sheets} from './sheets.js';
+import {moduleProviders, startModule} from './module.js';
 import {disposeTimers} from './timers.js';
 import {stopWatching} from './lookup.js';
 import {attachViewport, captureEvent, disposeViewport, resize, scroll, scrollPosition} from './viewport.js';
@@ -91,7 +92,7 @@ function componentRenderer(css: StyleEngine, renderer: TreeRenderer, host: TreeN
   return scoped;
 }
 
-@NgModule({exports: [CommonModule, ApplicationModule]})
+@NgModule({exports: [CommonModule, ApplicationModule], providers: moduleProviders})
 export class BrowserModule {}
 
 function bindEvents(renderer: TreeRenderer) {
@@ -162,12 +163,10 @@ export function platformBrowser(extraProviders: StaticProvider[] = []) {
         await mount(roots[0], undefined, async (_renderer, scheduling, providers = [], factory) => {
           const platform = platformCore(extraProviders);
           try {
-            ref = await platform.bootstrapModule(moduleType, {
-              applicationProviders: [
-                ErrorHandler, {provide: ɵINJECTOR_SCOPE, useValue: 'root'}, ...scheduling, ...providers,
-                ...(options.applicationProviders ?? []), {provide: RendererFactory2, useValue: factory},
-              ],
-            });
+            ref = await startModule(platform, moduleType, [
+              ErrorHandler, {provide: ɵINJECTOR_SCOPE, useValue: 'root'}, ...scheduling, ...providers,
+              ...(options.applicationProviders ?? []), {provide: RendererFactory2, useValue: factory},
+            ]);
             const app = ref.injector.get(ApplicationRef);
             if (app.components.length !== 1) throw Error('Expected one root instance');
             return {app, destroy: () => { if (!platform.destroyed) platform.destroy(); }};

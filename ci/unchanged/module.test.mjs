@@ -22,6 +22,34 @@ test('default build inputs cannot silently fall back to development settings', (
   assert.throws(() => nativeOptions(build), /missing default configuration/)
 })
 
+test('cannot override an Angular entry or silently replace pinned browser packages', () => {
+  const dir = mkdtempSync(join(tools, 'mismatch-'))
+  const client = join(dir, 'app')
+  try {
+    mkdirSync(client)
+    const save = (name, value) => writeFileSync(join(client, name), JSON.stringify(value))
+    save('package.json', {name:'sample', private:true})
+    save('angular.json', {projects:{sample:{projectType:'application', architect:{
+      build:{options:{main:'src/main.ts', tsConfig:'tsconfig.json'}},
+    }}}})
+    const packages = Object.fromEntries(['typescript', '@angular/core', '@angular/compiler',
+      '@angular/compiler-cli'].map(name => ['node_modules/' + name, {version:require(name + '/package.json').version}]))
+    function rejected(folder, pattern, ...args) {
+      const result = spawnSync(process.execPath, [cli, client, folder, ...args],
+        {cwd:dir, encoding:'utf8', timeout:15000})
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, pattern)
+    }
+    rejected('entry', /--entry is only for projects without angular.json/, '--entry', 'other.ts')
+    for (const dep of ['common', 'platform-browser']) {
+      save('package-lock.json', {packages:{...packages, ['node_modules/@angular/' + dep]:{version:'0.0.0'}}})
+      rejected(dep, new RegExp('@angular/' + dep + ': expected 0.0.0, installed '))
+    }
+  } finally {
+    rmSync(dir, {recursive:true, force:true})
+  }
+})
+
 test('NgModule with browser bootstrap, external template and component stylesheet', () => {
   const client = mkdtempSync(join(tools, 'module-'))
   const output = client + '-build'

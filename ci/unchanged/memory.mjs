@@ -88,7 +88,7 @@ assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
 assert.equal('MutationObserver' in ctx,false);
-if(['module','styles','lookup'].includes(process.argv[2])){
+if(['module','major','styles','lookup'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -291,6 +291,20 @@ if(ctx.rejectBootstrap){
   assert.equal(ctx.sizes,1);
   console.log('PASS changed native bounds, resize listeners, Angular HostListener and release');
   console.log('PASS Angular Zone, native listeners, Promise and timer updates without ticks');
+} else if(process.argv[2]==='major'){
+  const control=button('Count 0');
+  assert.ok(control);
+  for(let n=0;n<=2;n++){
+    if(n)await emit(control,'activate');
+    await until(()=>button('Count '+n) && captions().includes('Double '+2*n));
+    assert.equal(app.instance.count(),n);
+    assert.equal(app.instance.doubled(),2*n);
+    assert.equal(control,button('Count '+n));
+    assert.equal(all('text').find(item=>item.props.text==='Double '+2*n).props.color,'#2468ab');
+  }
+  assert.deepEqual(diagnostics,[]);
+  app.close();
+  console.log('PASS standalone count and computed, retained button, external CSS');
 } else if(process.argv[2]==='module'){
   const first=button('Count 0');
   assert.ok(first);

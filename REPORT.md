@@ -1,5 +1,31 @@
 # Verification
 
+## Unreleased workspace comparison, 2026-12-29
+
+The [standalone npm fixture](ci/unchanged/README.md#angular-1822) passed
+both builds with Node 22.22.3 on Windows. Two independent installations
+produced identical bytes for the AOT entry in each row. Only the browser
+bundle included platform-browser. Each installed native CLI preserved
+the input tree and produced a linked bundle that passed the memory test
+with two clicks, a computed value of 4 and one component destroy hook.
+The separate NgModule memory test also passed on each row.
+
+| Angular | TypeScript | Standalone AOT listener | Browser build and native link | Memory | New ELF and GTK check |
+| --- | --- | --- | --- | --- | --- |
+| 18.2.14 | 5.5.4 | ɵɵlistener | PASS | PASS | Pending |
+| 19.2.25 | 5.8.3 | ɵɵlistener | PASS | PASS | Pending |
+| 20.3.36 | 5.9.3 | ɵɵdomListener | PASS | PASS | Pending |
+| 21.2.27 | 5.9.3 | ɵɵdomListener | PASS | PASS | Pending |
+| 22.3.4 | 6.0.3 | ɵɵdomListener | PASS | PASS | Pending |
+
+The directive-free template used the instructions emitted by ngc without
+adding a marker directive. Angular invoked the supplied renderer. Browser
+execution, the complete upstream applications and GTK behavior are separate
+checks. The [Angular 22.3.4 release](https://github.com/angular/angular/releases/tag/v22.3.4)
+and npm latest tags for core, compiler-cli, common and platform-browser
+agreed on this date. The development lock now installs 22.3.4. Historical
+22.3.3 evidence below applies to the earlier pinned build.
+
 ## v0.3.0 release checks
 
 The [one-version release request](.github/workflows/request-angular-0.3.0.yml)
@@ -72,7 +98,7 @@ Node. The results cover only the logical renderer path.
 | 21.2.27 | 5.9.3 | Default zoneless | PASS | PASS | Counter PASS |
 | 22.3.3 | 6.0.3 | Default zoneless | PASS | PASS | Counter PASS |
 
-The npm registry returned `latest=22.3.3` and HTTP 404 for both core and
+During that earlier run the npm registry returned `latest=22.3.3` and HTTP 404 for both core and
 compiler-cli at 22.3.4, while the official GitHub latest-release page showed
 22.3.4. The table pins the highest installable stable release observed.
 [Angular release](https://github.com/angular/angular/releases/tag/v22.3.4).
