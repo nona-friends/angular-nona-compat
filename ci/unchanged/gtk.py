@@ -64,6 +64,14 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "host-values":
+    find(a.ROLE_LABEL, "Ready ru-RU desktop")
+    click(find(a.ROLE_PUSH_BUTTON, "Check providers"))
+    find(a.ROLE_LABEL, "Clicked ru-RU desktop")
+    print("PASS original platform helper, native providers and runtime message locale")
+    key("alt+F4")
+    sys.exit(0)
+
 if sys.argv[3] == "guards":
     find(a.ROLE_LABEL, "Ready")
     find(a.ROLE_LABEL, "Active")

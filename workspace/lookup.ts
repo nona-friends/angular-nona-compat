@@ -42,18 +42,18 @@ export const lookup = {
   },
   querySelector(selector: string): TreeNode | null {
     if (!tree?.query) throw Error('Document query requires a mounted Angular root');
-    return tree.query(tree.body, selector, true);
+    return tree.query(tree.host, selector, true);
   },
   querySelectorAll(selector: string) {
     if (!tree?.queryAll) throw Error('Document query requires a mounted Angular root');
-    return tree.queryAll(tree.body, selector, true);
+    return tree.queryAll(tree.host, selector, true);
   },
   // Traverse on demand. A retained but detached view must not win a
   // duplicate ID lookup, and moving an @for row changes traversal order.
   getElementById(value: string): TreeNode | null {
     const id = String(value);
     if (!tree || !id) return null;
-    const stack = [tree.body];
+    const stack = [tree.host];
     while (stack.length) {
       const node = stack.pop()!;
       if (node.kind !== 'element') continue;

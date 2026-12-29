@@ -413,6 +413,31 @@ function mediaPattern(t, path) {
   return parts.join('{value}')
 }
 
+// A bare window/document can only be bound in the value slot of this
+// provider shape. Keep provider construction, token identity and any wrapper
+// in the original program. The adapter supplies the retained renderer objects.
+function hostProvider(t,path) {
+  const prop = path.parent
+  const object = path.parentPath.parent
+  if (!t.isObjectProperty(prop) || prop.value !== path.node ||
+      !t.isObjectExpression(object) || object.properties.length !== 2) return false
+  const key = p => t.isObjectProperty(p) && !p.computed && !p.shorthand &&
+    (t.isIdentifier(p.key) ? p.key.name : t.isStringLiteral(p.key) && p.key.value)
+  if (key(prop) !== 'useValue') return false
+  const token = object.properties.find(p=>key(p)==='provide')?.value
+  if (!t.isIdentifier(token)) return false
+  const binding = path.scope.getBinding(token.name)
+  if (!binding || binding.constantViolations.length) return false
+  if (binding.path.isImportSpecifier()) return true
+  if (!binding.path.isVariableDeclarator() || binding.kind !== 'const') return false
+  const {id,init} = binding.path.node
+  if (!t.isIdentifier(id) || !t.isNewExpression(init) || !t.isIdentifier(init.callee)) return false
+  const ctor = binding.path.scope.getBinding(init.callee.name)
+  return !!ctor && !ctor.constantViolations.length && ctor.path.isImportSpecifier() &&
+    t.isIdentifier(ctor.path.node.imported,{name:'InjectionToken'}) &&
+    ctor.path.parent.source.value === '@angular/core'
+}
+
 // Only an adjacent, unconditional pair at the end of the entry can be
 // represented by one lifetime policy. Never drop application logic or data
 // access, even when a different listener also calls preventDefault().
@@ -457,6 +482,7 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
   const fontSites = new WeakSet()
   const focusSites = new WeakSet()
   const nativeCalls = new WeakMap()
+  const writes = new WeakSet()
   function noteScroll(node,member,args) {
     const {line,column} = node.loc.start
     const site = {module, line, column:column + 1, key:'scrollIntoView', block:scrollBlock(t,args)}
@@ -492,6 +518,18 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
   }
   babel.traverse(ast, {
     BinaryExpression:noteFocus,
+    'AssignmentExpression|ForInStatement|ForOfStatement'(path) {
+      const left = path.node.left
+      if (t.isVariableDeclaration(left)) return
+      for (const [key,targets] of Object.entries(t.getBindingIdentifiers(left,true))) {
+        if (!['window','document','navigator'].includes(key) || path.scope.getBinding(key)) continue
+        for (const node of targets) {
+          writes.add(node)
+          const {line,column} = node.loc.start
+          found.push({module,line,column:column+1,key,reason:'cannot assign a native host binding'})
+        }
+      }
+    },
     MemberExpression(path) {
       const refs = rootFontRead(t,path.node,path.scope)
       if (!refs || !propertyRead(t,path)) return
@@ -527,6 +565,7 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
     ReferencedIdentifier(path) {
       const name = path.node.name
       const exposed = name === preload?.root
+      if (writes.has(path.node)) return
       if (!(exposed || hostName.test(name) || timer.test(name) || name === 'globalThis') || path.scope.getBinding(name)) return
       let key = name
       let plain = true
@@ -584,6 +623,18 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
       const direct = cursor === path || ((name === 'window' || name === 'document' || name === 'globalThis') &&
         cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
+      if ((name === 'window' || name === 'document') && cursor === path && hostProvider(t,path)) {
+        found.push({...site,adapter:'hostValue'})
+        if (imports) edits.push([path.node.start,path.node.end,alias(path,'hostValues') + '.' + name])
+        return
+      }
+      if (plain && /^(?:window\.)?navigator\.(?:userAgent|language)(?:\.indexOf)?$/.test(key) &&
+          (method === 'indexOf' ? call : propertyRead(t,cursor))) {
+        found.push({...site,adapter:'navigator'})
+        const receiver = name === 'window' ? path.parent : path.node
+        if (imports) edits.push([receiver.start,receiver.end,alias(path,'hostValues') + '.navigator'])
+        return
+      }
       // Replace only the receiver of a direct operation. Arguments (including
       // nested host reads) retain their normal evaluation order and bindings.
       if (call && plain && name === 'document' &&

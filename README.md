@@ -146,6 +146,31 @@ This does not cover unrelated top-level exceptions before bootstrap.
 The `timerCalls` arrays in the inspection and build reports list locations
 in emitted JS. Inspection alone does not run these calls.
 
+The linker accepts ordinary Angular value providers of the form
+`{provide: TOKEN, useValue: window}` or `{provide: TOKEN, useValue: document}`.
+It requires a two-field literal and a token identifier imported from a
+module or locally declared as a constant Angular `InjectionToken`. This
+is a syntactic check. The linker cannot establish the type of an imported
+token or validate arbitrary later uses of an injected value. See
+`hostValueSites` and `navigatorSites` in `native.json` for the matched sites.
+
+These references use the renderer's existing document and window event
+targets. They share page classes and listener registrations with direct
+calls, even before the Angular root mounts. No global browser objects are
+installed. The injected page and body share the native event path. They
+also accept bubbling click, input, change, focusin, focusout and submit
+listeners. The event and style limits below still apply. Capture, drag
+handlers on injected targets and HTML serialization are unsupported.
+An injected reference does not provide a general DOM or browser services.
+
+Direct reads of `navigator.userAgent` and `navigator.language`, including
+the `window.navigator` spelling and direct string `indexOf` calls, use the
+same read-only metadata. The agent is `Nona GTK Desktop`. The language
+comes from the first nonempty runtime value of `LC_ALL`, `LC_MESSAGES` or
+`LANG`. A language and optional region such as `ru_RU.UTF-8` become
+`ru-RU`. C, POSIX and missing locales fall back to `en-US`. Locale modifiers
+and unsupported formats raise an error when the language is read.
+
 The workspace runtime also forwards native window size changes to Angular
 `@HostListener('window:resize')` and direct `window.addEventListener('resize', fn)`
 subscriptions. Read `window.innerWidth` and `window.innerHeight` in logical
@@ -196,9 +221,9 @@ and `contains`. The linker records these calls in `styleSites`. The
 stylesheet engine keeps separate class sets for the page, body and Angular
 host. A class set before bootstrap affects the first frame. Later changes
 schedule a repaint even without an Angular binding update. No new element
-or parent appears in queries or the application tree. Aliases, injected
-Document objects and arbitrary access to either page element are outside
-this binding.
+or parent appears in queries or the application tree. The injected values
+described above share the same class lists. The direct binding does not
+follow aliases or support arbitrary access to either page element.
 
 On a scrolling workspace surface, `overflow: hidden` on the page or body
 holds the current offset during native input. Explicit reveal requests can

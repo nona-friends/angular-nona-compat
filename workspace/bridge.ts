@@ -12,7 +12,7 @@ import {createPresentation} from './presentation.js';
 import {moduleProviders, startModule} from './module.js';
 import {disposeTimers} from './timers.js';
 import {stopWatching} from './lookup.js';
-import {attachViewport, captureEvent, disposeViewport, dropPolicy, nativeStyles, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
+import {attachViewport, captureEvent, disposeViewport, dropPolicy, rendererDocument, nativeStyles, resize as dispatchResize, scroll, scrollPosition} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -136,6 +136,7 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
     {provide: Title, useValue: new Title()},
     ...(config?.providers ?? []),
   ], {
+    document: rendererDocument(),
     factory: renderer => {
       bindEvents(renderer);
       return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};

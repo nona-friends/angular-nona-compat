@@ -81,6 +81,32 @@ native linker and computed colors, text size and padding in memory.
 This gate exercises the native entry up to its host check. It establishes
 neither a successful Desktop link nor a launch or any route coverage.
 
+## Angular value providers and platform reads
+
+After preparing the tools above, use the installed CLI and the pinned
+Nona compiler on Linux x86-64. Run from the compat root.
+
+```sh
+node ci/unchanged/host-values.test.mjs out/desktop-tools out/desktop-tools/client --elf
+node ci/unchanged/host-values-memory.mjs out/desktop-tools
+dir="$PWD/out/desktop-tools/host-values-native"
+mkdir "$dir/receipts"
+docker run --rm -v "$dir/application:/native:ro" -v "$PWD/ci/unchanged:/ci:ro" \
+  -v "$dir/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh host-values
+test "$(cat "$dir/receipts/native.exit")" = 0
+```
+
+Use `--keep` in place of `--elf` for just the first two commands.
+The separate Angular 21 application imports the original platform helper
+byte for byte. It compares all three emitted modules with plain ngc and
+checks the input tree including installed dependencies and build output.
+The memory test checks identity, page classes, listener removal, locale
+precedence and cleanup after failures. The X11 check generates a Russian
+locale in the container, reads the initial and clicked text through
+accessibility and verifies teardown. The Desktop AOT gate separately
+checks seven original source locations. Neither check establishes a
+Desktop window or coverage of any Desktop route.
+
 ## Event target types, window activation and focus
 
 The original settings search uses `event.target instanceof HTMLInputElement`

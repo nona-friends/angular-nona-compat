@@ -90,7 +90,7 @@ class NativeAnimationFactory extends ɵAnimationRendererFactory {
       if (name.startsWith('@') && name !== '@.disabled') {
         const parent = node.parentElement;
         if (node.name === 'a' || controlKind(node) !== 'text' ||
-            (parent && parent !== node.ownerDocument?.body &&
+            (parent && parent !== node.ownerDocument?.host &&
               (parent.name === 'a' || ['button','text'].includes(controlKind(parent))))) {
           throw Error('Native animation requires an independently rendered text element: ' + node.name);
         }

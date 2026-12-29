@@ -176,6 +176,17 @@ if (stage === 'prepare') {
     site.key === 'document.addEventListener')
   assert.deepEqual(unsupportedDrops.map(site => site.event),['dragover','drop'])
   const eventSites = graph.globals.filter(site => site.adapter === 'event')
+  const hostValueSites = graph.globals.filter(site => site.adapter === 'hostValue')
+  const navigatorSites = graph.globals.filter(site => site.adapter === 'navigator')
+  const serviceModule = 'libs/angular/src/services/jslib-services.module.js'
+  assert.deepEqual(hostValueSites.map(site=>[site.module,site.key]),[
+    [serviceModule,'window'],[serviceModule,'document'],
+  ])
+  assert.deepEqual(navigatorSites.map(site=>[site.module,site.key]).sort(),[
+    ['libs/common/src/platform/services/sdk/default-sdk.service.js','navigator.userAgent'],
+    ['libs/common/src/platform/services/sdk/register-sdk.service.js','navigator.userAgent'],
+    ...Array.from({length:3},()=>['libs/platform/src/services/browser-service.js','navigator.userAgent.indexOf']),
+  ])
   assert.ok(eventSites.some(site => site.module === 'apps/desktop/src/app/app.component.js' &&
     site.key === 'window.onmousedown' && site.event === 'mousedown'))
   assert.ok(eventSites.some(site => site.module === 'apps/desktop/src/app/app.component.js' &&
@@ -246,7 +257,8 @@ if (stage === 'prepare') {
   assert.match(policy.code,/\.rejectExternalDrops\(\)/)
   assert.match(policy.code,/bootstrapModule\(AppModule,/)
   assert.deepEqual(hostReferences(babel,policy.code,mainName,undefined,graph.preload).globals,[])
-  for (const name of new Set([...preloadSites,...eventSites,...treeSites,...mediaSites,...styleSites].map(site => site.module))) {
+  for (const name of new Set([...preloadSites,...eventSites,...treeSites,...mediaSites,...styleSites,
+    ...hostValueSites,...navigatorSites].map(site => site.module))) {
     const before = read(join(output,name))
     const linked = hostReferences(babel,before,name,{timers:'./timers.js',viewport:'./viewport.js'},graph.preload)
     const remaining = hostReferences(babel,linked.code,name,undefined,graph.preload)
@@ -340,7 +352,8 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
-    viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, optInDrops, treeSites, mediaSites, styleSites,
+      viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, optInDrops, treeSites, mediaSites, styleSites,
+      hostValueSites, navigatorSites,
     scrollSites:graph.scrollSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),

@@ -43,6 +43,21 @@ jobs:
         run: node ci/unchanged/zone.test.mjs
       - name: Compile original Desktop and verify the expected native link refusal and source integrity
         run: node ci/unchanged/desktop.mjs compile
+      - name: Exercise Angular host value providers and the original platform check in GTK
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ci/unchanged/host-values.test.mjs out/desktop-tools out/desktop-tools/client --elf
+          node ci/unchanged/host-values-memory.mjs out/desktop-tools
+          cd out/desktop-tools/host-values-native
+          mkdir receipts
+          test -x application
+          sha256sum application > receipts/SHA256SUMS
+          docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+            -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh host-values 2>&1 | tee receipts/gtk.log
+          test "$(cat receipts/native.exit)" = 0
+          grep -F 'PASS original platform helper, native providers and runtime message locale' receipts/gtk.log
+          sha256sum -c receipts/SHA256SUMS
       - name: Test explicit drop rejection in GTK on an independent Angular entry under X11
         shell: bash
         run: |
@@ -169,6 +184,8 @@ jobs:
             out/desktop-tools/build/inspection.json
             out/desktop-tools/build/requirements.json
             out/desktop-tools/build/styles.json
+            out/desktop-tools/host-values-native/host-values-proof.json
+            out/desktop-tools/host-values-native/receipts/
             out/desktop-tools/drops-native/drops-proof.json
             out/desktop-tools/drops-native/receipts/
             out/desktop-tools/guards-native/guards-proof.json

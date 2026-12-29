@@ -32,7 +32,7 @@ function zoneRuntime({require, source}, major) {
   return {path: join(dirname(manifest), module), version}
 }
 
-function buildBridge(output, ngc, major, sheets, zone, animations) {
+function buildBridge(output, ngc, major, sheets, zone, animations, hostProviders) {
   const platform = join(output, 'platform')
   mkdirSync(join(platform, 'src'), {recursive: true})
   mkdirSync(join(platform, 'workspace'))
@@ -53,7 +53,8 @@ function buildBridge(output, ngc, major, sheets, zone, animations) {
   const adapter = Number(major) < 21 ? 'module-legacy.ts' : 'module-current.ts'
   copyFileSync(join(root, 'workspace', adapter), join(platform, 'workspace/module.ts'))
   writeFileSync(join(platform, 'workspace/sheets.ts'),
-    'export const sheets: string[] = ' + JSON.stringify(sheets.map(s => s.css)) + ';\n')
+    'export const sheets: string[] = ' + JSON.stringify(sheets.map(s => s.css)) + ';\n' +
+    'export const hostProviders = ' + hostProviders + ';\n')
   const config = join(platform, 'tsconfig.json')
   writeFileSync(config, JSON.stringify({
     compilerOptions: {strict: true, allowJs: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler',
@@ -84,6 +85,8 @@ export async function buildNative({graphInput, report, options, values, output, 
   const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const eventSites = report.globals.filter(site => site.adapter === 'event')
   const dropSites = report.globals.filter(site => site.adapter === 'rejectDrop')
+  const hostValueSites = report.globals.filter(site => site.adapter === 'hostValue')
+  const navigatorSites = report.globals.filter(site => site.adapter === 'navigator')
   const treeSites = report.globals.filter(site => ['lookup','children','typeGuard','focus'].includes(site.adapter))
   const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
@@ -123,7 +126,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     }
   }
   report.nativeLink = 'linking'
-  const platform = buildBridge(output, ngc, major, styles, zone, animations)
+  const platform = buildBridge(output, ngc, major, styles, zone, animations, hostValueSites.length > 0)
   platform.entryCode = prepared.linked
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
   const versions = {...report.versions}
@@ -156,6 +159,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     entry: report.entry, window, application, dependencies, builtins, timerCalls: report.timerCalls, viewportSites,
     preload:report.preload, preloadSites, eventSites, treeSites, scrollSites, mediaSites, styleSites,
     ...(dropPolicy ? {dropPolicy, dropSites} : {}),
+    hostValueSites, navigatorSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')
