@@ -97,6 +97,23 @@ Passive listeners cannot cancel events. Logical cancellation does not undo
 a GTK action. Capture, arbitrary EventTarget methods, feature tests on a
 global window, browser layout queries and file drops remain unsupported.
 
+The external linker can resolve direct `document.getElementById(id)`
+calls and `document.activeElement` reads against the attached renderer
+tree. The first matching element in current tree order wins. With no
+focused control, the root host represents the active surface. A returned
+node is a renderer handle and supports only operations the renderer
+implements. Chained layout and scrolling calls remain unresolved.
+
+For code waiting for an Angular view to appear, the linker recognizes
+a local `const` initialized by `new MutationObserver(() => ...)` when the
+binding only observes `document.body` with `{childList:true, subtree:true}`
+and optionally disconnects. The generated code subscribes to Renderer2
+insertions and removals. Callbacks run once per pending batch and may
+query the tree again. No browser observer or DOM global is installed.
+Mutation records, attribute and character data tracking, other roots,
+observer aliases and arbitrary callbacks are unsupported. See
+`treeSites` in native.json for these transformations.
+
 The style adapter handles a subset of selectors, component scoping, variables,
 visibility, flex direction, spacing, text size, alignment and hex colors.
 It reports unsupported selectors and rules. Unsupported properties or values

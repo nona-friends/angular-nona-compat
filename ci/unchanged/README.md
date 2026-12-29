@@ -115,6 +115,30 @@ test runs only the ELF in Ubuntu, drives Cyrillic input and filtering with
 X11 under Xvfb, observes GTK through AT-SPI and checks exit status. It does
 not cover Wayland. See the actual workflow conclusion for execution status.
 
+## Original settings helper in an isolated view
+
+After preparing the external Desktop tools, the following additional check
+uses the original [settings helper](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/src/app/accounts/settings/search/reveal-settings-row.ts)
+as an input to a small standalone Angular application. It verifies the Git
+blob and stages the file byte-for-byte in a temporary test workspace.
+The normal AOT output still contains the original observer. Only the
+external native linker binds it to structural changes in the renderer.
+
+```sh
+node ci/unchanged/lookup.test.mjs out/desktop-tools out/desktop-tools/client --elf
+mkdir out/desktop-tools/lookup-native/receipts
+docker run --rm -v "$PWD/out/desktop-tools/lookup-native/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/out/desktop-tools/lookup-native/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh lookup
+```
+
+This executes the original `waitForElement` with a synthetic field. It
+checks delayed insertion, an immediate match, native focus, removal and
+timeout. In memory it also checks duplicate IDs after tracked reordering,
+disconnection and pending callbacks on both application and window teardown.
+The hosted job saves only receipts for this view. It does not run the
+Desktop settings route or exercise scrolling, highlighting or services.
+
 ## NgZone scheduling
 
 The separate `zone.test.mjs` probe uses a normal NgModule and calls

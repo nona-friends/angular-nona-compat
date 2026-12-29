@@ -50,7 +50,7 @@ export function platformImport(name) {
 
 // This is a conservative inventory of free references in participating
 // modules. Binding names, strings and object property names are not globals.
-const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements)$/
+const hostName = /^(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|HTMLElement|customElements)$/
 export function globalUses(babel, code, module) {
   return hostReferences(babel, code, module).globals
 }
@@ -68,6 +68,126 @@ function propertyRead(t, path) {
   return parent.callee !== node && parent.tag !== node
 }
 
+// TypeScript emits (tmp = value) === null || tmp === void 0 ? void 0 :
+// tmp.member for targets before ES2020. Recognize that exact expression.
+// Keep the original JS so getters and the receiver are evaluated once.
+function optionalGuard(t, node) {
+  const empty = expr => t.isUnaryExpression(expr,{operator:'void'}) && t.isNumericLiteral(expr.argument,{value:0})
+  if (!t.isConditionalExpression(node) || !empty(node.consequent) ||
+      !t.isLogicalExpression(node.test,{operator:'||'})) return
+  const {left,right} = node.test
+  if (!t.isBinaryExpression(left,{operator:'==='}) || !t.isNullLiteral(left.right) ||
+      !t.isAssignmentExpression(left.left,{operator:'='}) || !t.isIdentifier(left.left.left) ||
+      !t.isBinaryExpression(right,{operator:'==='}) || !empty(right.right) ||
+      !t.isIdentifier(right.left,{name:left.left.left.name})) return
+  return {value:left.left.right, name:right.left.name}
+}
+
+// In a chained access TypeScript may also save an indexed result as a
+// temporary receiver, as in (tmp = list[0]).focus.
+function receiverPart(t,node) {
+  if (t.isMemberExpression(node)) return 'object'
+  if (t.isCallExpression(node)) return 'callee'
+  if (t.isAssignmentExpression(node,{operator:'='}) && t.isIdentifier(node.left)) return 'right'
+}
+
+function optionalReceiver(t, path) {
+  if (path.parent.alternate === path.node && optionalGuard(t,path.parent)) path = path.parentPath
+  const assignment = path.parentPath
+  if (!assignment.isAssignmentExpression() || assignment.node.right !== path.node) return path
+  if (t.isMemberExpression(assignment.parent) && assignment.parent.object === assignment.node) {
+    return assignment
+  }
+  const condition = assignment.parentPath?.parentPath?.parentPath
+  const guard = optionalGuard(t,condition?.node)
+  if (!guard || guard.value !== path.node) return path
+  let use = condition.get('alternate')
+  for (let part; (part = receiverPart(t,use.node));) use = use.get(part)
+  return use.isIdentifier({name:guard.name}) ? use : path
+}
+
+// The optional method itself has a second guard and a .call(receiver,...)
+// invocation. Only count the call when both temporaries agree.
+function optionalMethod(t, node) {
+  const guard = optionalGuard(t,node)
+  if (!guard) return
+  const invoke = node.alternate
+  if (!t.isCallExpression(invoke) || !t.isMemberExpression(invoke.callee) || invoke.callee.computed ||
+      !t.isIdentifier(invoke.callee.object,{name:guard.name}) ||
+      !t.isIdentifier(invoke.callee.property,{name:'call'})) return
+  const inner = optionalGuard(t,guard.value)
+  const member = inner ? guard.value.alternate : guard.value
+  if (!t.isMemberExpression(member) || member.computed ||
+      !t.isIdentifier(member.property,{name:'focus'})) return
+  const receiver = t.isAssignmentExpression(member.object,{operator:'='}) ? member.object.left : member.object
+  if (inner) {
+    let base = member.object
+    for (let part; (part = receiverPart(t,base));) base = base[part]
+    if (!t.isIdentifier(base,{name:inner.name})) return
+  }
+  if (!t.isIdentifier(receiver) ||
+      !t.isIdentifier(invoke.arguments[0],{name:receiver.name}) || receiver.name === guard.name) return
+  return member
+}
+
+function lookupProblem(t, result, method, nativeCalls) {
+  const invocation = path => (t.isCallExpression(path.parent) || t.isOptionalCallExpression(path.parent)) &&
+    path.parent.callee === path.node
+  const operation = path => !path.node.computed && t.isIdentifier(path.node.property) ?
+    path.node.property.name : '[computed]'
+  const problem = property => 'unsupported ' + method + ' result operation ' + property
+  result = optionalReceiver(t,result)
+  if (invocation(result) || result.parent.callee === result.node || result.parent.tag === result.node) {
+    return problem('call')
+  }
+  if (result.parent.object !== result.node) return
+  const access = result.parentPath
+  const property = operation(access)
+  const checked = nativeCalls.get(access.node)
+  if (property === 'focus' && (invocation(access) || checked?.key === 'focus')) return
+  return problem(property)
+}
+
+// A zero-argument arrow can re-read the renderer tree on insertion or
+// removal. Reject any use that would need records, a DOM node or an
+// exposed observer object. Check the whole binding before editing it.
+function childListPlan(t, path) {
+  const {node} = path
+  const decl = path.parentPath
+  const [fn] = node.arguments
+  if (!t.isIdentifier(node.callee,{name:'MutationObserver'}) || path.scope.getBinding('MutationObserver') ||
+      node.arguments.length !== 1 || !t.isArrowFunctionExpression(fn) || fn.params.length ||
+      !decl.isVariableDeclarator() || !t.isIdentifier(decl.node.id) ||
+      !decl.parentPath.isVariableDeclaration({kind:'const'})) return
+  const binding = decl.scope.getBinding(decl.node.id.name)
+  if (!binding?.constant || binding.path !== decl) return
+  const edits = [], roots = []
+  for (const ref of binding.referencePaths) {
+    const member = ref.parentPath
+    if (!member.isMemberExpression() || member.node.object !== ref.node || member.node.computed ||
+        !member.parentPath.isCallExpression() || member.parent.callee !== member.node) return
+    const call = member.parent
+    const method = member.node.property.name
+    if (method === 'disconnect' && !call.arguments.length) {
+      edits.push([member.node.property.start, member.node.property.end, 'stop'])
+      continue
+    }
+    const [root,options] = call.arguments
+    if (method !== 'observe' || call.arguments.length !== 2 ||
+        !t.isMemberExpression(root) || root.computed || !t.isIdentifier(root.object,{name:'document'}) ||
+        !t.isIdentifier(root.property,{name:'body'}) || ref.scope.getBinding('document') ||
+        !t.isObjectExpression(options) || options.properties.length !== 2) return
+    const required = new Set(['childList','subtree'])
+    for (const p of options.properties) {
+      if (!t.isObjectProperty(p) || p.computed || !t.isBooleanLiteral(p.value,{value:true}) ||
+          !required.delete(t.isIdentifier(p.key) ? p.key.name : p.key.value)) return
+    }
+    roots.push(root.object)
+    edits.push([call.start,call.end,ref.node.name + '.start()'])
+  }
+  if (roots.length) return {roots, edits, fn}
+}
+
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
 export function hostReferences(babel, code, module, imports, preload) {
@@ -76,11 +196,35 @@ export function hostReferences(babel, code, module, imports, preload) {
   const edits = []
   const result = {globals:found, timerCalls, code}
   if (!(preload && code.includes(preload.root)) &&
-      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
   const t = babel.types
   const aliases = new Map()
+  const childSites = new WeakSet()
+  const nativeCalls = new WeakMap()
+  function alias(path, exported) {
+    if (!aliases.has(exported)) {
+      const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
+      aliases.set(exported, path.scope.getProgramParent().generateUidIdentifier(hint).name)
+    }
+    return aliases.get(exported)
+  }
+  if (code.includes('MutationObserver') || code.includes('\\u')) babel.traverse(ast, {
+    NewExpression(path) {
+      const plan = childListPlan(t,path)
+      if (!plan) return
+      childSites.add(path.node.callee)
+      for (const root of plan.roots) childSites.add(root)
+      if (imports) edits.push(...plan.edits,
+        [path.node.start,plan.fn.start,alias(path,'lookup') + '.watch('],
+        [plan.fn.end,path.node.end,')'])
+    },
+  })
   babel.traverse(ast, {
+    ConditionalExpression({node}) {
+      const member = optionalMethod(t,node)
+      if (member) nativeCalls.set(member,{key:'focus'})
+    },
     ReferencedIdentifier(path) {
       const name = path.node.name
       const exposed = name === preload?.root
@@ -96,10 +240,23 @@ export function hostReferences(babel, code, module, imports, preload) {
       }
       const {line, column} = path.node.loc.start
       const site = {module, line, column: column + 1, key}
+      if (childSites.has(path.node)) {
+        found.push({...site,adapter:'children'})
+        return
+      }
       const method = cursor === path ? name : cursor.node.property.name
       const direct = cursor === path || ((name === 'window' || name === 'document' || name === 'globalThis') &&
         cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
+      if (direct && name === 'document') {
+        if (method === 'activeElement' && propertyRead(t, cursor)) site.adapter = 'lookup'
+        if (method === 'getElementById' && call && cursor.parent.arguments.length === 1 &&
+            !t.isSpreadElement(cursor.parent.arguments[0])) {
+          const reason = lookupProblem(t,cursor.parentPath,method,nativeCalls)
+          if (reason) site.reason = reason
+          else site.adapter = 'lookup'
+        }
+      }
       if (direct && name !== 'document' && timer.test(method) && call) {
         site.adapter = 'timer'
         timerCalls.push(site)
@@ -128,12 +285,9 @@ export function hostReferences(babel, code, module, imports, preload) {
         site.adapter = 'preload'
         if (imports) edits.push([cursor.node.start, cursor.node.end, '(' + preload.fields[key].value + ')'])
       } else if (site.adapter && imports) {
-        const exported = site.adapter === 'timer' ? 'timers' : name === 'document' ? 'documentEvents' : 'viewport'
-        if (!aliases.has(exported)) {
-          const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
-          aliases.set(exported, path.scope.getProgramParent().generateUidIdentifier(hint).name)
-        }
-        edits.push([cursor.node.start, cursor.node.end, aliases.get(exported) + '.' + method])
+        const exported = site.adapter === 'timer' ? 'timers' : site.adapter === 'lookup' ? 'lookup' :
+          name === 'document' ? 'documentEvents' : 'viewport'
+        edits.push([cursor.node.start, cursor.node.end, alias(path,exported) + '.' + method])
       }
       if (hostName.test(name) || exposed) found.push(site)
       if (!site.adapter && timer.test(name)) found.push(site)
@@ -158,7 +312,7 @@ export function hostReferences(babel, code, module, imports, preload) {
       code = code.slice(0,start) + replacement + code.slice(end)
     }
     for (const [name,alias] of aliases) {
-      const file = imports[name === 'documentEvents' ? 'viewport' : name]
+      const file = imports[name === 'timers' ? 'timers' : 'viewport']
       if (!file) throw Error('Missing host link for ' + name)
       code += '\nimport { ' + name + ' as ' + alias + ' } from ' + JSON.stringify(file) + ';\n'
     }

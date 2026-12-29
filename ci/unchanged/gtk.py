@@ -64,6 +64,21 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "lookup":
+    find(a.ROLE_LABEL, "Ready")
+    for iteration in range(2):
+        click(find(a.ROLE_PUSH_BUTTON, "Add field"))
+        until("original lookup and native focus", lambda nodes: label(nodes, "Focused") and
+              any(n.getRole() == a.ROLE_TEXT and n.getState().contains(a.STATE_FOCUSED) for n in nodes))
+        click(find(a.ROLE_PUSH_BUTTON, "Remove field"))
+        until("removed field", lambda nodes: label(nodes, "Removed") and
+              not any(n.getRole() == a.ROLE_TEXT for n in nodes))
+        click(find(a.ROLE_PUSH_BUTTON, "Check missing"))
+        find(a.ROLE_LABEL, "Missing")
+        print("PASS upstream waitForElement, GTK focus, removal and timeout", iteration + 1)
+    key("alt+F4")
+    sys.exit(0)
+
 if sys.argv[3] == "zone":
     find(a.ROLE_LABEL, "In zone true")
 

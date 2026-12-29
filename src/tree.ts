@@ -97,8 +97,14 @@ export class TreeNode extends NativeEventTarget {
     return null;
   }
   getAttribute(name: string) { return this.attributes.get(name) ?? null; }
-  setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }
-  removeAttribute(name: string) { this.attributes.delete(name); }
+  setAttribute(name: string, value: string) {
+    if (name === 'id' && this.properties.has(name)) this.properties.set(name, String(value));
+    this.attributes.set(name, String(value));
+  }
+  removeAttribute(name: string) {
+    if (name === 'id') this.properties.delete(name);
+    this.attributes.delete(name);
+  }
   hasAttribute(name: string) { return this.attributes.has(name); }
   matches(selector: string): boolean {
     if (selector === ':focus') return this.ownerDocument?.activeElement === this;
@@ -240,6 +246,7 @@ function unsupported(operation: string): never {
 }
 
 export class NativeDocument extends NativeEventTarget {
+  childrenChanged?: () => void;
   readonly defaultView = Object.assign(new NativeEventTarget(), {
     navigator: {userAgent: 'Nona GTK Desktop', platform: 'Linux', maxTouchPoints: 0},
     HTMLElement: TreeNode,
@@ -353,6 +360,7 @@ export class TreeRenderer implements Renderer2 {
     const index = anchor ? parent.children.indexOf(anchor) : parent.children.length;
     parent.children.splice(index, 0, child);
     child.parent = parent;
+    if (this.document.childrenChanged && parent.isConnected) this.document.childrenChanged();
     this.changed();
   }
   removeChild(parent: TreeNode | null, child: TreeNode) {
@@ -361,6 +369,7 @@ export class TreeRenderer implements Renderer2 {
     if (!parent || child.parent !== parent) return;
     parent.children.splice(parent.children.indexOf(child), 1);
     child.parent = null;
+    if (this.document.childrenChanged && parent.isConnected) this.document.childrenChanged();
     this.changed();
   }
   selectRootElement(host: TreeNode | string, preserveContent = false) {
@@ -380,18 +389,19 @@ export class TreeRenderer implements Renderer2 {
   }
   setAttribute(node: TreeNode, name: string, value: string, namespace?: string | null) {
     if (namespace || /^style$|^on/i.test(name)) unsupported('attribute ' + name);
-    node.attributes.set(name, value);
+    node.setAttribute(name, value);
     this.changed();
   }
   removeAttribute(node: TreeNode, name: string, namespace?: string | null) {
     if (namespace) unsupported('attribute namespace ' + namespace);
-    node.attributes.delete(name);
+    node.removeAttribute(name);
     this.changed();
   }
   setProperty(node: TreeNode, name: string, value: unknown) {
     if (['innerHTML', 'outerHTML', 'className', 'style', 'textContent'].includes(name)) {
       unsupported('property ' + name);
     }
+    if (name === 'id') node.setAttribute('id', String(value));
     if (name === 'hidden') node.hidden = Boolean(value);
     else node.properties.set(name, value);
     this.changed();
