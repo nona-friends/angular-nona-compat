@@ -29,7 +29,7 @@ function snapshot(dir) {
 
 // Run the upstream ranking function against synthetic entries in a separate
 // Angular project. Neither the input helper nor its compiled bundle is published.
-test('Angular event targets, settings search and focus after removing a row', () => {
+test('Angular page classes, event targets, settings search and focus after removing a row', () => {
   const file = 'apps/desktop/src/app/accounts/settings/search/search-settings.ts'
   const original = readFileSync(join(upstream,file))
   const blob = createHash('sha1').update('blob ' + original.length + '\0').update(original).digest('hex')
@@ -71,7 +71,7 @@ test('Angular event targets, settings search and focus after removing a row', ()
   assert.match(predicate,/document\.activeElement/)
   const fixture = {
     'angular.json':{projects:{sample:{projectType:'application',architect:{build:{
-      options:{browser:'src/main.ts',tsConfig:'tsconfig.json'},
+      options:{browser:'src/main.ts',tsConfig:'tsconfig.json',styles:['src/styles.css']},
     }}}}},
     'package.json':manifest,
     'package-lock.json':lock,
@@ -84,6 +84,8 @@ test('Angular event targets, settings search and focus after removing a row', ()
       'import {bootstrapApplication} from "@angular/platform-browser";',
       'import {searchSettings} from "./search-settings.js";',
       'import {isNothingFocused} from "./focus.js";',
+      'document.body.classList.add("day");',
+      'if (!document.body.classList.contains("day")) throw Error("Missing initial theme");',
       'const entries = [{labelKey:"Tools",keywords:["generate"]}, {labelKey:"Key generator"},',
       '  {labelKey:"Generator"}, {labelKey:"Account"}];',
       'function shadowed(target: unknown) {',
@@ -92,8 +94,21 @@ test('Angular event targets, settings search and focus after removing a row', ()
       '  const type = () => { calls++; return HTMLInputElement; };',
       '  return !(target instanceof HTMLInputElement) && new HTMLInputElement() instanceof type() && calls === 1;',
       '}',
-      '@Component({standalone:true,selector:"app-root",templateUrl:"./page.html",styleUrl:"./page.css"})',
+      '@Component({standalone:true,selector:"app-root",host:{class:"shell"},templateUrl:"./page.html",styleUrl:"./page.css"})',
       'class Page {',
+      '  cleaned = false;',
+      '  day() { document.body.classList.add("day"); }',
+      '  contrast(on:boolean) { return document.documentElement.classList.toggle("contrast",on); }',
+      '  loading(root:boolean,on:boolean) {',
+      '    if (root) document.documentElement.classList.toggle("loading",on);',
+      '    else document.body.classList.toggle("loading",on);',
+      '  }',
+      '  invalid() { document.body.classList.add("night","two words"); }',
+      '  hasNight() { return document.body.classList.contains("night"); }',
+      '  reset() { document.body.classList.remove("day"); }',
+      '  night() { return document.body.classList.toggle("night"); }',
+      '  hasDay() { return document.body.classList.contains("day"); }',
+      '  hasShell() { return document.body.classList.contains("shell"); }',
       '  injector = inject(Injector);',
       '  show = signal(true); restored = signal(false);',
       '  active = signal(document.hasFocus());',
@@ -161,7 +176,12 @@ test('Angular event targets, settings search and focus after removing a row', ()
       '    this.checks++;',
       '    this.query.set("");',
       '  }',
-      '  ngOnDestroy() { window.removeEventListener("focus",this.enter); console.log("PASS guards destroy " + this.checks); }',
+      '  ngOnDestroy() {',
+      '    window.removeEventListener("focus",this.enter);',
+      '    this.reset();',
+      '    this.cleaned = !this.hasDay();',
+      '    console.log("PASS guards destroy " + this.checks);',
+      '  }',
       '}',
       'void bootstrapApplication(Page);',
     ].join('\n'),
@@ -169,13 +189,21 @@ test('Angular event targets, settings search and focus after removing a row', ()
       '<div><section role="group" [class.concealed]="hidden()">',
       '  <input id="search" #field type="search" placeholder="Search" [value]="query()" (input)="search($event, field)" (focus)="focused(field)">',
       '  <button (click)="clear($event, field)">Clear</button>',
-      '  @if (query()) { <p>{{summary()}}</p> } @else { <p>Ready</p> }',
+      '  @if (query()) { <p>{{summary()}}</p> } @else { <p class="ready">Ready</p> }',
       '  @if (show()) { <button #row (click)="remove(row,field)">Remove row</button> }',
       '  @if (restored()) { <p>Restored</p> }',
       '  <p>{{active() ? "Active" : "Inactive"}}</p>',
       '</section></div>',
     ].join('\n'),
     'src/page.css':'section { gap: 8px; } p { color: #123456; } .concealed { display: none; }',
+    'src/styles.css':[
+      'app-root { display:block; } html.loading, body.loading { display:none; }',
+      'body.day:has(.ready) .ready { color: #176653; }',
+      'body:focus-within .ready { background-color: #eef4fb; }',
+      'body.night .ready { color: #9a3154; }',
+      'html.contrast > body.day > app-root.shell .ready { color: #522879; }',
+      'body.shell .ready, app-root.day .ready, app-root.night .ready { color: #ff0000; }',
+    ].join('\n'),
   }
   assert.doesNotMatch(JSON.stringify(fixture),/angular-nona-compat|nona:|native-platform:|<n-/)
   const output = join(tools,'guards-native')
@@ -208,6 +236,14 @@ test('Angular event targets, settings search and focus after removing a row', ()
     assert.deepEqual(proof.input,inspection.input)
     assert.equal(proof.input.count,Object.keys(fixture).length + 1)
     assert.equal(proof.versions['@angular/core'],'21.2.20')
+    assert.ok(proof.styles.some(sheet => sheet.name === 'src/styles.css'))
+    assert.deepEqual(proof.styleSites,inspection.globals.filter(s => s.adapter === 'pageClass'))
+    assert.deepEqual(new Set(proof.styleSites.map(s => s.key)),new Set([
+      'document.body.classList.add','document.body.classList.remove',
+      'document.body.classList.contains','document.body.classList.toggle',
+      'document.documentElement.classList.toggle',
+    ]))
+    assert.ok(proof.styleSites.every(s => s.module === 'src/main.js' && s.line > 0 && s.column > 0))
     const guards = proof.treeSites.filter(s => s.adapter === 'typeGuard')
     assert.deepEqual(new Set(guards.map(s => s.key)),
       new Set(['Node','Element','HTMLElement','HTMLInputElement','HTMLButtonElement']))
@@ -236,7 +272,7 @@ test('Angular event targets, settings search and focus after removing a row', ()
       const evidence = {file,blob,helperSha256:sha(helper),origin:elf ? 'Desktop AOT' : 'ts.transpileModule',
         layout,layoutBlob,predicateSha256:sha(predicate),unchangedEntries:before.length,
         versions:proof.versions,input:proof.input,inputLock:hash(join(dir,'package-lock.json')),
-        aot,buildExit:build.status,js:proof.jsSha256,elf:proof.elf,memoryExit:run.status,destroy}
+        aot,styleSites:proof.styleSites,buildExit:build.status,js:proof.jsSha256,elf:proof.elf,memoryExit:run.status,destroy}
       writeFileSync(join(output,'guards-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
       console.log('Target ' + basename(output))
     }

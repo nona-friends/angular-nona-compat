@@ -190,6 +190,24 @@ inherits page typography but its own size and body rules do not redefine
 the root. This covers the native selector and length subset. There is
 no browser style object or general layout measurement API.
 
+Direct calls to `document.body.classList` and
+`document.documentElement.classList` support `add`, `remove`, `toggle`
+and `contains`. The linker records these calls in `styleSites`. The
+stylesheet engine keeps separate class sets for the page, body and Angular
+host. A class set before bootstrap affects the first frame. Later changes
+schedule a repaint even without an Angular binding update. No new element
+or parent appears in queries or the application tree. Aliases, injected
+Document objects and arbitrary access to either page element are outside
+this binding.
+
+On a scrolling workspace surface, `overflow: hidden` on the page or body
+holds the current offset during native input. Explicit reveal requests can
+still move it. Nona 0.38 reports movement after input, so a native frame
+can move briefly before correction. The application receives the corrected
+offset. This covers the root viewport only. It does not create scrolling
+containers for arbitrary elements, remove scrollbar tracks or implement
+a dialog overlay.
+
 For `mousedown`, `mouseup`, `keydown` and `keyup`, the linker connects direct
 `window` and `document` listener calls to the same event path as Angular.
 It also handles direct reads and assignments of `window.onmousedown` and

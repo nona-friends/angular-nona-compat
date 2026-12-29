@@ -550,6 +550,17 @@ export function hostReferences(babel, code, module, imports, preload) {
       const direct = cursor === path || ((name === 'window' || name === 'document' || name === 'globalThis') &&
         cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
+      // Replace only the receiver of a direct operation. Arguments (including
+      // nested host reads) retain their normal evaluation order and bindings.
+      if (call && plain && name === 'document' &&
+          /^document\.(body|documentElement)\.classList\.(add|remove|toggle|contains)$/.test(key)) {
+        found.push({...site,adapter:'pageClass'})
+        if (imports) {
+          const classes = key.startsWith('document.body.') ? '.bodyClasses' : '.rootClasses'
+          edits.push([cursor.node.start,cursor.node.end,alias(path,'viewport') + classes + '.' + method])
+        }
+        return
+      }
       if (direct && name === 'document') {
         if (method === 'activeElement' && propertyRead(t, cursor)) site.adapter = 'lookup'
         if (method === 'hasFocus' && call && cursor.parent.arguments.length === 0) site.adapter = 'lookup'

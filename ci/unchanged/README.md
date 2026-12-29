@@ -123,6 +123,11 @@ their executable stay on the runner. This exercises two functions in
 an independent component. The Desktop settings screen, the dialog and the
 full client still require separate execution evidence.
 
+The independent app also sets a body class before bootstrap. The memory
+test switches the page and body classes from outside Angular. It checks
+the label color, retained native controls, unchanged host class, invalid
+token handling and destruction. Global styles come from a separate CSS file.
+
 ## Angular animation triggers
 
 The pinned Desktop entry imports OssModule, which in turn imports
@@ -344,6 +349,21 @@ fallback, one-shot blur cleanup, duplicate IDs after tracked reordering,
 disconnection and pending callbacks on both application and window teardown.
 Only receipts for this view are uploaded. The test does not cover the
 Desktop settings route, actual theme colors, transitions or services.
+
+The same fixture uses the standalone `CustomBlockScrollStrategy` declaration
+from the pinned dialog service. With `--elf` it reads the Desktop AOT output.
+For a local memory test it transpiles the original source using TypeScript.
+The only addition to the isolated declaration is a test export. A small
+global stylesheet applies the overflow rule and selects Locked or Unlocked
+based on the body class. The full Desktop graph check also verifies both
+operations in the modal service.
+
+In memory the test starts at a nonzero offset, attempts three viewport
+changes, then checks the retained input and application event count.
+Under Xvfb the driver sends wheel input to the locked view, observes the
+rendered position and scroll counter after unlocking, then verifies that
+the same wheel input moves the unlocked view. These checks do not exercise
+the full Desktop dialog, nested scrolling or Wayland.
 
 ## Measure projected rows with Angular CDK
 

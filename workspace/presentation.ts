@@ -3,6 +3,7 @@ import type {NativeElement, ScenePresentation} from '../src/scene.js';
 import {pixels, type StyleEngine} from './css.js';
 
 function visible(css:StyleEngine, node:TreeNode) {
+  if (!node.parent && css.pageHidden()) return false;
   const style = css.computed(node);
   return style.get('display') !== 'none' && style.get('visibility') !== 'hidden';
 }
@@ -141,6 +142,7 @@ export function createPresentation(css: StyleEngine): ScenePresentation {
     },
     kind: (node, fallback) => node.name === 'a' ? 'button' : direction(css, node, fallback()),
     visible: node => visible(css, node),
+    scrollLocks: () => css.scrollLocks(),
     style: (node, kind, props) => appearance(css, node, kind, props),
     subscribe(node, kind, on, renderer, request, widget) {
       const scene = ['text','column','row'].includes(kind);

@@ -4,7 +4,7 @@ import {parseMediaQuery} from './media-query.mjs';
 
 type Declaration = { name: string; value: string; important: boolean };
 type Compound = { tests: ((node: TreeNode) => boolean)[]; specificity: number };
-type Selector = { parts: Compound[]; combinators: string[]; specificity: number };
+type Selector = { parts: Compound[]; combinators: string[]; specificity: number; surface?: TreeNode };
 type Media = { test: (width: number, height: number) => boolean; active: boolean };
 type Rule = { selector: Selector; declarations: Declaration[]; media?: Media };
 type Candidate = Declaration & { specificity: number };
@@ -37,17 +37,14 @@ function declarations(source: string): Declaration[] {
   });
 }
 
-function compound(source: string, scope?: TreeNode, ancestor = false): Compound | null {
+function compound(source: string, scope?: TreeNode, surface?: TreeNode): Compound | null {
   const tests: Compound['tests'] = [];
   let specificity = 0;
   const tag = /^[\w-]+|^\*/.exec(source);
   if (tag) {
     if (tag[0] !== '*') {
       const name = tag[0].toLowerCase();
-      // The host represents body. Keep html ancestor selectors on descendants,
-      // but compute the page's own declarations in a separate cascade.
-      tests.push(node => node.name === name || (!scope && !node.parent && node.name !== 'html' &&
-        (name === 'body' || ancestor && name === 'html')));
+      tests.push(node => node.name === name);
       specificity++;
     }
     source = source.slice(tag[0].length);
@@ -90,7 +87,7 @@ function compound(source: string, scope?: TreeNode, ancestor = false): Compound 
       const name = functionName[1];
       const choices: Selector[] = [];
       for (const argument of split(source.slice(functionName[0].length, end - 1), ',')) {
-        const parsed = parseSelector(argument.trim(), scope);
+        const parsed = parseSelector(argument.trim(), scope, surface);
         if (!parsed) return null;
         choices.push(parsed);
       }
@@ -108,12 +105,17 @@ function compound(source: string, scope?: TreeNode, ancestor = false): Compound 
       tests.push(node => {
         const focus = node.ownerDocument?.activeElement ?? null;
         switch (name) {
-          case 'root': return scope ? node.ownerDocument?.body === node :
-            !node.parent && (ancestor || node.name === 'html');
+          case 'root': return scope ? node.ownerDocument?.body === node : node === surface?.parent;
           case 'scope': return node === scope;
           case 'hover': return node.properties.get('native:hover') === true;
           case 'focus': return focus === node;
-          case 'focus-within': return node.contains(focus);
+          case 'focus-within': {
+            if (surface && (node === surface || node === surface.parent)) {
+              const host = surface.children[0];
+              return !!host?.contains(host.ownerDocument?.activeElement ?? null);
+            }
+            return node.contains(focus);
+          }
           case 'disabled': return node.disabled;
           case 'enabled': return ['button','input','select','textarea','option'].includes(node.name) && !node.disabled;
           case 'checked': return node.checked;
@@ -132,7 +134,7 @@ function compound(source: string, scope?: TreeNode, ancestor = false): Compound 
   return {tests, specificity};
 }
 
-function parseSelector(source: string, scope?: TreeNode): Selector | null {
+function parseSelector(source: string, scope?: TreeNode, surface?: TreeNode): Selector | null {
   const pieces: string[] = [], combinators: string[] = [];
   let current = '', depth = 0, quote = '', next = '';
   for (const ch of source.trim()) {
@@ -156,18 +158,25 @@ function parseSelector(source: string, scope?: TreeNode): Selector | null {
   if (depth || quote || next || !pieces.length || combinators.length !== pieces.length - 1) return null;
   const parts: Compound[] = [];
   for (const piece of pieces) {
-    const item = compound(piece, scope, parts.length < pieces.length - 1);
+    const item = compound(piece, scope, surface);
     if (!item) return null;
     parts.push(item);
   }
-  return {parts, combinators, specificity: parts.reduce((sum, item) => sum + item.specificity, 0)};
+  return {parts, combinators, surface, specificity: parts.reduce((sum, item) => sum + item.specificity, 0)};
 }
 
 function matches(node: TreeNode, selector: Selector, index = selector.parts.length - 1): boolean {
   if (!selector.parts[index].tests.every(test => test(node))) return false;
   if (index === 0) return true;
   const relation = selector.combinators[index - 1];
-  if (relation === '>') return node.parent !== null && matches(node.parent, selector, index - 1);
+  // Only stylesheet matching walks beyond the application host. Element
+  // queries and the Angular renderer continue to see their original tree.
+  const parentOf = (item: TreeNode) => item.parent ??
+    (item === selector.surface?.parent ? null : selector.surface ?? null);
+  if (relation === '>') {
+    const parent = parentOf(node);
+    return parent !== null && matches(parent, selector, index - 1);
+  }
   if (relation === '+' || relation === '~') {
     const siblings = node.parent?.children;
     if (!siblings) return false;
@@ -179,7 +188,7 @@ function matches(node: TreeNode, selector: Selector, index = selector.parts.leng
     }
     return false;
   }
-  for (let parent = node.parent; parent; parent = parent.parent) if (matches(parent, selector, index - 1)) return true;
+  for (let parent = parentOf(node); parent; parent = parentOf(parent)) if (matches(parent, selector, index - 1)) return true;
   return false;
 }
 
@@ -236,6 +245,10 @@ export class StyleEngine {
   // Resolve html typography separately. This selector context has no parent,
   // widget or document. Body and component styles cannot change the rem base.
   private readonly page = new TreeNode('element','html');
+  private readonly surface = new TreeNode('element','body');
+  onPageChange?: () => void;
+  readonly bodyClasses = this.classes(this.surface);
+  readonly rootClasses = this.classes(this.page);
   rootFontPixels(): number {
     const raw = this.computed(this.page).get('font-size');
     if (raw === undefined || raw === 'medium') return 16;
@@ -251,7 +264,68 @@ export class StyleEngine {
   private frame?: Map<TreeNode,Map<string,string>>;
   beginFrame(){ this.frame=new Map(); }
   endFrame(){ this.frame=undefined; }
-  constructor(sheets: readonly string[] = [], readonly enabled = true) { for (const sheet of sheets) this.add(sheet); }
+  constructor(sheets: readonly string[] = [], readonly enabled = true) {
+    this.surface.parent = this.page;
+    this.page.children.push(this.surface);
+    for (const sheet of sheets) this.add(sheet);
+  }
+
+  attachHost(host?: TreeNode) {
+    // CSS :has and :focus-within can inspect the app from the page. Keep this
+    // link one-way so the Angular host never acquires a synthetic parent.
+    this.surface.children.length = 0;
+    if (host) this.surface.children.push(host);
+    this.frame?.clear();
+  }
+
+  private classes(node: TreeNode) {
+    const tokens = new Set<string>();
+    const validate = (name: string) => {
+      if (!name || /[\t\n\f\r ]/.test(name)) throw new SyntaxError('Invalid page class token');
+    };
+    const update = (add: boolean, names: string[]) => {
+      const values = names.map(name => String(name));
+      values.forEach(validate);
+      let changed = false;
+      for (const name of values) {
+        if (tokens.has(name) === add) continue;
+        if (add) tokens.add(name); else tokens.delete(name);
+        changed = true;
+      }
+      if (!changed) return;
+      node.setAttribute('class',[...tokens].join(' '));
+      this.frame?.clear();
+      this.onPageChange?.();
+    };
+    return {
+      add: (...names:string[]) => update(true,names),
+      remove: (...names:string[]) => update(false,names),
+      contains: (name:string) => tokens.has(String(name)),
+      toggle(name:string,force?:boolean) {
+        const key = String(name);
+        const add = force === undefined ? !tokens.has(key) : Boolean(force);
+        update(add,[key]);
+        return add;
+      },
+    };
+  }
+
+  pageHidden(): boolean {
+    return [this.page,this.surface].some(node => {
+      const style = this.computed(node);
+      return style.get('display') === 'none' || style.get('visibility') === 'hidden';
+    });
+  }
+
+  scrollLocks(): {x:boolean; y:boolean} {
+    const html = this.computed(this.page);
+    const body = this.computed(this.surface);
+    const hidden = (axis:string) => {
+      const root = html.get(axis);
+      return (root && root !== 'visible' ? root : body.get(axis)) === 'hidden';
+    };
+    return {x:hidden('overflow-x'),y:hidden('overflow-y')};
+  }
 
   setViewport(width: number, height: number): boolean {
     if (this.width === width && this.height === height) return false;
@@ -306,7 +380,7 @@ export class StyleEngine {
       if (header.startsWith('@')) { this.diagnostics.add('Unsupported CSS rule: ' + header); continue; }
       const values = declarations(body);
       for (const raw of split(header, ',')) {
-        const selector = parseSelector(raw);
+        const selector = parseSelector(raw, undefined, this.surface);
         if (!selector) this.diagnostics.add('Unsupported CSS selector: ' + raw.trim());
         else if (values.length) {
           // Track only effective conditions attached to rules. An enclosing
@@ -325,10 +399,17 @@ export class StyleEngine {
     for (const [name, value] of parent) if (name.startsWith('--') || inherited.has(name)) result.set(name, value);
     if (node.kind !== 'element') return result;
     const winners = new Map<string, Candidate>();
-    const offer = (declaration: Declaration, specificity: number) => {
-      const prior = winners.get(declaration.name);
+    const offer = (declaration: Declaration, specificity: number, key = declaration.name): void => {
+      if (key === 'overflow') {
+        // Cascade by axis, but keep the shorthand intact until var() has
+        // resolved. A fallback or a variable can supply one or two values.
+        offer(declaration,specificity,'overflow-x');
+        offer(declaration,specificity,'overflow-y');
+        return;
+      }
+      const prior = winners.get(key);
       if (!prior || (declaration.important === prior.important ? specificity >= prior.specificity : declaration.important)) {
-        winners.set(declaration.name, {...declaration, specificity});
+        winners.set(key, {...declaration, specificity});
       }
     };
     for (const {selector, declarations, media} of this.rules) {
@@ -350,6 +431,15 @@ export class StyleEngine {
       }
       if (item.value === 'initial' || item.value === 'unset') { result.delete(name); continue; }
       const value = this.resolve(item.value, result, []);
+      if (value !== null && (name === 'overflow-x' || name === 'overflow-y')) {
+        const parts = value.trim().toLowerCase().split(/\s+/);
+        if (parts.length > (item.name === 'overflow' ? 2 : 1)) {
+          this.diagnostics.add('Unsupported CSS overflow: ' + value);
+          continue;
+        }
+        result.set(name, name === 'overflow-y' && parts[1] ? parts[1] : parts[0]);
+        continue;
+      }
       if (name === 'font-size' && value !== null && node === this.page) {
         // On the root itself all three units use the initial font size.
         const relative = /^(\d+(?:\.\d+)?|\.\d+)(rem|em|%)$/i.exec(value);
@@ -366,14 +456,21 @@ export class StyleEngine {
   computed(node: TreeNode): Map<string, string> {
     const cached=this.frame?.get(node);
     if (cached) return cached;
-    const parent = node.parent ?? (node === this.page ? null : this.page);
+    const parent = node.parent ?? (node === this.page ? null : this.surface);
     const inheritedStyle = parent ? this.computed(parent) : undefined;
     const result=this.compute(node, inheritedStyle);
     // The native window has a single page surface. A body background takes
     // precedence over the page canvas, even across different shorthands.
-    if (parent === this.page && !result.has('background') && !result.has('background-color')) {
+    if ((parent === this.page || parent === this.surface) && !result.has('background') && !result.has('background-color')) {
       const canvas = inheritedStyle?.get('background-color') ?? inheritedStyle?.get('background');
       if (canvas) result.set('background-color',canvas);
+    }
+    if (parent === this.surface) {
+      // The body and app host share one GTK box. Keep body layout defaults
+      // while allowing the actual host to override them.
+      for (const key of ['padding','gap','display','flex-direction','visibility']) {
+        if (!result.has(key) && inheritedStyle?.has(key)) result.set(key,inheritedStyle.get(key)!);
+      }
     }
     this.frame?.set(node,result);
     return result;

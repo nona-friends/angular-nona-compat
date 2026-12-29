@@ -123,6 +123,32 @@ test('guarded media calls are lowered without granting other window access', () 
   }
 })
 
+test('only direct class operations on the global page surfaces link', () => {
+  const local = 'function f(document){document.body.classList.add("demo")}'
+  assert.equal(link(local).code,local)
+  const source = 'document.body.classList.add(next(), document.documentElement.classList.contains("dark") ? "a" : "b");' +
+    'document.body.classList.remove("old"); document.documentElement.classList.toggle("dark",false)'
+  const result = link(source)
+  assert.equal(result.globals.length,4)
+  assert.ok(result.globals.every(s => s.adapter === 'pageClass'))
+  assert.deepEqual(link(result.code).globals,[])
+  const binding = /import \{ viewport as (\w+) \} from "\.\/viewport\.js";\s*$/
+  const [,alias] = result.code.match(binding)
+  const calls = []
+  const record = name => (...args) => {calls.push([name,...args]);return true}
+  runInNewContext(result.code.replace(binding,''),{next(){calls.push(['next']);return 'demo'},
+    [alias]:{bodyClasses:{add:record('add'),remove:record('remove')},
+      rootClasses:{contains:record('contains'),toggle:record('toggle')}}})
+  assert.deepEqual(calls,[['next'],['contains','dark'],['add','demo','a'],['remove','old'],['toggle','dark',false]])
+  for (const code of ['document.body.classList.add', 'document.body.classList.value = "x"',
+    'document.body.classList?.add("x")','document.body.classList.add?.("x")',
+    'document["body"].classList.add("x")','document.body.classList.replace("a","b")',
+    'document.documentElement.style.color = "blue"', 'new document.body.classList.add("x")',
+    'document.body.classList.add.call(other,"x")','window.document.body.classList.add("x")']) {
+    assert.ok(link(code).globals.some(s=>!s.adapter),code)
+  }
+})
+
 test('focus fallback checks do not expose document roots or replace unrelated expressions', () => {
   const binding = /import \{ lookup as (\w+) \} from "\.\/viewport\.js";\s*$/
   for (const [source,expected] of [
