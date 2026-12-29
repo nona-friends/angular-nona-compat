@@ -156,11 +156,14 @@ jobs:
           mkdir receipts
           test -x application
           sha256sum application > receipts/SHA256SUMS
-          docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
-            -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh target 2>&1 | tee receipts/gtk.log
-          test "$(cat receipts/native.exit)" = 0
-          test "$(grep -Fxc 'PASS target destroyed' receipts/events.log)" = 1
-          sha256sum -c receipts/SHA256SUMS
+          for mode in target target-packaged; do
+            mkdir "receipts/$mode"
+            docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+              -v "$PWD/receipts/$mode:/receipts" ubuntu:24.04 bash /ci/gtk.sh "$mode" 2>&1 | tee "receipts/$mode/gtk.log"
+            test "$(cat "receipts/$mode/native.exit")" = 0
+            test "$(grep -Fxc 'PASS target destroyed' "receipts/$mode/events.log")" = 1
+            sha256sum -c receipts/SHA256SUMS
+          done
       - name: Measure GTK rows with the original Desktop item sizing directive
         shell: bash
         run: |

@@ -93,19 +93,25 @@ export function readPreload(babel, source, file, compiler) {
   if (!record(spec) || !record(spec.sources) || !record(spec.defines) ||
       !Array.isArray(spec.fields) || !spec.fields.length || typeof spec.entry !== 'string' ||
       ('target' in spec && spec.target !== 'linux-x64') ||
-      Object.keys(spec).some(key => !['entry','sources','defines','fields','target','appVersion'].includes(key))) {
+      Object.keys(spec).some(key => !['entry','sources','defines','fields','target','appVersion','launch'].includes(key))) {
     fail('expected entry, sources, defines and fields')
   }
   if ('appVersion' in spec && (!record(spec.appVersion) || !spec.fields.includes(spec.appVersion.field) ||
       Object.keys(spec.appVersion).some(key => !['field','handler','manifest'].includes(key)))) {
     fail('expected a listed appVersion field with handler and manifest')
   }
+  if ('launch' in spec && (!spec.target || !record(spec.launch) || !Object.keys(spec.launch).length ||
+      Object.entries(spec.launch).some(([key,names]) => !spec.fields.includes(key) ||
+        key === spec.appVersion?.field || !Array.isArray(names) || !names.length || new Set(names).size !== names.length ||
+        names.some(name=>typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
+          Object.hasOwn(Object.prototype,name))))) fail('expected public launch variable names per reviewed field')
   const t = babel.types
   const validateImports = !!(spec.target || spec.appVersion)
   if (validateImports && !compiler) fail('validation needs the workspace TypeScript configuration')
   const modules = new Map()
   const used = new Set()
   const enumSources = new Set()
+  const launchLists = new Map()
   const selectors = new Set()
 
   function load(name) {
@@ -136,6 +142,17 @@ export function readPreload(babel, source, file, compiler) {
           fail('unsupported platform reference in ' + name)
         }
         const parent = path.parentPath.parent
+        if (spec.launch && path.parent.property.name === 'env') {
+          // Only read individual properties or check for a literal key.
+          // Reject mutation, destructuring and passing the environment on.
+          const presence = t.isBinaryExpression(parent,{operator:'in'}) && parent.right === path.parent &&
+            t.isStringLiteral(parent.left)
+          const access = path.parentPath.parentPath
+          const read = access.isMemberExpression() && !parent.computed && parent.object === path.parent &&
+            (t.isBinaryExpression(access.parent) || t.isLogicalExpression(access.parent) ||
+             t.isOptionalMemberExpression(access.parent) && access.parent.object === parent)
+          if (!presence && !read) fail('unsupported environment access in ' + name)
+        }
         if (t.isUpdateExpression(parent) || t.isUnaryExpression(parent,{operator:'delete'}) ||
             (t.isAssignmentExpression(parent) && parent.left === path.parent)) {
           fail('platform mutation in ' + name)
@@ -216,7 +233,7 @@ export function readPreload(babel, source, file, compiler) {
     if (matches.length !== 1 || !t.isObjectProperty(matches[0])) fail('ambiguous or missing field ' + name)
     return matches[0].value
   }
-  function comparison(mod,node) {
+  function comparison(mod,node,launch) {
     if (!t.isCallExpression(node) || node.arguments.length) fail('expected a zero-argument flag call in ' + mod.name)
     const localFn = t.isIdentifier(node.callee) && mod.scope.getBinding(node.callee.name)
     const localSelector = spec.target && localFn?.constant && localFn.path.isFunctionDeclaration()
@@ -229,9 +246,10 @@ export function readPreload(babel, source, file, compiler) {
     const expr = fn.body.body.length === 1 && t.isReturnStatement(fn.body.body[0]) ? fn.body.body[0].argument : null
     if (!t.isBinaryExpression(expr) || !['===','!=='].includes(expr.operator) ||
         !t.isIdentifier(expr.left) || !t.isStringLiteral(expr.right)) {
-      if (spec.target) return targetValue({t,source,owner,fn,compiler,load,target:spec.target,enumSources,selectors})
+      if (spec.target) return targetValue({t,source,owner,fn,compiler,load,target:spec.target,enumSources,selectors,launch,launchLists})
       fail('expected a build string comparison in ' + owner.name)
     }
+    if (launch) fail('expected a runtime packaging predicate')
     const key = expr.left.name
     const local = owner.scope.getBinding(key)
     if ((local && !local.path.parent?.declare) || fn.id.name === key || key === 'arguments' ||
@@ -270,7 +288,7 @@ export function readPreload(babel, source, file, compiler) {
       value = member(mod,value,part)
     }
     fields[field] = spec.appVersion?.field === field ?
-      versionRequest(t,mod,value,load,spec,source) : comparison(mod,value)
+      versionRequest(t,mod,value,load,spec,source) : comparison(mod,value,spec.launch?.[field])
   }
   if (spec.appVersion) {
     // Validate all reviewed modules, including the ones visited after the
@@ -289,6 +307,19 @@ export function readPreload(babel, source, file, compiler) {
       }
       const selected = sourceName(compiler,source,mod,'electron')
       if (selected !== undefined) fail('TypeScript selected ' + selected + ' instead of Electron')
+    }
+  }
+  if (launchLists.size) {
+    for (const mod of modules.values()) for (const item of mod.body) {
+      if (!item.source || !(t.isImportDeclaration(item) || t.isExportNamedDeclaration(item) ||
+          t.isExportAllDeclaration(item)) || item.importKind === 'type' || item.exportKind === 'type') continue
+      const names = launchLists.get(sourceName(compiler,source,mod,item.source.value))
+      if (!names) continue
+      if (!t.isImportDeclaration(item) || item.specifiers.some(entry => entry.importKind !== 'type' &&
+          (t.isImportNamespaceSpecifier(entry) || (t.isImportSpecifier(entry) &&
+           names.has(entry.imported.name ?? entry.imported.value))))) {
+        fail('additional use of a packaging list in ' + mod.name)
+      }
     }
   }
   const pinned = modules.size + (spec.appVersion ? 1 : 0)

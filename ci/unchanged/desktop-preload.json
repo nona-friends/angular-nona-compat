@@ -7,8 +7,16 @@
     "ipc.platform.isWindowsPortable",
     "ipc.platform.isWindowsStore",
     "ipc.platform.deviceType",
-    "ipc.platform.versions.app"
+    "ipc.platform.versions.app",
+    "ipc.platform.isAppImage",
+    "ipc.platform.isSnapStore",
+    "ipc.platform.isFlatpak"
   ],
+  "launch": {
+    "ipc.platform.isAppImage": ["APPIMAGE"],
+    "ipc.platform.isSnapStore": ["SNAP", "SNAP_NAME"],
+    "ipc.platform.isFlatpak": ["container"]
+  },
   "appVersion": {
     "field": "ipc.platform.versions.app",
     "handler": "apps/desktop/src/services/electron-main-messaging.service.ts",

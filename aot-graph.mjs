@@ -704,7 +704,8 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
         }
       } else if (field && propertyRead(t,cursor)) {
         site.adapter = 'preload'
-        if (imports) edits.push([cursor.node.start, cursor.node.end, '(' + field.value + ')'])
+        if (imports) edits.push([cursor.node.start, cursor.node.end, field.kind === 'launch' ?
+          alias(path,'launchFlags') + '[' + JSON.stringify(key) + ']' : '(' + field.value + ')'])
       } else if (site.adapter && imports) {
         const exported = site.adapter === 'timer' ? 'timers' : site.adapter === 'lookup' ? 'lookup' :
           name === 'document' ? 'documentEvents' : 'viewport'
@@ -733,7 +734,7 @@ export function hostReferences(babel, code, module, imports, preload, gtkRejectD
       code = code.slice(0,start) + replacement + code.slice(end)
     }
     for (const [name,alias] of aliases) {
-      const file = imports[name === 'timers' ? 'timers' : 'viewport']
+      const file = imports[name === 'timers' ? 'timers' : name === 'launchFlags' ? 'launch' : 'viewport']
       if (!file) throw Error('Missing host link for ' + name)
       code += '\nimport { ' + name + ' as ' + alias + ' } from ' + JSON.stringify(file) + ';\n'
     }
@@ -822,6 +823,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
             if (!entry && !platform.hostModules.has(display(path))) return
             const code = entry ? platform.entryCode : input
             const linked = hostReferences(babel, code, display(path), {
+              launch:platform.launch && slash(platform.launch),
               timers:slash(join(platform.directory,'workspace/timers.js')),
               viewport:slash(join(platform.directory,'workspace/viewport.js')),
             }, preload, gtkRejectDrops && path === join(aot,emitted))

@@ -178,11 +178,14 @@ if sys.argv[3] == "query":
     sys.exit(0)
 
 
-if sys.argv[3] == "target":
+if sys.argv[3] in ("target", "target-packaged"):
+    packaging = "true/true/true" if sys.argv[3] == "target-packaged" else "false/false/false"
+
     def startup(nodes):
         if not (label(nodes, "Device 8 / Linux 8") and
                 label(nodes, "Mac App Store false / Windows portable false") and
                 label(nodes, "Release " + version) and
+                label(nodes, "Package " + packaging) and
                 label(nodes, expected) and not label(nodes, absent)):
             return None
         return next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON
@@ -194,7 +197,7 @@ if sys.argv[3] == "target":
     expected, absent = absent, expected
     version = "2026.12.0"
     until("Linux description key and packaged version", startup)
-    print("PASS GTK Linux device, package flags,", expected, "and release", version, flush=True)
+    print("PASS GTK Linux device, packaging", packaging, expected, "and release", version, flush=True)
     key("alt+F4")
     sys.exit(0)
 

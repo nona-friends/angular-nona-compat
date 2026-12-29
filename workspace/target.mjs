@@ -14,7 +14,7 @@ export function sourceName(compiler, source, mod, specifier) {
 
 // The reviewed source is data. Do not import application modules, evaluate
 // JavaScript or read the host's process object to decide the target platform.
-export function targetValue({t, source, owner, fn, compiler, load, target, enumSources, selectors}) {
+export function targetValue({t, source, owner, fn, compiler, load, target, enumSources, selectors, launch, launchLists}) {
   const fail = reason => { throw Error('Preload plan: ' + owner.name + ' ' + fn.id.name + ': ' + reason) }
   if (target !== 'linux-x64') fail('expected target linux-x64')
   const os = 'linux'
@@ -79,6 +79,73 @@ export function targetValue({t, source, owner, fn, compiler, load, target, enumS
     visiting.delete(decl)
     return result
   }
+
+  // A reviewed Linux predicate can sample a small set of public packaging
+  // signals at native startup. Keep raw environment values out of reports.
+  function launchChecks() {
+    const scope = scopeFor(fn)
+    const parts = []
+    function flatten(expr) {
+      if (t.isLogicalExpression(expr,{operator:'&&'})) {
+        flatten(expr.left)
+        flatten(expr.right)
+      } else parts.push(expr)
+    }
+    if (fn.body.body.length !== 1 || !t.isReturnStatement(fn.body.body[0])) fail('expected a packaging return')
+    flatten(fn.body.body[0].argument)
+    const guard = parts.shift()
+    const helper = t.isCallExpression(guard) && t.isIdentifier(guard.callee) && guard.arguments.length === 0 &&
+      scope.getBinding(guard.callee.name)
+    if (helper) {
+      if (helper.scope !== owner.scope || !helper.path.isFunctionDeclaration() || !predicate(helper.path.node)) {
+        fail('expected an active platform guard')
+      }
+    } else if (!t.isBinaryExpression(guard,{operator:'==='}) || !processField(guard.left,'platform') ||
+        !t.isStringLiteral(guard.right,{value:os})) {
+      fail('expected a Linux guard')
+    }
+    const pending = new Set(launch)
+    function checked(key) {
+      if (!pending.delete(key)) fail('unexpected or repeated packaging variable ' + key)
+      return key
+    }
+    function variable(node) {
+      if (!t.isMemberExpression(node) || node.computed || !processField(node.object,'env') ||
+          !t.isIdentifier(node.property)) fail('expected direct packaging variable')
+      return checked(node.property.name)
+    }
+    const checks = parts.map(node => {
+      if (t.isBinaryExpression(node,{operator:'in'}) && t.isStringLiteral(node.left) && processField(node.right,'env')) {
+        return {key:checked(node.left.value),test:'present'}
+      }
+      if (t.isBinaryExpression(node,{operator:'!='}) && t.isNullLiteral(node.right)) {
+        return {key:variable(node.left),test:'defined'}
+      }
+      if (t.isCallExpression(node) && t.isMemberExpression(node.callee) && !node.callee.computed &&
+          t.isIdentifier(node.callee.property,{name:'includes'}) && t.isIdentifier(node.callee.object) &&
+          node.arguments.length === 1 && t.isLogicalExpression(node.arguments[0],{operator:'??'}) &&
+          t.isStringLiteral(node.arguments[0].right,{value:''})) {
+        const ref = node.callee.object
+        const list = scope.getBinding(ref.name)
+        if (!list?.constant || list.kind !== 'const' || list.scope !== owner.scope ||
+            !list.path.isVariableDeclarator() || list.path.node.start >= fn.start ||
+            !t.isIdentifier(list.path.node.id) || !t.isArrayExpression(list.path.node.init) ||
+            list.referencePaths.some(path => path.node !== ref && !path.isExportNamedDeclaration())) {
+          fail('expected a single-use constant packaging list')
+        }
+        if (!launchLists.has(owner.name)) launchLists.set(owner.name,new Set())
+        launchLists.get(owner.name).add(ref.name)
+        const items = list.path.node.init.elements
+        if (!items.length || items.some(item => !t.isStringLiteral(item))) fail('expected literal packaging names')
+        return {key:variable(node.arguments[0].left),test:'includes',items:items.map(item=>item.value)}
+      }
+      fail('unsupported launch predicate')
+    })
+    if (pending.size) fail('unused packaging variables')
+    return checks
+  }
+
+  if (launch) return {...details,kind:'launch',checks:launchChecks()}
 
   // Use the actual tsconfig for aliases. Only the reviewed sources can
   // supply enum values. Re-exports are searched for ambiguity, not stopped
@@ -209,4 +276,24 @@ export function targetValue({t, source, owner, fn, compiler, load, target, enumS
   const body = fn.body.body
   return body.length === 1 && t.isSwitchStatement(body[0]) ?
     {...details,...choose(body[0])} : {...details,value:predicate(fn)}
+}
+
+// Emit only the verified boolean checks actually used in application code.
+// Import this module before application initialization, as for a preload.
+export function launchModule(preload, sites) {
+  const flags = []
+  for (const key of new Set(sites.map(site=>site.key))) {
+    const field = preload.fields[key]
+    if (field.kind !== 'launch') continue
+    const expression = field.checks.map(check => {
+      const name = JSON.stringify(check.key)
+      const access = 'process.env[' + name + ']'
+      if (check.test === 'present') return '(' + name + ' in process.env)'
+      if (check.test === 'defined') return '(' + access + ' != null)'
+      if (check.test === 'includes') return JSON.stringify(check.items) + '.includes(' + access + ' ?? "")'
+      throw Error('Unexpected launch predicate')
+    }).join(' && ')
+    flags.push(JSON.stringify(key) + ': ' + expression)
+  }
+  return flags.length ? 'export const launchFlags = {' + flags.join(',\n') + '};\n' : ''
 }
