@@ -21,26 +21,93 @@ test('id lookup and focus are limited to direct reads from the active logical tr
   assert.equal(link('function local(document){return document.getElementById(id)}').globals.length,0)
 })
 
-test('ES2016 lookup receivers keep unsupported operations visible before native linking', () => {
+test('TypeScript ES2016 optional chains preserve the receiver and blocked operations', () => {
   const ts = createRequire(join(tools,'package.json'))('typescript')
-  const emit = suffix => ts.transpileModule('document.getElementById(id)' + suffix,{
+  const emit = source => ts.transpileModule(source,{
     compilerOptions:{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.ES2020},
   }).outputText
-  for (const suffix of ['?.scrollIntoView({block:"nearest"})','?.scrollIntoView?.({block:"nearest"})',
-    '.scrollIntoView?.({block:"nearest"})','?.scrollIntoView?.({behavior:"smooth"})',
-    '?.select()', '?.select?.()', '?.[key]()', '?.focus', '?.()']) {
-    const input = emit(suffix)
+  for (const value of ['document.getElementById(id)']) {
+    const input = emit(value+'?.select()')
     assert.ok(!input.includes('?.'))
     const out = link(input)
-    assert.equal(out.globals.length,1)
-    assert.equal(out.globals[0].adapter,undefined,input)
-    assert.match(out.globals[0].reason,/unsupported getElementById result operation/)
     assert.equal(out.code,input)
+    assert.match(out.globals[0].reason,/operation select/)
+    for (const suffix of ['?.[key]()','?.focus','?.()']) {
+      const blocked = emit(value + suffix)
+      const result = link(blocked)
+      assert.equal(result.globals[0].adapter,undefined,blocked)
+      assert.match(result.globals[0].reason,/unsupported getElementById result operation/)
+      assert.equal(result.code,blocked)
+    }
+    for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.scrollIntoView({block:"nearest"})',
+      '?.scrollIntoView?.({block:"nearest"})', '.scrollIntoView?.({block:"nearest"})']) {
+      const good = link(emit(value + suffix))
+      assert.equal(good.globals[0].adapter,'lookup',good.code)
+      assert.equal(link(good.code).globals.length,0)
+      if (suffix.includes('scrollIntoView')) assert.deepEqual(good.scrollSites.map(s=>s.block),['nearest'])
+    }
+    for (const op of ['?.','.']) {
+      const bad = link(emit(value+op+'scrollIntoView?.({behavior:"smooth"})'))
+      assert.equal(bad.globals[0].adapter,undefined)
+      assert.match(bad.globals[0].reason,/scrollIntoView/)
+      assert.match(link(emit(value+op+'select?.()')).globals[0].reason,/operation select/)
+    }
   }
-  for (const suffix of ['', '?.focus()', '?.focus?.()', '.focus?.()']) {
-    const out = link(emit(suffix))
-    assert.equal(out.globals[0].adapter,'lookup',out.code)
-    assert.equal(link(out.code).globals.length,0)
+  const helper = emit('function reveal(row: HTMLElement) { row.scrollIntoView?.({block:"center"}) }')
+  const direct = emit('document.getElementById(id)?.scrollIntoView?.({block:"nearest"})')
+  assert.deepEqual(link(helper).scrollSites.map(s=>s.block),['center'])
+  assert.deepEqual(link(direct).scrollSites.map(s=>s.block),['nearest'])
+  for (const altered of [helper.replace('.call(row,','.call(other,'),helper.replace('.call(','.apply('),
+      helper.replace('=== null','!== null')]) {
+    assert.notEqual(altered,helper)
+    assert.deepEqual(link(altered).scrollSites,[])
+  }
+})
+
+test('scrollIntoView inventory includes helper parameters and preserves optional calls', () => {
+  const helper = 'function reveal(row) {\n  row.scrollIntoView?.({block:"center"});\n}'
+  const out = link(helper)
+  assert.equal(out.code,helper)
+  assert.deepEqual(out.globals,[])
+  assert.deepEqual(out.scrollSites,[
+    {module:'src/main.js',line:2,column:3,key:'scrollIntoView',block:'center'},
+  ])
+  const ignored = 'const text = "row.scrollIntoView()"; const row = {scrollIntoView(){}}; ' +
+    'const method = row.scrollIntoView; /* row.scrollIntoView() */'
+  assert.deepEqual(link(ignored).scrollSites,[])
+  assert.deepEqual(link('use(value)').scrollSites,[])
+  for (const block of ['nearest','start','center','end']) {
+    for (const operator of ['.scrollIntoView', '?.scrollIntoView', '.scrollIntoView?.', '?.scrollIntoView?.']) {
+      const suffix = '(id)' + operator + '({"block":"' + block + '"});'
+      const result = link('document.getElementById' + suffix)
+      assert.deepEqual(result.globals.map(s => s.adapter),['lookup'])
+      assert.deepEqual(result.scrollSites.map(s => s.block),[block])
+      assert.ok(result.code.includes('.getElementById' + suffix))
+      babel.parseSync(result.code,{configFile:false,babelrc:false,sourceType:'module'})
+      assert.deepEqual(link(result.code).globals,[])
+    }
+  }
+})
+
+test('unreviewed scroll arguments and indirect method access stay unresolved', () => {
+  const prefix = 'document.getElementById(id)?.scrollIntoView'
+  for (const args of ['', 'opts', 'false', '{}', '{block}', '{block:"other"}', '{behavior:"smooth"}',
+    '{block:"center",behavior:"smooth"}', '{block:"end",inline:"nearest"}', '{block:"start",...opts}',
+    '{["block"]:"nearest"}', '{block:"end",block:"start"}', '{block:"nearest"}, extra']) {
+    const source = prefix + '?.(' + args + ')'
+    const out = link(source)
+    assert.equal(out.code,source)
+    assert.deepEqual(out.scrollSites.map(s => s.block),[null])
+    assert.equal(out.globals.length,1)
+    assert.equal(out.globals[0].adapter,undefined)
+    assert.match(out.globals[0].reason,/scrollIntoView/)
+  }
+  for (const source of [prefix, prefix + '.call(row,{block:"center"})',
+    'document.getElementById(id)["scrollIntoView"]({block:"start"})']) {
+    const out = link(source)
+    assert.equal(out.code,source)
+    assert.deepEqual(out.scrollSites,[])
+    assert.ok(out.globals.some(s => !s.adapter))
   }
 })
 
@@ -145,6 +212,28 @@ test('only size reads and explicit resize subscriptions can use the native viewp
   assert.equal(link(out.code).globals.length,0)
 })
 
+test('window scroll subscriptions and properties share the event adapter', () => {
+  const scoped = 'function local(window) { window.onscroll = cb; window.addEventListener("scroll",cb); }'
+  const out = link('const old = window.onscroll; window.onscroll = cb; window.onscroll = null; ' +
+    'window.addEventListener("scroll",cb,{once:true}); window.removeEventListener("scroll",cb); ' + scoped)
+  assert.deepEqual(out.globals.map(s => s.key),[
+    'window.onscroll','window.onscroll','window.onscroll','window.addEventListener','window.removeEventListener',
+  ])
+  assert.ok(out.globals.every(s => s.adapter === 'event' && s.event === 'scroll'))
+  assert.deepEqual(out.globals.filter(s => s.subscribes).map(s => s.key),['window.onscroll','window.addEventListener'])
+  assert.deepEqual(out.scrollSites,[])
+  assert.ok(out.code.includes(scoped))
+  babel.parseSync(out.code,{configFile:false,babelrc:false,sourceType:'module'})
+  assert.deepEqual(link(out.code).globals,[])
+  for (const source of ['document.onscroll = cb', 'document.addEventListener("scroll",cb)',
+    'window.onscroll ||= cb', 'delete window.onscroll', 'window.onscroll?.(event)',
+    'window["onscroll"] = cb', 'window.addEventListener("scrollend",cb)']) {
+    const failed = link(source)
+    assert.equal(failed.code,source)
+    assert.ok(failed.globals.some(s => !s.adapter))
+  }
+})
+
 test('direct window properties and subscriptions preserve binding and reject unrelated events', () => {
   const out = link('window.onmousedown = fn; window.onmouseup = null; document.addEventListener("keyup", fn);' +
     'window.removeEventListener("mouseup", fn); const previous = window.onmousedown;' +
@@ -153,7 +242,7 @@ test('direct window properties and subscriptions preserve binding and reject unr
   assert.ok(out.globals.every(s => s.adapter === 'event'))
   assert.match(out.code,/function local\(document\)\{document\.addEventListener/)
   assert.deepEqual(link(out.code).globals,[])
-  for (const code of ['window.onscroll = fn;', 'window.onkeypress = fn;', 'window.ontouchstart = fn;',
+  for (const code of ['window.onkeypress = fn;', 'window.ontouchstart = fn;',
     'document.onmousedown = fn;', 'window.onmousedown ||= fn;', 'delete window.onmouseup;',
     'document.addEventListener("dragover", fn);', 'document.addEventListener("drop", e=>e.preventDefault());',
     'document.addEventListener(name, fn);', 'document.setTimeout(fn);']) {

@@ -61,7 +61,17 @@ function compound(source: string): Compound | null {
       source = source.slice(idOrClass[0].length);
     } else if (attr) {
       const name = attr[1], value = attr[2] ?? attr[3] ?? attr[4];
-      tests.push(node => node.hasAttribute(name) && (value === undefined || node.getAttribute(name) === value));
+      tests.push(node => {
+        // Angular can set these reflected attributes via a property binding.
+        if (name === 'disabled' && node.properties.has('disabled')) {
+          return node.ownDisabled && (value === undefined || value === '');
+        }
+        const property = name === 'tabindex' ? 'tabIndex' : name;
+        if (['type','tabIndex','href'].includes(property) && node.properties.has(property)) {
+          return value === undefined || String(node.properties.get(property)) === value;
+        }
+        return node.hasAttribute(name) && (value === undefined || node.getAttribute(name) === value);
+      });
       specificity += 1000; source = source.slice(attr[0].length);
     } else if (functionName) {
       let end = functionName[0].length, depth = 1, quote = '';
@@ -163,6 +173,24 @@ function matches(node: TreeNode, selector: Selector, index = selector.parts.leng
 
 const inherited = new Set(['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'white-space']);
 export function cssName(name: string) { return name.startsWith('--') ? name : name.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()); }
+
+// A selector list is a union. Return the first descendant in tree order,
+// regardless of which selector matched it.
+export function queryDescendant(root: TreeNode, selector: string): TreeNode | null {
+  const choices = split(selector, ',').map(source => {
+    const parsed = parseSelector(source.trim());
+    if (!parsed) throw Error('Unsupported native query selector ' + selector);
+    return parsed;
+  });
+  const stack = [...root.children].reverse();
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.kind !== 'element') continue;
+    if (choices.some(choice => matches(node, choice))) return node;
+    for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+  }
+  return null;
+}
 
 export class StyleEngine {
   readonly diagnostics = new Set<string>();

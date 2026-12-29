@@ -24,6 +24,8 @@ export function captureEvent(name: string, callback: Callback): Callback {
 
 let width = nativeOptions.width;
 let height = nativeOptions.height;
+let offsetX = 0;
+let offsetY = 0;
 let target: View | undefined;
 let closed = false;
 type EventTarget = Pick<View,'addEventListener' | 'removeEventListener'>;
@@ -37,7 +39,8 @@ function subscriptions(owner: 'window' | 'document') {
   const groups = new Map<string, Map<Callback,Registration>>();
   const properties = new Map<string,Handler>();
   function check(name: string, options?: boolean | EventListenerOptions) {
-    if (!(owner === 'window' && name === 'resize') && !['mousedown','mouseup','keydown','keyup'].includes(name)) {
+    const windowEvent = owner === 'window' && (name === 'resize' || name === 'scroll');
+    if (!windowEvent && !['mousedown','mouseup','keydown','keyup'].includes(name)) {
       throw Error('Unsupported native ' + owner + ' event ' + name);
     }
     if (options === true || (typeof options === 'object' && options?.capture)) {
@@ -145,6 +148,8 @@ export const viewport = {
   set onmousedown(fn:Callback | null) { windowListeners.set('mousedown',fn); },
   get onmouseup() { return windowListeners.get('mouseup'); },
   set onmouseup(fn:Callback | null) { windowListeners.set('mouseup',fn); },
+  get onscroll() { return windowListeners.get('scroll'); },
+  set onscroll(fn:Callback | null) { windowListeners.set('scroll',fn); },
 };
 
 export function attachViewport(doc: TreeRenderer['document']) {
@@ -159,6 +164,7 @@ export function attachViewport(doc: TreeRenderer['document']) {
     innerHeight: {get: () => height},
     onmousedown: {get: () => viewport.onmousedown, set: (callback:Callback | null) => { viewport.onmousedown = callback; }},
     onmouseup: {get: () => viewport.onmouseup, set: (callback:Callback | null) => { viewport.onmouseup = callback; }},
+    onscroll: {get: () => viewport.onscroll, set: (callback:Callback | null) => { viewport.onscroll = callback; }},
   });
 }
 
@@ -166,12 +172,27 @@ export function resize(w: number, h: number) {
   if (!target || closed || (w === width && h === height)) return;
   width = w;
   height = h;
-  // Resize is a non-cancelable event on the window itself.
-  const event = {type:'resize', target, currentTarget: target as View | null,
+  emitWindowEvent(target, 'resize');
+}
+
+export function scrollPosition(): [number,number] {
+  return [offsetX, offsetY];
+}
+
+export function scroll(x: number, y: number) {
+  if (!target || closed || (x === offsetX && y === offsetY)) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  offsetX = x;
+  offsetY = y;
+  emitWindowEvent(target, 'scroll');
+}
+
+function emitWindowEvent(view: View, type: 'resize' | 'scroll') {
+  const event = {type, target:view, currentTarget: view as View | null,
     bubbles:false, cancelable:false, defaultPrevented:false,
     preventDefault() {}, stopPropagation() {}};
   try {
-    target.deliver('resize', event);
+    view.deliver(type, event);
   } finally {
     event.currentTarget = null;
   }

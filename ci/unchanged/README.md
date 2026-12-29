@@ -132,12 +132,23 @@ docker run --rm -v "$PWD/out/desktop-tools/lookup-native/application:/native:ro"
   ubuntu:24.04 bash /ci/gtk.sh lookup
 ```
 
-This executes the original `waitForElement` with a synthetic field. It
-checks delayed insertion, an immediate match, native focus, removal and
-timeout. In memory it also checks duplicate IDs after tracked reordering,
+This executes the original `waitForElement`, `revealSettingsRow` and
+`clearSettingsRowHighlight` functions with a synthetic view. A hidden input
+and a disabled button precede the intended field. Two large spacers put
+the row outside the initial viewport. The X11 test checks the scroll
+counter, the center of the row, GTK focus, removal and timeout. Nona 0.38
+sets sensitivity on the [clipping container](https://github.com/nona-friends/nona/blob/v0.38.0/src/runtime/gui-input.ts#L1608-L1610).
+AT-SPI can still report the button itself as sensitive. The driver checks
+the ancestor chain, types into the focused field and clicks the disabled
+button across two independent mounts. Clicking outside the field can
+blur it. The button must not take focus. An unexpected activation changes
+the Angular label permanently and fails the check after removal. In memory
+the test injects an activation even when the widget is disabled. It also
+covers highlighting with a fixture stylesheet, the plain row fallback,
+one-shot blur cleanup, duplicate IDs after tracked reordering,
 disconnection and pending callbacks on both application and window teardown.
-The hosted job saves only receipts for this view. It does not run the
-Desktop settings route or exercise scrolling, highlighting or services.
+Only receipts for this view are uploaded. The test does not cover the
+Desktop settings route, actual theme colors, transitions or services.
 
 ## NgZone scheduling
 

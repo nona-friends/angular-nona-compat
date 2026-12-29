@@ -7,7 +7,25 @@ import {runInNewContext} from 'node:vm';
 let win, app;
 const nodes=new Set();
 class Element {
-  constructor(kind,props,children){ this.kind=kind;this.props={...props};this.children=children;this.events=new Map();nodes.add(this); }
+  constructor(kind,props,children){
+    this.kind=kind;this.props={...props};this.children=children;this.events=new Map();nodes.add(this);
+    if(props.scroll){
+      this.viewport={scrollX:0,scrollY:0,viewportWidth:640,viewportHeight:640,maxScrollX:0,maxScrollY:1200};
+      this.bounds={x:0,y:0,width:640,height:640};
+      this.offsets=[];
+    } else if(process.argv[2]==='lookup') {
+      // Fixed layout inputs. Distinguish the requested container from
+      // either native control so a second focus scroll fails the test.
+      this.bounds={x:10,y:kind==='entry'?1700:900,width:130,height:80};
+    }
+  }
+  scrollTo(x,y){
+    const dy=this.viewport.scrollY-y;
+    for(const node of flatten(this).slice(1)) node.bounds.y+=dy;
+    this.offsets.push(y);
+    this.viewport={...this.viewport,scrollX:x,scrollY:y};
+    this.events.get('viewportchange')?.({viewport:this.viewport});
+  }
   update(p){Object.assign(this.props,p);}
   setChildren(c){this.children=c;}
   on(name,fn){this.events.set(name,fn);return ()=>this.events.delete(name);}
@@ -92,6 +110,11 @@ if(ctx.rejectBootstrap){
 } else if(process.argv[2]==='lookup'){
   const page=app.instance;
   const tree=app.renderer;
+  const root=win.root;
+  assert.ok(root.props.scroll);
+  const moved=root.events.get('viewportchange');
+  moved({viewport:root.viewport});
+  assert.equal(page.scrolls(),0,'Initial extent is not a scroll');
   assert.equal(page.first(),'1');
   const first=page.find('duplicate');
   assert.equal(page.find(''),null);
@@ -107,17 +130,79 @@ if(ctx.rejectBootstrap){
     await until(()=>captions().includes('Focused'));
     const entry=page.find('строка');
     assert.ok(entry && entry.isConnected && entry===tree.document.activeElement);
+    assert.equal(button('Disabled').props.enabled,false);
+    assert.equal(button('Remove field').props.enabled,true);
+    await emit(button('Disabled'),'activate');
+    assert.equal(page.unexpected(),false);
+    assert.equal(page.state(),'Focused');
+    assert.equal(tree.document.activeElement,entry);
+    const row=page.find('section');
+    assert.equal(row.querySelector('input:not([type="hidden"]),button:not([disabled])'),entry);
+    assert.equal(row.querySelector('input:not([type="hidden"]),button').name,'button');
+    assert.equal(row.querySelector('#section'),null,'Query must exclude the root itself');
+    assert.throws(()=>row.querySelector(':unimplemented'),/Unsupported native query selector/);
+    assert.throws(()=>row.scrollIntoView({behavior:'smooth'}),/scrollIntoView/);
+    assert.equal(root.viewport.scrollY,620);
+    assert.equal(page.offset,620,'Angular ViewportScroller reads the committed offset');
+    assert.equal(root.offsets.length,1,'Focus must preserve the centered row');
+    assert.equal(page.scrolls(),2*i+1);
+    moved({viewport:root.viewport});
+    assert.equal(page.scrolls(),2*i+1,'Repeated geometry must not notify');
+    const surface=all('column').find(n=>n.children.includes(button('Disabled')));
+    assert.ok(surface);
+    assert.equal(surface.props.background,'#adebce');
+    assert.ok(row.classList.contains('tw-transition-colors'));
+    page.clear();
+    await flush();
+    assert.equal(surface.props.background,'#00000000');
+    assert.equal(row.classList.contains('tw-transition-colors'),false);
+    page.nearest();
+    await flush();
+    assert.equal(root.offsets.length,1,'Visible row should stay put');
     assert.notEqual(entry,previous);
     assert.equal(tree.document.childrenChanged,undefined);
     previous=entry;
     await emit(button('Remove field'),'activate');
     await until(()=>captions().includes('Removed') && !page.find('строка'));
     assert.equal(entry.isConnected,false);
+    root.scrollTo(0,0);
+    root.offsets.length=0;
+    assert.equal(page.scrolls(),2*i+2);
     await emit(button('Check missing'),'activate');
     await until(()=>captions().includes('Missing'));
     assert.equal(tree.document.childrenChanged,undefined);
   }
-  console.log('PASS original waitForElement, late and immediate matches, focus, removal and timeout');
+  console.log('PASS original waitForElement and revealSettingsRow, centered highlight, control focus and removal');
+  page.revealPlain();
+  await flush();
+  assert.equal(tree.document.activeElement,first);
+  assert.equal(first.getAttribute('tabindex'),'-1');
+  assert.equal(first.eventListeners.get('blur')?.size,1);
+  button('Add field').focus();
+  await flush();
+  assert.equal(first.hasAttribute('tabindex'),false);
+  assert.equal(first.eventListeners.has('blur'),false);
+  page.clear();
+  await flush();
+  first.scrollIntoView({block:'nearest'});
+  first.setAttribute('tabindex','-1');
+  first.focus({preventScroll:true});
+  const latest=tree.host.children.find(n=>n.name==='button' && n.textContent==='Remove field');
+  assert.ok(latest);
+  latest.focus();
+  await flush();
+  assert.equal(tree.document.activeElement,latest,'Last explicit focus should win');
+  first.removeAttribute('tabindex');
+  assert.equal(page.find('panel'),tree.host.querySelector('[tabindex]'));
+  page.find('panel').focus({preventScroll:true});
+  await flush();
+  assert.equal(tree.document.activeElement,page.find('panel'));
+  page.find('inline').scrollIntoView({block:'start'});
+  await flush();
+  assert.equal(page.offset,900,'Inline target reveals the containing text widget');
+  const finalScrolls=page.scrolls();
+  assert.equal(finalScrolls,6);
+  console.log('PASS plain row canvas focus and one-shot blur cleanup');
   const container=tree.createElement('div');
   const child=tree.createElement('span');
   const stop=page.monitor();
@@ -156,6 +241,8 @@ if(ctx.rejectBootstrap){
   await Promise.resolve();
   assert.equal(page.notifications,1);
   assert.equal(ctx.destroyed,1);
+  moved({viewport:{scrollX:0,scrollY:900}});
+  assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
 } else if(process.argv[2]==='styles'){

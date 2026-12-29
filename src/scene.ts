@@ -1,11 +1,12 @@
-import { fieldType, formOwner, isSubmitter, submitIfOwned, submitOwner, type TreeNode, type TreeRenderer } from './tree.js';
+import { fieldType, formOwner, isSubmitter, submitIfOwned, submitOwner, type BlockAlignment, type TreeNode, type TreeRenderer } from './tree.js';
 
 type Props = Record<string, unknown>;
 const trackSize = 10; // Nona 0.38 scrollBars() paints inside the viewport.
 export interface NativeElement {
   update(props: Props): void;
   setChildren(children: NativeElement[]): void;
-  on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string; keyval?: number; modifiers?: number}) => void): () => void;
+  on(event: string, callback: (event: {text: string; checked: boolean; selectedId: string; keyval?: number; modifiers?: number;
+    viewport?: NativeElement['viewport']}) => void): () => void;
   readonly bounds?: {x: number; y: number; width: number; height: number} | null;
   readonly viewport?: {scrollX: number; scrollY: number; viewportWidth: number; viewportHeight: number;
     maxScrollX: number; maxScrollY: number} | null;
@@ -28,6 +29,7 @@ export interface Gui {
 export type SceneListener = Parameters<NativeElement['on']>[1];
 export interface ScenePresentation {
   resize?(width: number, height: number): void;
+  scroll?(x: number, y: number): void;
   beginFrame(): void;
   endFrame(): void;
   kind(node: TreeNode, fallback: () => string): string;
@@ -291,6 +293,7 @@ function properties(node: TreeNode, kind: string, labels: Labels, record?: Recor
 export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private scroller?: NativeElement;
+  private stopScroll?: () => void;
   private opened = false;
   private focusOnMount: TreeNode | null = null;
   private closed = false;
@@ -312,21 +315,29 @@ export class Scene {
     const view = root.viewport;
     if (view && (view.scrollX || view.scrollY)) root.scrollTo(0, 0);
   }
-  private reveal(widget: NativeElement) {
+  private reveal(widget: NativeElement, block?: BlockAlignment) {
     const root = this.scroller;
     if (!root?.scrollTo) return;
     const view = root.viewport, origin = root.bounds, box = widget.bounds;
     if (!view || !origin || !box) return;
     // Nona reports window-relative border boxes after scrolling but before clipping.
-    // The root has no top/left padding. Align an oversized field at its start.
-    const offset = (current: number, start: number, size: number, visible: number, max: number) => {
-      const delta = start < 0 || size > visible ? start : Math.max(0, start + size - visible);
+    // The root has no top/left padding. Keep legacy focus placement for
+    // oversized fields. Explicit nearest alignment can preserve both edges.
+    const offset = (current: number, start: number, size: number, visible: number, max: number,
+        align?: BlockAlignment) => {
+      const end = start + size - visible;
+      let delta: number;
+      if (align === 'center') delta = (start + end) / 2;
+      else if (align === 'start') delta = start;
+      else if (align === 'end') delta = end;
+      else if (align === 'nearest' && size > visible) delta = start > 0 ? start : Math.min(0,end);
+      else delta = start < 0 || size > visible ? start : Math.max(0,end);
       return Math.max(0, Math.min(max, current + delta));
     };
     const width = view.viewportWidth - (view.maxScrollY ? trackSize : 0);
     const height = view.viewportHeight - (view.maxScrollX ? trackSize : 0);
-    const x = offset(view.scrollX, box.x - origin.x, box.width, Math.max(0, width), view.maxScrollX);
-    const y = offset(view.scrollY, box.y - origin.y, box.height, Math.max(0, height), view.maxScrollY);
+    const x = offset(view.scrollX, box.x - origin.x, box.width, Math.max(0, width), view.maxScrollX, block && 'nearest');
+    const y = offset(view.scrollY, box.y - origin.y, box.height, Math.max(0, height), view.maxScrollY, block);
     if (x !== view.scrollX || y !== view.scrollY) root.scrollTo(x, y);
   }
   private activateButton(node: TreeNode, expected?: TreeNode) {
@@ -494,9 +505,11 @@ export class Scene {
       });
       if (kind === 'entry' || kind === 'password') on('activate', () => this.activateEntry(node));
       if (['button', 'entry', 'password', 'textview', 'toggle', 'dropdown'].includes(kind)) {
-        node.focusNative = widget.focus ? () => {
+        let preserveOffset = false;
+        node.focusNative = widget.focus ? (preventScroll=false) => {
           if (this.closed || !node.isConnected || node.disabled || !record.props.enabled) return;
-          this.reveal(widget);
+          if (!preventScroll) this.reveal(widget);
+          preserveOffset = preventScroll && this.renderer.document.activeElement !== node;
           widget.focus!();
         } : null;
         for (const type of ['keydown', 'keyup']) on(type, event => {
@@ -506,8 +519,14 @@ export class Scene {
           this.renderer.emit(node, type, detail);
           this.request();
         });
-        on('focus', () => { this.reveal(widget); this.renderer.focus(node); this.request(); });
+        on('focus', () => {
+          if (!preserveOffset) this.reveal(widget);
+          preserveOffset = false;
+          this.renderer.focus(node);
+          this.request();
+        });
         on('blur', () => {
+          preserveOffset = false;
           if (record.edited) {
             record.edited = false;
             this.renderer.emit(node, 'change');
@@ -568,10 +587,35 @@ export class Scene {
       from.children = kept;
     }
   }
-  private applyInitialFocus() {
+  private applyRequests() {
+    const doc = this.renderer.document;
+    const scroll = doc.pendingScroll;
+    const focus = doc.pendingFocus;
+    doc.pendingScroll = doc.pendingFocus = undefined;
     const target = this.focusOnMount;
     this.focusOnMount = null;
-    if (!this.closed) target?.focusNative?.();
+    if (this.closed) return;
+    if (scroll && scroll.target.isConnected && !scroll.target.hiddenInTree) {
+      if (!this.scroller) throw Error('scrollIntoView needs a native scrolling surface');
+      // An inline span may be folded into one rendered text leaf. Never
+      // scroll a visible ancestor on behalf of a hidden descendant.
+      let current: TreeNode | null = scroll.target;
+      while (current && !this.live.has(current) && !this.hidden(current)) current = current.parent;
+      const record = current && this.live.get(current);
+      if (record && (current === scroll.target || record.kind === 'text')) this.reveal(record.widget,scroll.block);
+    }
+    if (focus && focus.target.isConnected && this.live.has(focus.target) && !focus.target.disabled) {
+      const node = focus.target;
+      if (node.focusNative) node.focusNative(focus.preventScroll);
+      else if (node.hasTabIndex && this.scroller?.focus) {
+        if (!focus.preventScroll) this.reveal(this.live.get(node)!.widget);
+        this.scroller.focus();
+        this.renderer.focus(node);
+      } else throw Error('Native focus unavailable for ' + node.name);
+    } else if (target) {
+      target.focusNative?.(target.focusPreventScroll);
+      target.focusPreventScroll = false;
+    }
   }
   commit() {
     if (this.closed) return;
@@ -598,7 +642,7 @@ export class Scene {
     }
     // focus() needs an attached native widget. The first frame is attached
     // only after setRoot and open, later frames after all insertions.
-    if (this.opened) this.applyInitialFocus();
+    if (this.opened) this.applyRequests();
     return root;
   }
   open() {
@@ -607,6 +651,12 @@ export class Scene {
     if (this.minContentWidth !== undefined) {
       // Nona measures direct children for overflow. Give the host its natural height.
       this.scroller = new this.gui.Element('column', {scroll: true, align: 'stretch'}, [root]);
+      if (this.presentation?.scroll) {
+        this.stopScroll = this.scroller.on('viewportchange', event => {
+          const view = event.viewport;
+          if (!this.closed && view) this.presentation?.scroll?.(view.scrollX, view.scrollY);
+        });
+      }
     }
     this.window.setRoot(this.scroller ?? root);
     if (this.scroller && (typeof this.scroller.scrollTo !== 'function' ||
@@ -615,7 +665,7 @@ export class Scene {
     }
     this.window.open();
     this.opened = true;
-    this.applyInitialFocus();
+    this.applyRequests();
   }
   addShortcut(keyval: number, modifiers: number, callback: () => void) {
     if (this.closed) throw Error('Cannot register a shortcut on a closed window');
@@ -636,6 +686,8 @@ export class Scene {
   dispose() {
     if (this.closed) return;
     this.closed = true;
+    this.stopScroll?.();
+    this.stopScroll = undefined;
     this.focusOnMount = null;
     for (const off of Array.from(this.shortcuts)) off();
     for (const [node, record] of this.live) {

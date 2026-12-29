@@ -58,6 +58,19 @@ export function globalUses(babel, code, module) {
 const timer = /^(?:set|clear)(?:Timeout|Interval)$/
 const inputEvents = new Set(['mousedown','mouseup','keydown','keyup'])
 
+// Only a literal block alignment has a corresponding native operation.
+// Preserve every argument at the call site, including optional chaining.
+function scrollBlock(t, args) {
+  const [options] = args
+  if (args.length !== 1 || !t.isObjectExpression(options) || options.properties.length !== 1) return null
+  const [property] = options.properties
+  if (!t.isObjectProperty(property) || property.computed ||
+      !(t.isIdentifier(property.key,{name:'block'}) || t.isStringLiteral(property.key,{value:'block'})) ||
+      !t.isStringLiteral(property.value)) return null
+  const block = property.value.value
+  return ['nearest','start','center','end'].includes(block) ? block : null
+}
+
 function propertyRead(t, path) {
   const {node,parent} = path
   if (!path.isReferenced() || t.isUpdateExpression(parent) ||
@@ -118,7 +131,7 @@ function optionalMethod(t, node) {
   const inner = optionalGuard(t,guard.value)
   const member = inner ? guard.value.alternate : guard.value
   if (!t.isMemberExpression(member) || member.computed ||
-      !t.isIdentifier(member.property,{name:'focus'})) return
+      !['focus','scrollIntoView'].includes(member.property.name)) return
   const receiver = t.isAssignmentExpression(member.object,{operator:'='}) ? member.object.left : member.object
   if (inner) {
     let base = member.object
@@ -127,7 +140,7 @@ function optionalMethod(t, node) {
   }
   if (!t.isIdentifier(receiver) ||
       !t.isIdentifier(invoke.arguments[0],{name:receiver.name}) || receiver.name === guard.name) return
-  return member
+  return {member, args:invoke.arguments.slice(1)}
 }
 
 function lookupProblem(t, result, method, nativeCalls) {
@@ -145,6 +158,12 @@ function lookupProblem(t, result, method, nativeCalls) {
   const property = operation(access)
   const checked = nativeCalls.get(access.node)
   if (property === 'focus' && (invocation(access) || checked?.key === 'focus')) return
+  // The alternate of a downlevel guard may not have been visited yet.
+  // A method read alone cannot authorize a subsequent call.
+  if (property === 'scrollIntoView' && (checked || invocation(access))) {
+    if (checked ? checked.block : scrollBlock(t,access.parent.arguments)) return
+    return 'scrollIntoView requires a literal block of nearest, start, center or end'
+  }
   return problem(property)
 }
 
@@ -193,15 +212,22 @@ function childListPlan(t, path) {
 export function hostReferences(babel, code, module, imports, preload) {
   const found = []
   const timerCalls = []
+  const scrollSites = []
   const edits = []
-  const result = {globals:found, timerCalls, code}
+  const result = {globals:found, timerCalls, scrollSites, code}
   if (!(preload && code.includes(preload.root)) &&
-      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
+      !/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|MutationObserver|HTMLElement|customElements|globalThis|scrollIntoView|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
   const t = babel.types
   const aliases = new Map()
   const childSites = new WeakSet()
   const nativeCalls = new WeakMap()
+  function noteScroll(node,member,args) {
+    const {line,column} = node.loc.start
+    const site = {module, line, column:column + 1, key:'scrollIntoView', block:scrollBlock(t,args)}
+    scrollSites.push(site)
+    nativeCalls.set(member,site)
+  }
   function alias(path, exported) {
     if (!aliases.has(exported)) {
       const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
@@ -222,8 +248,18 @@ export function hostReferences(babel, code, module, imports, preload) {
   })
   babel.traverse(ast, {
     ConditionalExpression({node}) {
-      const member = optionalMethod(t,node)
-      if (member) nativeCalls.set(member,{key:'focus'})
+      const call = optionalMethod(t,node)
+      if (!call) return
+      if (call.member.property.name === 'focus') nativeCalls.set(call.member,{key:'focus'})
+      else noteScroll(node,call.member,call.args)
+    },
+    'CallExpression|OptionalCallExpression'({node}) {
+      // An application helper may receive a row as a parameter. Inventory
+      // the call independently of any global lookup, without rewriting it.
+      const member = node.callee
+      if (!(t.isMemberExpression(member) || t.isOptionalMemberExpression(member)) ||
+          member.computed || !t.isIdentifier(member.property,{name:'scrollIntoView'})) return
+      noteScroll(node,member,node.arguments)
     },
     ReferencedIdentifier(path) {
       const name = path.node.name
@@ -267,11 +303,13 @@ export function hostReferences(babel, code, module, imports, preload) {
         if (dimension && propertyRead(t, cursor)) {
           site.adapter = 'viewport'
         }
-        if ((method === 'onmousedown' || method === 'onmouseup') &&
+        if ((method === 'onmousedown' || method === 'onmouseup' || method === 'onscroll') &&
             ((t.isAssignmentExpression(parent,{operator:'='}) && parent.left === cursor.node) ||
              propertyRead(t,cursor))) {
           site.event = method.slice(2)
           site.adapter = 'event'
+          if (method === 'onscroll' && parent.left === cursor.node && t.isAssignmentExpression(parent) &&
+              !t.isNullLiteral(parent.right)) site.subscribes = true
         }
       }
       if (direct && (name === 'window' || name === 'document') && call &&
@@ -279,7 +317,11 @@ export function hostReferences(babel, code, module, imports, preload) {
           t.isStringLiteral(cursor.parent.arguments[0])) {
         site.event = cursor.parent.arguments[0].value
         if (name === 'window' && site.event === 'resize') site.adapter = 'viewport'
-        else if (inputEvents.has(site.event)) site.adapter = 'event'
+        else if (name === 'window' && site.event === 'scroll') {
+          site.adapter = 'event'
+          const callback = cursor.parent.arguments[1]
+          if (method === 'addEventListener' && callback && !t.isNullLiteral(callback)) site.subscribes = true
+        } else if (inputEvents.has(site.event)) site.adapter = 'event'
       }
       if (exposed && plain && Object.hasOwn(preload.fields,key) && propertyRead(t,cursor)) {
         site.adapter = 'preload'
@@ -419,14 +461,16 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
   }
   const globals = []
   const timerCalls = []
+  const scrollSites = []
   for (const file of application) {
     if (!/\.[cm]?js$/.test(file)) continue
     const refs = hostReferences(babel, readFileSync(file,'utf8'), display(file), undefined, preload)
     globals.push(...refs.globals)
     timerCalls.push(...refs.timerCalls)
+    scrollSites.push(...refs.scrollSites)
   }
   externalImports.sort((a, b) => a.module.localeCompare(b.module) || a.specifier.localeCompare(b.specifier))
   return {applicationModules: application.length, dependencies: inputs.length - application.length,
     partialLibraries: partialLibraries.sort((a, b) => a.module.localeCompare(b.module)),
-    externalImports, globals, timerCalls, jsWarnings: result.warnings.length}
+    externalImports, globals, timerCalls, scrollSites, jsWarnings: result.warnings.length}
 }

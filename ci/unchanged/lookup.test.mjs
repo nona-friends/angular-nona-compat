@@ -34,32 +34,43 @@ test('pinned upstream waitForElement in a standalone Angular view', () => {
     }}}}},
     'package.json': {name:'lookup-test',private:true},
     'package-lock.json': {packages},
-    'tsconfig.json': {compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'bundler',
+    'tsconfig.json': {compilerOptions:{target:'ES2016',module:'ES2020',moduleResolution:'bundler',
+      lib:['ES2021','DOM'],
       strict:true,types:[],skipLibCheck:true,experimentalDecorators:true},files:['src/main.ts'],
       angularCompilerOptions:{strictTemplates:true}},
     'src/main.ts': [
-      'import {Component, signal} from "@angular/core";',
+      'import {Component, inject, signal} from "@angular/core";',
+      'import {ViewportScroller} from "@angular/common";',
       'import {bootstrapApplication} from "@angular/platform-browser";',
-      'import {waitForElement} from "./reveal-settings-row";',
-      '@Component({standalone:true,selector:"app-root",templateUrl:"./page.html"})',
+      'import {waitForElement, revealSettingsRow, clearSettingsRowHighlight} from "./reveal-settings-row";',
+      '@Component({standalone:true,selector:"app-root",templateUrl:"./page.html",styleUrl:"./page.css"})',
       'class Page {',
       '  field = "строка"; shown = signal(false); state = signal("Ready");',
+      '  rowId = "section"; scrolls = signal(0);',
+      '  unexpected = signal(false);',
+      '  private view = inject(ViewportScroller); offset = -1;',
+      '  constructor(){ window.onscroll = () => {',
+      '    this.offset = this.view.getScrollPosition()[1]; this.scrolls.update(n=>n+1);',
+      '  }; }',
+      '  clear(){ clearSettingsRowHighlight(); }',
+      '  revealPlain(){ const plain = document.getElementById("duplicate"); if (plain) revealSettingsRow(plain); }',
+      '  nearest(){ document.getElementById(this.rowId)?.scrollIntoView?.({block:"nearest"}); }',
       '  rows = signal([1,2]); notifications = 0;',
       '  async add(){',
       '    if (document.getElementById(this.field)) throw Error("Stale result");',
-      '    const pending = waitForElement(this.field, 5000);',
+      '    const pending = waitForElement(this.rowId, 5000);',
       '    this.shown.set(true);',
       '    const found = await pending;',
-      '    if (!found || found !== await waitForElement(this.field,0)) throw Error("Wrong field");',
-      '    found.focus();',
+      '    if (!found || found !== await waitForElement(this.rowId,0)) throw Error("Wrong row");',
+      '    revealSettingsRow(found,true);',
       '  }',
       '  focused(){',
       '    if (document.activeElement !== document.getElementById(this.field)) throw Error("Wrong focus");',
       '    this.state.set("Focused");',
       '  }',
-      '  remove(){ this.shown.set(false); this.state.set("Removed"); }',
+      '  remove(){ this.clear(); this.shown.set(false); this.state.set("Removed"); }',
       '  async expire(){',
-      '    if (await waitForElement(this.field,0) !== null) throw Error("Stale tree");',
+      '    if (await waitForElement(this.rowId,0) !== null) throw Error("Stale tree");',
       '    this.state.set("Missing");',
       '  }',
       '  first(){ const row = document.getElementById("duplicate"); return row?.getAttribute("data-key"); }',
@@ -69,15 +80,24 @@ test('pinned upstream waitForElement in a standalone Angular view', () => {
       '    watch.observe(document.body,{childList:true,subtree:true});',
       '    return () => watch.disconnect();',
       '  }',
-      '  ngOnDestroy(){ (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1; }',
+      '  ngOnDestroy(){ this.clear(); window.onscroll = null;',
+      '    (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1; }',
       '}',
       'void bootstrapApplication(Page);',
     ].join('\n'),
+    'src/page.css': '.spacer{height:780px} .tw-bg-bg-brand-softer{background-color:#adebce}',
     'src/page.html': [
+      '@if (shown()) { <p class="spacer">Before</p>',
+      '  <div [id]="rowId"><input type="hidden">',
+      '    <button [disabled]="true" (click)="unexpected.set(true)">Disabled</button>',
+      '    <div><input [id]="field" (focus)="focused()" placeholder="Target" /></div></div> }',
       '<button (click)="add()">Add field</button><button (click)="remove()">Remove field</button>',
-      '<button (click)="expire()">Check missing</button><p>{{ state() }}</p>',
-      '@if (shown()) { <input [id]="field" (focus)="focused()" placeholder="Target" /> }',
+      '<button (click)="expire()">Check missing</button>',
+      "<p>{{ unexpected() ? 'Unexpected click' : state() }}</p>",
+      '<p>Scroll {{ scrolls() }}</p>',
+      '@if (shown()) { <p class="spacer">After</p> }',
       '@for(row of rows(); track row) { <p id="duplicate" [attr.data-key]="row">{{row}}</p> }',
+      '<div [tabIndex]="0" id="panel"><p>Info <span id="inline">details</span></p></div>',
     ].join('\n'),
   }
   try {
@@ -95,9 +115,13 @@ test('pinned upstream waitForElement in a standalone Angular view', () => {
     assert.deepEqual(proof.treeSites.filter(s=>s.module==='src/reveal-settings-row.js').map(s=>s.key),
       ['document.getElementById','MutationObserver','document.getElementById','document.body'])
     assert.ok(proof.application.includes('src/reveal-settings-row.js'))
+    assert.ok(proof.scrollSites.some(s=>s.module==='src/reveal-settings-row.js' && s.block==='center'))
+    assert.ok(proof.scrollSites.some(s=>s.module==='src/main.js' && s.block==='nearest'))
+    assert.equal(proof.window.scroll.minWidth,0)
     assert.ok(proof.dependencies.every(d=>!d.includes('node_modules/@angular/platform-browser/')))
     const emitted = readFileSync(join(output,'aot/src/reveal-settings-row.js'),'utf8')
     assert.match(emitted,/new MutationObserver/)
+    assert.match(emitted,/\.call\(row,\s*\{\s*block:\s*"center"/)
     assert.match(emitted,/export function waitForElement/)
     const exits = []
     for (const mode of ['--close','--destroy']) {
@@ -108,7 +132,7 @@ test('pinned upstream waitForElement in a standalone Angular view', () => {
       exits.push(run.status)
     }
     const evidence = {file,blob,angular:proof.versions['@angular/core'],js:proof.jsSha256,
-      elf:proof.elf,memoryExits:exits,sites:proof.treeSites}
+      elf:proof.elf,memoryExits:exits,sites:proof.treeSites,scrollSites:proof.scrollSites}
     if (elf) assert.match(proof.elf.sha256,/^[a-f0-9]{64}$/)
     if (elf || keep) {
       writeFileSync(join(output,'lookup-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})

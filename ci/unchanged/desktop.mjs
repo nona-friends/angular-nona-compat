@@ -134,14 +134,18 @@ if (stage === 'prepare') {
   const eventSites = graph.globals.filter(site => site.adapter === 'event')
   assert.ok(eventSites.some(site => site.module === 'apps/desktop/src/app/app.component.js' &&
     site.key === 'window.onmousedown' && site.event === 'mousedown'))
+  assert.ok(eventSites.some(site => site.module === 'apps/desktop/src/app/app.component.js' &&
+    site.key === 'window.onscroll' && site.event === 'scroll' && site.subscribes))
   assert.ok(eventSites.some(site => site.module === 'libs/angular/src/services/modal.service.js' &&
     site.key === 'document.addEventListener' && site.event === 'keyup'))
   const treeSites = graph.globals.filter(site => ['children','lookup'].includes(site.adapter))
   const settings = 'apps/desktop/src/app/accounts/settings/search/'
   assert.deepEqual(treeSites.filter(s => s.module === settings + 'reveal-settings-row.js').map(s => s.key),
     ['document.getElementById','MutationObserver','document.getElementById','document.body'])
-  assert.ok(graph.globals.some(s => s.module === settings + 'settings-search.component.js' &&
-    s.key === 'document.getElementById' && !s.adapter),'scrollIntoView needs native layout')
+  assert.ok(treeSites.some(s => s.module === settings + 'settings-search.component.js' &&
+    s.key === 'document.getElementById'))
+  assert.ok(graph.scrollSites.some(s => s.module === settings + 'settings-search.component.js' && s.block === 'nearest'))
+  assert.ok(graph.scrollSites.some(s => s.module === settings + 'reveal-settings-row.js' && s.block === 'center'))
   assert.ok(treeSites.some(s => s.key === 'document.activeElement'))
   // Check the real transformation on the original emitted modules in memory.
   // The remaining host requirements must stay visible, including the two
@@ -222,6 +226,7 @@ if (stage === 'prepare') {
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
     viewport, preloadSites, preload:graph.preload, eventSites, unsupportedDrops, treeSites,
+    scrollSites:graph.scrollSites,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}
