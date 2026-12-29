@@ -33,6 +33,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check the installed inspector on an independent standalone workspace
         run: node ci/unchanged/inspect.test.mjs
+      - name: Exercise CSS imports and the installed native linker on an independent workspace
+        run: node ci/unchanged/styles.test.mjs
       - name: Exercise NgModule and zone.js against the versions in the Desktop lock
         run: node ci/unchanged/zone.test.mjs
       - name: Inspect original Desktop with the installed CLI and check source integrity
@@ -43,4 +45,5 @@ jobs:
           path: |
             out/desktop-tools/receipt.json
             out/desktop-tools/build/inspection.json
+            out/desktop-tools/build/styles.json
           if-no-files-found: error

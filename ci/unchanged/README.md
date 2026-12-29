@@ -17,6 +17,7 @@ git -C out/desktop-tools/client checkout --detach 6fdd01bf2bdcee11012e77942ebdff
 node ci/unchanged/desktop.mjs prepare
 (cd out/desktop-tools && npm ci --ignore-scripts --no-audit --no-fund)
 node ci/unchanged/inspect.test.mjs
+node ci/unchanged/styles.test.mjs
 node ci/unchanged/desktop.mjs compile
 ```
 
@@ -24,7 +25,10 @@ The dependency list selects build inputs from the pinned upstream npm lock.
 The generated manifest, lock, node_modules, compiler configuration, output and
 receipt are siblings of the client checkout. Electron supplies types only.
 The original desktop-napi declaration is copied into the external tools.
-No client postinstall, webpack config, app code, native addon or service runs.
+The explicit [style plan](desktop-styles.json) enables execution of the
+reviewed upstream PostCSS and Tailwind configs in a temporary directory
+after checking all three config hashes. No client postinstall, webpack
+configuration, Angular application code, native addon or service runs.
 The source fingerprint includes the checkout's files and directories except
 Git metadata. The job also checks for tracked, untracked and ignored changes.
 
@@ -33,15 +37,21 @@ installing the original type declaration. It checks the checkout fingerprint
 again after the command and verifies the emitted Angular definitions.
 
 ```sh
-./node_modules/.bin/angular-nona-inspect client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json
+./node_modules/.bin/angular-nona-inspect client build --project desktop --tsconfig apps/desktop/tsconfig.renderer.json --style-plan ../../ci/unchanged/desktop-styles.json
 ```
 
-Only two JSON files are uploaded. receipt.json records input and output
+Only three JSON files are uploaded. receipt.json records input and output
 fingerprints, package integrity, compiler versions and exit status.
 build/inspection.json lists partial libraries, external imports and free
 host references in application JS. Angular Linker transforms partial libraries
-in memory. The analysis keeps platform, binary and stylesheet imports external.
-It does not test CSS processing, native linking, application launch or routes.
+in memory. The JS inventory keeps platform, binary and stylesheet imports
+external. A separate processing step follows the two stylesheet imports
+from the original ngc entry and scans all configured Tailwind content in
+the checkout. build/styles.json records hashes, origins and warnings. The
+driver verifies generated selectors and CSS hashes without uploading the
+generated CSS. An independent Angular workspace exercises the installed
+native linker and computed colors, text size and padding in memory.
+The Desktop check does not test native linking, launch or routes.
 
 ## TodoMVC
 

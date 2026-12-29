@@ -120,6 +120,9 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
               }
             }
           }
+          if (platform?.entryCode !== undefined && path === join(aot,emitted)) {
+            return {contents:platform.entryCode,loader:'js',resolveDir:dirname(path)}
+          }
           return
         }
         if (platform && within(platform.directory, path)) return
