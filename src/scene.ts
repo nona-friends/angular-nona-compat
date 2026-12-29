@@ -148,7 +148,7 @@ function typedField(node: TreeNode) {
 function entryHost(node: TreeNode): TreeNode {
   return node.name === 'input' && node.parent && typedField(node.parent) ? node.parent : node;
 }
-function controlKind(node: TreeNode): string {
+export function controlKind(node: TreeNode): string {
   if (node.kind === 'text') return 'text';
   if (typedField(node)) return 'column';
   if (node.name === 'input' || node.name === 'n-input') {

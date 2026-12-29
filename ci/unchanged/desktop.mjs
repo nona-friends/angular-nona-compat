@@ -196,6 +196,8 @@ if (stage === 'prepare') {
   assert.ok(graph.applicationModules > 1000)
   assert.ok(graph.externalImports.some(i => i.module === 'apps/desktop/src/app/main.js' &&
     i.specifier === '@angular/platform-browser'))
+  assert.ok(graph.externalImports.some(i => i.module === 'apps/desktop/src/app/oss.module.js' &&
+    i.specifier === '@angular/platform-browser/animations'))
   const zoneImport = graph.externalImports.find(i => i.module === 'apps/desktop/src/app/app.module.js' &&
     i.specifier === 'zone.js')
   assert.equal(zoneImport?.kind, 'platform')
@@ -252,6 +254,8 @@ if (stage === 'prepare') {
   assert.ok(!existsSync(join(tools, 'build/source')))
   const js = name => read(join(output, 'apps/desktop/src/app', name + '.js'))
   assert.match(js('main'), /platformBrowser\(\)\.bootstrapModule\(AppModule,/)
+  assert.match(js('app.module'), /\bOssModule\b/)
+  assert.match(js('oss.module'), /\bBrowserAnimationsModule\b/)
   assert.match(js('main'), /provideZoneChangeDetection\(\)/)
   assert.match(js('main'), /ipc\.platform\.isDev/)
   assert.match(js('app.module'), /ɵɵdefineNgModule\(/)

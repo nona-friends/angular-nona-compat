@@ -35,6 +35,7 @@ async function angularTarball() {
     'workspace-cli.mjs', 'workspace/compile.mjs', 'workspace/native.mjs', 'workspace/styles.mjs',
     'workspace/preload.mjs', 'workspace/lookup.ts',
     'workspace/module-legacy.ts', 'workspace/module-current.ts',
+    'workspace/animations.ts', 'workspace/opacity-player.ts',
     'workspace/media-query.mjs',
     'workspace/target.mjs',
     'workspace/bridge.ts', 'workspace/css.ts', 'workspace/presentation.ts', 'workspace/timers.ts', 'workspace/viewport.ts',
