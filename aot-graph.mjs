@@ -73,7 +73,7 @@ export function globalUses(babel, code, module) {
   return found
 }
 
-export async function inspectGraph({require, tools, aot, source, emitted, options}, platform) {
+export async function inspectGraph({require, tools, aot, source, emitted, options, checkPackage, checkImport}, platform) {
   const {build} = require('esbuild')
   const babel = require('@babel/core')
   const linker = (await import(pathToFileURL(require.resolve('@angular/compiler-cli/linker/babel')).href)).default
@@ -97,7 +97,10 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
         if (/^(?:angular-nona-compat(?:\/|$)|nona:|native-platform:)/.test(args.path)) {
           throw Error('Unexpected native import in ' + display(args.importer) + ': ' + args.path)
         }
-        if (platform && args.path === '@angular/platform-browser') return {path: platform.bridge}
+        if (args.path === '@angular/platform-browser' || args.path.startsWith('@angular/platform-browser/')) {
+          checkPackage(require.resolve('@angular/platform-browser/package.json'))
+          if (platform && args.path === '@angular/platform-browser') return {path: platform.bridge}
+        }
         if (platform?.zone && args.path === 'zone.js' && args.kind === 'import-statement') return {path: platform.zone}
         const kind = platformImport(args.path)
         if (!kind) return
@@ -124,6 +127,7 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
         }
         if (platform && within(platform.directory, path)) return
         if (!within(join(tools, 'node_modules'), path)) throw Error('Dependency outside external tools')
+        checkPackage(path)
         if (!/\.[cm]?js$/.test(path)) return
         const code = readFileSync(path, 'utf8')
         if (!code.includes('ɵɵngDeclare')) return
@@ -141,6 +145,16 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
       })
     }}],
   })
+  const modules = join(tools,'node_modules')
+  for (const [input, metadata] of Object.entries(result.metafile.inputs)) {
+    const importer = resolve(tools,input)
+    if (!within(modules,importer)) continue
+    for (const edge of metadata.imports) {
+      if (edge.external || !edge.original || edge.original.startsWith('.')) continue
+      const file = resolve(tools,edge.path)
+      if (within(modules,file)) checkImport(importer,edge.original,file)
+    }
+  }
   const inputs = Object.keys(result.metafile.inputs).map(p => resolve(tools, p)).sort()
   const application = inputs.filter(file => within(aot, file))
   if (!application.includes(join(aot, emitted))) throw Error('AOT entry missing from JS graph')

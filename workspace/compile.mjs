@@ -58,6 +58,68 @@ export function nativeOptions(build) {
   return options
 }
 
+// Validate each config as TypeScript loads it, before resolving its parents.
+// The generated wrapper is the sole config allowed outside the staged copy.
+function configReader(ts, source, wrapper, inside) {
+  return file => {
+    if (resolve(file) === wrapper) return ts.sys.readFile(file)
+    if (!inside(source,file)) throw Error('TS configuration outside workspace: ' + file)
+    const text = ts.sys.readFile(file)
+    if (text === undefined) return
+    const parsed = ts.parseConfigFileTextToJson(file,text)
+    const label = relative(source,file)
+    if (parsed.error) throw Error(label + ': ' + ts.flattenDiagnosticMessageText(parsed.error.messageText,'\n'))
+    const bases = parsed.config?.extends
+    if (bases !== undefined) {
+      for (const parent of Array.isArray(bases) ? bases : [bases]) {
+        if (typeof parent !== 'string' || !/^\.\.?[/\\]/.test(parent)) {
+          throw Error(label + ': extends requires a relative configuration path')
+        }
+        if (!inside(source,resolve(dirname(file),parent))) {
+          throw Error(label + ': extends outside workspace: ' + parent)
+        }
+      }
+    }
+    return text
+  }
+}
+
+// Resolve the exact npm lock key, including a nested installation. A check
+// against only the top-level package can miss the version actually bundled.
+function packageChecks(tools, lock, read) {
+  const checked = new Set()
+  function packageKey(file) {
+    const parts = relative(tools,file).split(sep)
+    const index = parts.lastIndexOf('node_modules') + 1
+    if (parts[0] !== 'node_modules' || !parts[index]) throw Error('Expected an installed npm dependency')
+    return parts.slice(0,index + (parts[index].startsWith('@') ? 2 : 1)).join('/')
+  }
+  function checkPackage(file) {
+    const key = packageKey(file)
+    if (checked.has(key)) return
+    const version = lock[key]?.version
+    if (!version) throw Error('Missing application lock entry for ' + key)
+    const actual = read(join(tools,key,'package.json')).version
+    if (version !== actual) throw Error(key + ': expected ' + version + ', installed ' + actual)
+    checked.add(key)
+  }
+  function checkImport(importer, request, file) {
+    // An installed root version can match its own lock entry but still be
+    // the wrong one for a dependency with an importer-local installation.
+    const actual = packageKey(file)
+    const name = actual.slice(actual.lastIndexOf('node_modules/') + 'node_modules/'.length)
+    if (request !== name && !request.startsWith(name + '/')) return
+    let owner = packageKey(importer)
+    while (owner) {
+      const expected = owner + '/node_modules/' + name
+      if (expected === actual) return
+      if (lock[expected]) throw Error('Expected ' + expected + ', resolved ' + actual)
+      owner = owner.slice(0, Math.max(0,owner.lastIndexOf('/node_modules/')))
+    }
+  }
+  return {checkPackage, checkImport}
+}
+
 export async function runWorkspace(native) {
   const {positionals, values} = parseArgs({allowPositionals: true, options: {
     project: {type: 'string'}, tsconfig: {type: 'string'},
@@ -181,8 +243,13 @@ export async function runWorkspace(native) {
       angularCompilerOptions: {compilationMode: 'full'},
     })
     const parsed = ts.getParsedCommandLineOfConfigFile(tsconfig, {}, {
-      ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => { throw Error(String(d.messageText)) },
+      ...ts.sys, readFile: configReader(ts,source,tsconfig,inside),
+      onUnRecoverableConfigFileDiagnostic: d => { throw Error(String(d.messageText)) },
     })
+    // TypeScript turns readFile failures in inherited configs into diagnostics
+    // and can still return all root files. Never let ngc retry those reads.
+    const error = parsed?.errors.find(d => d.category === ts.DiagnosticCategory.Error)
+    if (error) throw Error(ts.flattenDiagnosticMessageText(error.messageText,'\n'))
     if (!parsed?.fileNames.includes(join(source, entry).split(sep).join('/'))) {
       throw Error('The selected TS configuration must include ' + entry)
     }
@@ -192,7 +259,8 @@ export async function runWorkspace(native) {
     execFileSync(process.execPath, [ngc, '-p', tsconfig], {cwd: output, stdio: 'inherit'})
     const emitted = entry.replace(/\.ts$/, '.js')
     if (!existsSync(join(aot, emitted))) throw Error('No AOT output for ' + entry)
-    const graphInput = {require, tools, aot, source, emitted, options: parsed.options}
+    const graphInput = {require, tools, aot, source, emitted, options: parsed.options,
+      ...packageChecks(tools,lock,read)}
     const graph = await inspectGraph(graphInput)
     report = {project: name, entry, config, versions, input: before.input, ngcExit: 0, ...graph,
       nativeLink: 'not attempted', runtime: 'not tested'}

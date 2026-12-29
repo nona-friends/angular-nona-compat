@@ -29,7 +29,7 @@ function zoneRuntime({require, source}, runtime) {
   return version
 }
 
-function readStyles(options, source, tools) {
+function readStyles(options, {source, tools, checkPackage}) {
   return (options.styles ?? []).map(item => {
     const name = inputName(item)
     if (item.inject === false || !name?.endsWith('.css') || isAbsolute(name)) {
@@ -40,6 +40,7 @@ function readStyles(options, source, tools) {
     const file = realpathSync(resolve(pkg ? tools : source, name))
     const diff = relative(base, file)
     if (diff === '..' || diff.startsWith('..' + sep) || isAbsolute(diff)) throw Error('CSS outside project: ' + name)
+    if (pkg) checkPackage(file)
     const css = readFileSync(file, 'utf8')
     if (/@import\b/i.test(css.replace(/\/\*[^]*?\*\//g, ''))) throw Error('Unresolved CSS @import in ' + name)
     return {name, css}
@@ -69,7 +70,6 @@ function buildBridge(output, ngc, major, sheets) {
 }
 
 export async function buildNative({graphInput, report, options, values, output, ngc}) {
-  const {source, tools} = graphInput
   const major = report.versions['@angular/core'].split('.')[0]
   if (major !== '21') throw Error('The experimental workspace runtime currently targets Angular 21')
   const blocked = report.externalImports.filter(dep => !['@angular/platform-browser', 'zone.js'].includes(dep.specifier))
@@ -91,7 +91,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   for (const item of polyfills) {
     if (item !== 'zone.js') throw Error('Unsupported polyfill: ' + item)
   }
-  const styles = readStyles(options, source, tools)
+  const styles = readStyles(options, graphInput)
   const platform = buildBridge(output, ngc, major, styles)
   const versions = {...report.versions}
   if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {

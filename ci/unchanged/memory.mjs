@@ -9,19 +9,40 @@ const nodes=new Set();
 class Element {
   constructor(kind,props,children){ this.kind=kind;this.props={...props};this.children=children;this.events=new Map();nodes.add(this); }
   update(p){Object.assign(this.props,p);}
-  setChildren(c){this.children=c;}
+  attach(window){
+    this.owner=window;
+    for(const child of this.children)child.attach(window);
+  }
+  setChildren(c){
+    this.children=c;
+    if(this.owner)for(const child of c)child.attach(this.owner);
+  }
   on(name,fn){this.events.set(name,fn);return ()=>this.events.delete(name);}
   focus(){this.events.get('focus')?.({});}
-  dispose(){nodes.delete(this);this.events.clear();}
+  dispose(){
+    if(!nodes.delete(this))return;
+    for(const child of this.children)child.dispose();
+    this.children=[];
+    this.events.clear();
+    this.owner=null;
+  }
 }
 class Window {
   constructor(o){
     if(ctx.failWindow)throw Error('Test window unavailable');
     this.opts=o;win=this;
   }
-  setRoot(root){this.root=root;return this;}
+  setRoot(root){this.root=root;root?.attach(this);return this;}
   open(){}
-  dispose(){assert.ok(!this.closed,'Window already disposed');this.closed=true;}
+  dispose(){
+    assert.ok(!this.closed,'Window already disposed');
+    this.closed=true;
+    // Nona releases even detached elements owned by this window. Check
+    // subscriptions before the device clears them, including failed teardown.
+    for(const node of nodes)assert.equal(node.events.size,0,'Native listener still active');
+    for(const node of nodes)if(node.owner===this)node.dispose();
+    this.root=null;
+  }
 }
 const errors=[];
 const diagnostics=[];
@@ -65,6 +86,7 @@ async function emit(el,event,detail={}){
   await flush();
 }
 ctx.failWindow=process.argv.includes('--fail-window');
+ctx.failClose=process.argv.includes('--fail-module') || process.argv.includes('--fail-app');
 runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
 await until(()=>ctx.failWindow ? ctx.startupError : !!app);
 assert.equal('window' in ctx,false);
@@ -86,6 +108,13 @@ if(ctx.failWindow){
   assert.equal(ctx.destroyed,1);
   assert.equal(nodes.size,0);
   console.log('PASS NgModule teardown after window construction failure');
+} else if(ctx.failClose){
+  const destroy=process.argv.includes('--fail-module') ? ()=>ctx.testModule.destroy() : ()=>app.app.destroy();
+  assert.throws(destroy,/Close failure/);
+  await new Promise(done=>setImmediate(done));
+  assert.ok(win.closed && app.app.destroyed);
+  assert.equal(nodes.size,0);
+  console.log('PASS window release despite failing application destroy listener');
 } else if(process.argv[2]==='zone'){
   assert.ok(captions().includes('In zone true'));
   let idle=false;
@@ -188,7 +217,7 @@ if(ctx.failWindow){
   app.close();
 }
 if(!ctx.failWindow)assert.ok(win.closed && app.app.destroyed);
-assert.equal([...nodes].reduce((n,x)=>n+x.events.size,0),0);
+assert.equal(nodes.size,0,'Unreleased native elements');
 assert.deepEqual(errors,[]);
 console.log('CSS diagnostics',diagnostics);
 console.log('PASS window close and listener cleanup');

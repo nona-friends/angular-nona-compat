@@ -22,6 +22,17 @@ required. The preview accepts trusted npm workspaces using Angular 21. Install
 the packed development archive, matching build dependencies, esbuild and
 @babel/core in the external directory. Use a new output folder on each run.
 
+Both commands require relative `extends` paths within the workspace, including
+each member of an inheritance array. Config files can use JSONC and omit
+the `.json` suffix on relative references. Keep the full shared config tree
+inside the input directory. External configs are rejected before ngc runs.
+The linker checks installed versions against the original npm lock at each
+resolved package path, including nested runtime dependencies and packages
+supplying global CSS. Direct imports between installed packages also check
+for a missing nearer copy in the lock. An installed root copy cannot stand in
+for a missing nested dependency. Mismatched or absent entries stop the build. These
+version checks do not replace npm's archive integrity verification.
+
 ```sh
 ./node_modules/.bin/angular-nona ../application native --elf
 ./native/application

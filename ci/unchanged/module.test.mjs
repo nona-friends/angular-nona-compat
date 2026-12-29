@@ -49,7 +49,7 @@ test('inspection and native build compile the same default entry and tsConfig', 
     save('angular.json',{projects:{sample:{projectType:'application',targets:{build}}}})
     save('package.json',{name:'sample',private:true})
     save('package-lock.json',{packages:Object.fromEntries(['typescript','@angular/core',
-      '@angular/common','@angular/platform-browser','@angular/compiler','@angular/compiler-cli']
+      '@angular/common','@angular/platform-browser','@angular/compiler','@angular/compiler-cli','rxjs','tslib']
       .map(dep=>['node_modules/'+dep,{version:require(dep+'/package.json').version}]))})
     for (const name of ['dev','prod']) {
       save('tsconfig.'+name+'.json',{compilerOptions:{module:'ESNext',target:'ES2022',types:[],
@@ -81,6 +81,7 @@ test('NgModule with browser bootstrap, external template and component styleshee
     }}}},
     'package.json': {name: 'sample', private: true},
     'package-lock.json': {packages: Object.fromEntries(['typescript', '@angular/core',
+      '@angular/common', '@angular/platform-browser', 'rxjs', 'tslib',
       '@angular/compiler', '@angular/compiler-cli'].map(dep => ['node_modules/' + dep,
       {version: require(dep + '/package.json').version}]))},
     'tsconfig.json': {compilerOptions: {module: 'ESNext', target: 'ES2022', strict: true, types: [],
