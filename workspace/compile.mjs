@@ -21,7 +21,7 @@ export function nativeOptions(build) {
 
 export async function runWorkspace(native) {
   const {positionals, values} = parseArgs({allowPositionals: true, options: {
-    project: {type: 'string'}, tsconfig: {type: 'string'},
+    project: {type: 'string'}, tsconfig: {type: 'string'}, entry: {type: 'string'},
     'preload-plan': {type:'string'},
     'style-plan': {type:'string'}, ...(!native ? {styles:{type:'boolean'}} : {}),
     ...(native ? {elf: {type: 'boolean'}, 'skip-script': {type: 'string', multiple: true}} : {}),
@@ -29,7 +29,7 @@ export async function runWorkspace(native) {
   const [workspace, destination] = positionals
   if (positionals.length !== 2 || !/^[a-zA-Z0-9][\w.-]*$/.test(destination)) {
     throw Error('Usage: ' + (native ? 'angular-nona' : 'angular-nona-inspect') +
-      ' <workspace> <new-folder-name> [--project name] [--tsconfig file] [--style-plan path] [--preload-plan path]' +
+      ' <workspace> <new-folder-name> [--project name | --entry file] [--tsconfig file] [--style-plan path] [--preload-plan path]' +
       (native ? ' [--elf] [--skip-script path]' : ' [--styles]'))
   }
   if (values.elf && (process.platform !== 'linux' || process.arch !== 'x64')) throw Error('ELF build requires Linux x64')
@@ -106,11 +106,24 @@ export async function runWorkspace(native) {
   let before, report, result, styles
   try {
     before = snapshot(true)
-    const projects = Object.entries(read(join(source, 'angular.json')).projects)
-      .filter(([key, p]) => p.projectType === 'application' && (!values.project || values.project === key))
-    if (projects.length !== 1) throw Error('Select one Angular application with --project')
-    const [name, project] = projects[0]
-    const build = (project.architect ?? project.targets)?.build
+    const root = read(join(source, 'package.json'))
+    const angular = join(source, 'angular.json')
+    let name, build
+    if (values.entry !== undefined) {
+      if (existsSync(angular) || values.project !== undefined) {
+        throw Error('--entry is only for projects without angular.json or --project')
+      }
+      name = root.name || 'application'
+      build = {options: {browser: values.entry, tsConfig: 'tsconfig.json'}}
+    } else {
+      if (!existsSync(angular)) throw Error('Missing angular.json. Supply the original TypeScript entry with --entry')
+      const projects = Object.entries(read(angular).projects)
+        .filter(([key, p]) => p.projectType === 'application' && (!values.project || values.project === key))
+      if (projects.length !== 1) throw Error('Select one Angular application with --project')
+      const project = projects[0][1]
+      name = projects[0][0]
+      build = (project.architect ?? project.targets)?.build
+    }
     const processStyles = native || values.styles || values['style-plan']
     const options = processStyles ? nativeOptions(build) : build?.options ?? {}
     const entry = local(options.browser ?? options.main)
@@ -124,7 +137,14 @@ export async function runWorkspace(native) {
       if (pinned !== actual) throw Error(dep + ': expected ' + pinned + ', installed ' + actual)
       versions[dep] = actual
     }
-    const root = read(join(source, 'package.json'))
+    if (native) {
+      for (const dep of ['@angular/common', '@angular/platform-browser']) {
+        const actual = require(dep + '/package.json').version
+        const pinned = lock['node_modules/' + dep]
+        if (pinned && pinned.version !== actual) throw Error(dep + ': expected ' + pinned.version + ', installed ' + actual)
+        versions[dep] = actual
+      }
+    }
     for (const deps of [root.dependencies, root.devDependencies, root.optionalDependencies, root.peerDependencies]) {
       if (Object.hasOwn(deps ?? {}, 'angular-nona-compat')) throw Error('Move angular-nona-compat to the external toolchain')
     }

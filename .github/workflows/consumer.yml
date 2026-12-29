@@ -72,3 +72,47 @@ jobs:
           path: |
             out/consumer-native
             out/consumer-receipts/
+      - name: Prepare an unchanged Angular ${{ matrix.major }} workspace
+        run: node ci/unchanged/majors.mjs prepare ${{ matrix.major }}
+      - name: Build the browser application without the external compat package
+        working-directory: out/major-${{ matrix.major }}-client
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Install the pinned workspace dependencies
+        working-directory: out/major-${{ matrix.major }}
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile the original entry point to a native ELF
+        run: node ci/unchanged/majors.mjs compile ${{ matrix.major }} --elf
+      - name: Exercise the workspace ELF on GTK X11 in clean Ubuntu
+        shell: bash
+        working-directory: out/major-${{ matrix.major }}
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          printf '%s\n' "$GITHUB_SHA" > receipts/commit.txt
+          test -s receipt.json
+          test -s build/inspection.json
+          test -s build/native.json
+          test -x build/application
+          file build/application | tee receipts/file.txt
+          grep -E 'ELF 64-bit.*x86-64' receipts/file.txt
+          sha256sum build/application > receipts/SHA256SUMS
+          docker run --rm \
+            -v "$PWD/build/application:/native:ro" \
+            -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+            -v "$PWD/receipts:/receipts" \
+            ubuntu:24.04 bash /ci/gtk.sh major 2>&1 | tee receipts/gtk.log
+          test "$(cat receipts/native.exit)" = 0
+          sha256sum -c receipts/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: angular-workspace-gtk-${{ matrix.major }}
+          path: |
+            out/major-${{ matrix.major }}/receipt.json
+            out/major-${{ matrix.major }}/build/inspection.json
+            out/major-${{ matrix.major }}/build/native.json
+            out/major-${{ matrix.major }}/build/application
+            out/major-${{ matrix.major }}/receipts/
+          if-no-files-found: error

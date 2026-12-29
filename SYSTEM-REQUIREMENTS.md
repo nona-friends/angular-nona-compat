@@ -61,7 +61,13 @@ Angular packages `@angular/core`, `@angular/compiler` and
 | 19 | 19.2.25 | 5.8.3 | Experimental zoneless provider |
 | 20 | 20.3.36 | 5.9.3 | Zoneless provider |
 | 21 | 21.2.27 | 5.9.3 | Zoneless by default |
-| 22 | 22.3.3 | 6.0.3 | Zoneless by default |
+| 22 | 22.3.4 | 6.0.3 | Zoneless by default |
+
+These are development pins. The v0.3.0 archive keeps Angular 22.3.3.
+For `angular-nona`, install matching @angular/common and
+@angular/platform-browser for compilation in the external tools directory.
+The native linker excludes the browser platform. The workspace matrix
+uses separate installs for the browser build and the native compiler.
 
 All five rows pin RxJS 7.8.2, tslib 2.8.1 and esbuild 0.25.10. Preserve
 the consumer lockfile and the local package archive. The Taiga UI

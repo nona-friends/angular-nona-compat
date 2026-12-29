@@ -1,4 +1,4 @@
-"""Drive the original TodoMVC or the separate scheduling probe through X11."""
+"""Drive the compiled Angular applications through GTK accessibility and X11."""
 import re
 import subprocess
 import sys
@@ -62,6 +62,25 @@ def entry_value(node):
 
 def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
+
+
+if sys.argv[3] == "major":
+    def counter(nodes):
+        if not label(nodes, double):
+            return None
+        return next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON
+                     and n.name == count), None)
+
+    for value in range(3):
+        count, double = f"Count {value}", f"Double {value * 2}"
+        button = until((count, double), counter)
+        print("PASS GTK", count, double, flush=True)
+        if value < 2:
+            click(button)
+    with open("/receipts/events.log", encoding="utf-8") as events:
+        assert "PASS workspace destroy" not in events.read()
+    key("alt+F4")
+    sys.exit(0)
 
 
 if sys.argv[3] == "lookup":

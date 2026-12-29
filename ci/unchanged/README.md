@@ -66,6 +66,48 @@ generated CSS. An independent Angular workspace exercises the installed
 native linker and computed colors, text size and padding in memory.
 The Desktop check does not test native linking, launch or routes.
 
+## Angular 18–22
+
+The external consumer matrix creates a minimal standalone npm application
+with an ordinary browser entry, an external template and a component
+stylesheet. It uses the framework's zoneless provider on 18–20 and default
+scheduling on 21–22. The standard build uses ngc, the Angular linker and
+esbuild. This fixture has no angular.json. The native CLI receives the
+original path through `--entry`. A separate NgModule fixture exercises
+angular.json and rejects attempts to override a configured entry.
+
+On a fresh Linux x86-64 checkout with Node 22.22.3, select one row.
+
+```sh
+major=22
+node ci/unchanged/majors.mjs prepare "$major"
+dir="out/major-$major"
+(cd "$dir-client" && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+(cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund)
+node ci/unchanged/majors.mjs compile "$major" --elf
+mkdir -p "$dir/receipts"
+docker run --rm -v "$PWD/$dir/build/application:/native:ro" \
+  -v "$PWD/ci/unchanged:/ci:ro" -v "$PWD/$dir/receipts:/receipts" \
+  ubuntu:24.04 bash /ci/gtk.sh major
+```
+
+The browser build includes platform-browser and has its own lock and
+dependency tree. Only the external tools install the compat tarball.
+The native check compares the emitted AOT entry byte for byte, checks
+that the browser platform is absent in the linked bundle and snapshots
+the complete client directory, including node_modules and dist. Omitting
+`--elf` runs only through the memory test. The browser check measures
+compilation, without launching a browser. The GTK step needs a real ELF.
+X11 input must update the accessible labels twice, then closing the
+window must print the 2/4 destroy marker exactly once and exit cleanly.
+Each hosted row collects a separate `angular-workspace-gtk-<major>` artifact.
+
+For a new major, pin a core matrix row, add matching common and
+platform-browser lock entries in workspace-peers.json, review its scheduler
+and module bootstrap options, and extend the supported range and CI matrix.
+Require both builds and the native event and teardown checks before
+recording that version as verified.
+
 ## TodoMVC
 
 The independent GTK workflow uses the [original Angular example](https://github.com/tastejs/todomvc/tree/ff43b02e59dfa604386bb382034b2cd07c2bcd8a/examples/angular).
