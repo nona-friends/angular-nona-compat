@@ -95,20 +95,44 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
       write.call(target, text);
     },
   };
-  const {app, destroy} = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
-    ...(typeof providers === 'function' ? providers(renderer) : providers),
-    {provide: NATIVE_CLIPBOARD, useValue: clipboard},
-  ], platform?.factory(renderer));
-  const scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth, platform?.presentation);
+  let started: Awaited<ReturnType<typeof createNativeApplication>> | undefined;
+  let scene: Scene;
+  let zone: NgZone | null;
+  try {
+    started = await (platform?.start ?? createNativeApplication)(renderer, scheduling, [
+      ...(typeof providers === 'function' ? providers(renderer) : providers),
+      {provide: NATIVE_CLIPBOARD, useValue: clipboard},
+    ], platform?.factory(renderer));
+    zone = platform ? started.app.injector.get(NgZone) : null;
+    scene = new Scene(gui, renderer, () => request(), close, windowOptions, scroll?.minWidth, platform?.presentation);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  const {app} = started;
+  function release() {
+    try { started?.destroy(); } finally {
+      if (scene) scene.dispose();
+      else renderer.dispose();
+    }
+  }
   function close() {
     if (closed) return;
     closed = true;
     clipboardWindow = undefined;
-    try { destroy(); } finally { scene.dispose(); }
+    release();
   }
+  // Angular invokes these callbacks before component destroy hooks. Stop
+  // painting immediately, but let Angular finish before releasing its
+  // platform and the renderer. A native close owns its own teardown.
+  app.onDestroy(() => {
+    if (closed) return;
+    closed = true;
+    clipboardWindow = undefined;
+    queueMicrotask(release);
+  });
   // A zoned application may keep an interval alive for its entire lifetime.
   // A completed Renderer2 batch can be painted without waiting for that timer.
-  const zone = platform ? app.injector.get(NgZone) : null;
   const paint = () => {
     pending = null;
     if (!closed) scene.commit();
@@ -116,12 +140,12 @@ export async function openNative(gui: Gui, component: Type<unknown> = NativeDemo
   request = () => {
     if (closed || !opened || pending) return;
     pending = zone ? zone.runOutsideAngular(() => Promise.resolve().then(paint)) :
-      Promise.resolve().then(() => app.whenStable()).then(paint);
+      Promise.resolve().then(() => closed ? undefined : app.whenStable()).then(paint);
   };
   try {
     const instance = platform?.start ? app.components[0].instance : app.bootstrap(component, host.name).instance;
-    if (!zone) await app.whenStable();
-    scene.open();
+    if (!closed && !zone) await app.whenStable();
+    if (!closed) scene.open();
     if (!closed) clipboardWindow = scene.window;
     opened = true;
     return {app, instance, renderer, close,
