@@ -33,7 +33,7 @@ fi
 [[ ${DISPLAY:-} == :* && ${XAUTHORITY:-} == */xvfb-run.*/Xauthority ]]
 openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
-if [[ "$2" == major ]]; then
+if [[ "$2" == major || "$2" == zone-major ]]; then
   /native >/receipts/events.log &
 else
   /native >/receipts/events.log 2>&1 &
@@ -70,5 +70,8 @@ test ! -d "/proc/$pid"
 if [[ "$2" == major ]]; then
   test "$(grep -Fxc 'PASS workspace destroy 2 4' /receipts/events.log)" = 1
   test "$(grep -c '^PASS workspace destroy' /receipts/events.log)" = 1
+elif [[ "$2" == zone-major ]]; then
+  test "$(grep -Fxc 'PASS zone major destroy 2 2 2' /receipts/events.log)" = 1
+  test "$(grep -c '^PASS zone major destroy' /receipts/events.log)" = 1
 fi
 echo "PASS native GTK X11 $2 input, cleanup and exit 0"

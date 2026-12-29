@@ -130,21 +130,25 @@ if sys.argv[3] == "media":
     sys.exit(0)
 
 
-if sys.argv[3] == "major":
+if sys.argv[3] in ("major", "zone-major"):
+    zoned = sys.argv[3] == "zone-major"
+
     def counter(nodes):
-        if not label(nodes, double):
+        if not label(nodes, expected):
             return None
         return next((n for n in nodes if n.getRole() == a.ROLE_PUSH_BUTTON
                      and n.name == count), None)
 
     for value in range(3):
-        count, double = f"Count {value}", f"Double {value * 2}"
-        button = until((count, double), counter)
-        print("PASS GTK", count, double, flush=True)
+        count = f"Count {value}"
+        expected = f"Promise {value} / Timer {value}" if zoned else f"Double {value * 2}"
+        button = until((count, expected), counter)
+        print("PASS GTK", count, expected, flush=True)
         if value < 2:
             click(button)
     with open("/receipts/events.log", encoding="utf-8") as events:
-        assert "PASS workspace destroy" not in events.read()
+        marker = "PASS zone major destroy" if zoned else "PASS workspace destroy"
+        assert marker not in events.read()
     key("alt+F4")
     sys.exit(0)
 

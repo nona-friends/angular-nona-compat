@@ -23,6 +23,15 @@ const lock = json('matrix/' + major + '/package-lock.json')
 assert.equal(process.versions.node, manifest.engines.node)
 manifest.name = lock.name = lock.packages[''].name = 'sample'
 const core = manifest.dependencies['@angular/core']
+// Keep Zone installed even for the zoneless control. Only the application's
+// imports and polyfills should determine whether the runtime is bundled.
+const zoneKey = 'node_modules/zone.js'
+const zone = lock.packages[zoneKey] ?? json('matrix/19/package-lock.json').packages[zoneKey]
+assert.equal(zone.version, major === '18' ? '0.14.10' : '0.15.1')
+assert.match(zone.integrity, /^sha512-/)
+lock.packages[zoneKey] = {...zone}
+delete lock.packages[zoneKey].peer
+manifest.dependencies['zone.js'] = zone.version
 const supplemental = json('ci/unchanged/workspace-peers.json')[major]
 for (const name of ['@angular/common', '@angular/platform-browser']) {
   const key = 'node_modules/' + name

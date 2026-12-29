@@ -17,19 +17,21 @@ const disabledPatches = [
   'geolocation', 'PromiseRejectionEvent',
 ]
 
-function zoneRuntime({require, source}, runtime) {
+// Only accept pinned FESM builds in the Angular peer range for this row.
+function zoneRuntime({require, source}, major) {
   const manifest = require.resolve('zone.js/package.json')
   const {version, module} = JSON.parse(readFileSync(manifest, 'utf8'))
   const lock = JSON.parse(readFileSync(join(source, 'package-lock.json'), 'utf8'))
   const pinned = lock.packages['node_modules/zone.js']?.version
-  if (version !== pinned || !['0.15.1', '0.16.1'].includes(version) || module !== './fesm2015/zone.js') {
-    throw Error('Unsupported zone.js runtime: expected ' + pinned + ', installed ' + version)
+  const supported = major === '18' ? ['0.14.10'] : Number(major) < 21 ? ['0.15.1'] : ['0.15.1', '0.16.1']
+  if (version !== pinned || !supported.includes(version) || module !== './fesm2015/zone.js') {
+    throw Error('Unsupported zone.js runtime for Angular ' + major + ': lock ' + pinned +
+      ', installed ' + version + ', expected ' + supported.join(' or ') + ' at ./fesm2015/zone.js')
   }
-  runtime.zone = join(dirname(manifest), module)
-  return version
+  return {path: join(dirname(manifest), module), version}
 }
 
-function buildBridge(output, ngc, major, sheets) {
+function buildBridge(output, ngc, major, sheets, zone) {
   const platform = join(output, 'platform')
   mkdirSync(join(platform, 'src'), {recursive: true})
   mkdirSync(join(platform, 'workspace'))
@@ -38,7 +40,14 @@ function buildBridge(output, ngc, major, sheets) {
     'workspace/viewport.ts', 'workspace/lookup.ts', 'workspace/media-query.mjs']) {
     copyFileSync(join(root, file), join(platform, file))
   }
-  copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), join(platform, 'src/scheduling.ts'))
+  const scheduler = join(platform, 'src/scheduling.ts')
+  if (zone && Number(major) < 21) {
+    // Angular 18–20 already install NgZone by default. Leave the application's
+    // providers in control, including an explicit opt-out of Zone scheduling.
+    writeFileSync(scheduler, 'export const scheduling = [];\nexport function configurePlatform() {}\n')
+  } else {
+    copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), scheduler)
+  }
   const adapter = Number(major) < 21 ? 'module-legacy.ts' : 'module-current.ts'
   copyFileSync(join(root, 'workspace', adapter), join(platform, 'workspace/module.ts'))
   writeFileSync(join(platform, 'workspace/sheets.ts'),
@@ -95,13 +104,15 @@ export async function buildNative({graphInput, report, options, values, output, 
     if (item !== 'zone.js') throw Error('Unsupported polyfill: ' + item)
   }
   const styles = prepared.sheets
-  const platform = buildBridge(output, ngc, major, styles)
+  const zone = polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')
+    ? zoneRuntime(graphInput, major) : null
+  const platform = buildBridge(output, ngc, major, styles, zone)
   platform.entryCode = prepared.linked
   platform.hostModules = new Set([...report.timerCalls,...report.globals].map(site => site.module))
   const versions = {...report.versions}
-  if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
-    if (major !== '21') throw Error('Workspace zone.js support currently requires Angular 21')
-    versions['zone.js'] = zoneRuntime(graphInput, platform)
+  if (zone) {
+    platform.zone = zone.path
+    versions['zone.js'] = zone.version
     if (polyfills.length) {
       platform.polyfill = join(platform.directory, 'polyfill.js')
       writeFileSync(platform.polyfill, 'import "zone.js";\n', {flag:'wx'})
