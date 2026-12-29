@@ -144,6 +144,8 @@ function optionalMethod(t, node) {
   return {member, args:invoke.arguments.slice(1)}
 }
 
+// Inspect direct operations on both a single match and a match selected
+// from a collection. A later use through an alias is checked by the renderer.
 function lookupProblem(t, result, method, nativeCalls) {
   const invocation = path => (t.isCallExpression(path.parent) || t.isOptionalCallExpression(path.parent)) &&
     path.parent.callee === path.node
@@ -151,6 +153,17 @@ function lookupProblem(t, result, method, nativeCalls) {
     path.node.property.name : '[computed]'
   const problem = property => 'unsupported ' + method + ' result operation ' + property
   result = optionalReceiver(t,result)
+  if (method === 'querySelectorAll' && result.parent.object === result.node) {
+    const access = result.parentPath
+    const {computed,property} = access.node
+    if (operation(access) === 'length' && propertyRead(t,access)) return
+    if (computed && t.isNumericLiteral(property) && Number.isSafeInteger(property.value) &&
+        property.value >= 0 && propertyRead(t,access)) result = access
+    else if (operation(access) === 'item' && invocation(access) && access.parent.arguments.length === 1 &&
+        !t.isSpreadElement(access.parent.arguments[0])) result = access.parentPath
+    else return problem(operation(access))
+    result = optionalReceiver(t,result)
+  }
   if (invocation(result) || result.parent.callee === result.node || result.parent.tag === result.node) {
     return problem('call')
   }
@@ -159,6 +172,7 @@ function lookupProblem(t, result, method, nativeCalls) {
   const property = operation(access)
   const checked = nativeCalls.get(access.node)
   if (property === 'focus' && (invocation(access) || checked?.key === 'focus')) return
+  if ((property === 'offsetHeight' || property === 'offsetWidth') && propertyRead(t,access)) return
   // The alternate of a downlevel guard may not have been visited yet.
   // A method read alone cannot authorize a subsequent call.
   if (property === 'scrollIntoView' && (checked || invocation(access))) {
@@ -340,7 +354,8 @@ export function hostReferences(babel, code, module, imports, preload) {
       const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
       if (direct && name === 'document') {
         if (method === 'activeElement' && propertyRead(t, cursor)) site.adapter = 'lookup'
-        if (method === 'getElementById' && call && cursor.parent.arguments.length === 1 &&
+        if (['getElementById','querySelector','querySelectorAll'].includes(method) &&
+            call && cursor.parent.arguments.length === 1 &&
             !t.isSpreadElement(cursor.parent.arguments[0])) {
           const reason = lookupProblem(t,cursor.parentPath,method,nativeCalls)
           if (reason) site.reason = reason

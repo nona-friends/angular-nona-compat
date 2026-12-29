@@ -88,7 +88,7 @@ assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
 assert.equal('MutationObserver' in ctx,false);
-if(['module','major','styles','lookup','media','target'].includes(process.argv[2])){
+if(['module','major','styles','lookup','media','target','query'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -239,6 +239,73 @@ if(ctx.rejectBootstrap){
   assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
+} else if(process.argv[2]==='query'){
+  const page=app.instance;
+  assert.equal(page.sizing.itemSize,17);
+  const row=name=>all('text').find(n=>n.props.text===name);
+  const first=row('Row A'), second=row('Row B');
+  assert.equal(first.props.height,43);
+  assert.equal(second.props.height,43);
+  first.bounds={x:10,y:210,width:283,height:43};
+  second.bounds={x:10,y:257,width:319,height:43};
+  const measure=async (count,size,width)=>{
+    await emit(button('Measure'),'activate');
+    const text='Rows '+count+' size '+size+' saved 2 width '+width;
+    await until(()=>captions().includes(text));
+    assert.equal(page.sizing.itemSize,size);
+    console.log('PASS',text);
+  };
+  await measure(2,43,283);
+  const saved=page.saved;
+  const a=saved[0], b=saved[1];
+  const host=app.renderer.host;
+  assert.equal(host.querySelectorAll('app-root').length,0);
+  assert.equal(host.querySelectorAll('html, body').length,0);
+  assert.equal(host.querySelectorAll('cdk-virtual-scroll-viewport > .virtual-scroll-item').length,2);
+  const union=host.querySelectorAll('.virtual-scroll-item:last-child, .virtual-scroll-item');
+  assert.equal(union.length,2);
+  assert.equal(union.item(0),a);
+  assert.equal(union.item(1),b);
+  assert.ok(Object.isFrozen(union));
+  assert.throws(()=>host.querySelectorAll('p, :unknown'),/Unsupported native query selector/);
+  assert.throws(()=>host.querySelectorAll(''),/Unsupported native query selector/);
+  assert.equal(saved.item(0),a);
+  assert.equal(saved.item(1),b);
+  assert.equal(saved.item(2),null);
+  assert.equal(a.offsetHeight,43);
+  assert.equal(a.offsetWidth,283);
+  // Change only the native layout, independently of CSS or Angular.
+  first.bounds={...first.bounds,width:391,height:52};
+  assert.equal(first.props.height,43);
+  await measure(2,52,391);
+  await emit(button('Grow'),'activate');
+  await until(()=>row('Row A tall'));
+  assert.equal(row('Row A tall'),first);
+  assert.equal(first.props.height,61);
+  first.bounds={...first.bounds,height:first.props.height};
+  await measure(2,61,391);
+  await emit(button('Remove first'),'activate');
+  await until(()=>!row('Row A tall'));
+  assert.equal(row('Row B'),second);
+  assert.equal(a.isConnected,false);
+  assert.equal(a.offsetHeight,0);
+  assert.equal(a.offsetWidth,0);
+  await measure(1,43,319);
+  await emit(button('Remove first'),'activate');
+  await until(()=>row('Empty list'));
+  await measure(0,43,0);
+  assert.equal(page.saved,saved);
+  assert.equal(saved.length,2);
+  assert.equal(host.querySelectorAll('.virtual-scroll-item').length,0);
+  assert.equal(saved[0],a);
+  assert.equal(saved.item(1),b);
+  assert.equal(b.isConnected,false);
+  assert.equal(b.offsetHeight,0);
+  assert.equal(b.offsetWidth,0);
+  assert.equal('document' in ctx,false);
+  if(process.argv.includes('--destroy')) app.app.destroy();
+  app.close();
+  console.log('PASS original item sizing, static query results and detached bounds');
 } else if(process.argv[2]==='target'){
   const page=app.instance;
   assert.equal(page.show,true);

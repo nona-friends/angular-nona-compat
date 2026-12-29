@@ -36,6 +36,14 @@ export function disposeLookup() {
 }
 
 export const lookup = {
+  querySelector(selector: string): TreeNode | null {
+    if (!tree?.query) throw Error('Document query requires a mounted Angular root');
+    return tree.query(tree.body, selector, true);
+  },
+  querySelectorAll(selector: string) {
+    if (!tree?.queryAll) throw Error('Document query requires a mounted Angular root');
+    return tree.queryAll(tree.body, selector, true);
+  },
   // Traverse on demand. A retained but detached view must not win a
   // duplicate ID lookup, and moving an @for row changes traversal order.
   getElementById(value: string): TreeNode | null {

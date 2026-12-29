@@ -303,6 +303,7 @@ export class Scene {
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
     private readonly request: () => void, onClose: () => void, options: Props,
     private readonly minContentWidth?: number, private readonly presentation?: ScenePresentation) {
+    renderer.document.bounds = node => this.live.get(node)?.widget.bounds;
     this.window = new gui.Window({...options, onEvent: (event: {type: string; width?: number; height?: number}) => {
       if (this.closed) return;
       if (event.type === 'close') onClose();

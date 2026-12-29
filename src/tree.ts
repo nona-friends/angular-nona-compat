@@ -33,6 +33,7 @@ class NativeEventTarget {
 }
 type Kind = 'element' | 'text' | 'comment';
 export type BlockAlignment = 'start' | 'center' | 'end' | 'nearest';
+export type TreeMatches = readonly TreeNode[] & {item(index:number):TreeNode | null};
 
 export class TreeNode extends NativeEventTarget {
   parent: TreeNode | null = null;
@@ -126,6 +127,20 @@ export class TreeNode extends NativeEventTarget {
     if (!query) return unsupported('querySelector outside a native workspace');
     return query(this, selector);
   }
+  querySelectorAll(selector: string): TreeMatches {
+    const query = this.ownerDocument?.queryAll;
+    if (!query) return unsupported('querySelectorAll outside a native workspace');
+    return query(this, selector);
+  }
+  // Read the last frame published by the native layout engine. A retained
+  // node may have no widget, or be detached before the next frame commits.
+  private size(axis: 'width' | 'height'): number {
+    if (!this.isConnected || this.hiddenInTree) return 0;
+    const bounds = this.ownerDocument?.bounds?.(this);
+    return bounds ? Math.round(bounds[axis]) : 0;
+  }
+  get offsetWidth() { return this.size('width'); }
+  get offsetHeight() { return this.size('height'); }
   scrollIntoView(options: {block?: BlockAlignment; inline?: string; behavior?: string} | boolean = {}) {
     const settings: {block?:BlockAlignment; inline?:string; behavior?:string} =
       typeof options === 'boolean' ? {block:options ? 'start' : 'end'} : options;
@@ -300,7 +315,9 @@ function unsupported(operation: string): never {
 export class NativeDocument extends NativeEventTarget {
   childrenChanged?: () => void;
   invalidate?: () => void;
-  query?: (root:TreeNode, selector:string) => TreeNode | null;
+  query?: (root:TreeNode, selector:string, includeRoot?:boolean) => TreeNode | null;
+  queryAll?: (root:TreeNode, selector:string, includeRoot?:boolean) => TreeMatches;
+  bounds?: (node:TreeNode) => {width:number; height:number} | null | undefined;
   pendingScroll?: {target:TreeNode; block:BlockAlignment};
   pendingFocus?: {target:TreeNode; preventScroll:boolean};
   readonly defaultView = Object.assign(new NativeEventTarget(), {
@@ -385,7 +402,7 @@ export class TreeRenderer implements Renderer2 {
   }
   dispose() {
     this.document.pendingScroll = this.document.pendingFocus = undefined;
-    this.document.query = this.document.invalidate = undefined;
+    this.document.bounds = this.document.queryAll = this.document.query = this.document.invalidate = undefined;
     this.flushDestroyed();
     this.clearSubtree(this.host);
     this.document.activeElement = null;

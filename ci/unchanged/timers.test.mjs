@@ -53,18 +53,61 @@ test('id lookup and focus are limited to direct reads from the active logical tr
   assert.equal(link('function local(document){return document.getElementById(id)}').globals.length,0)
 })
 
+test('workspace selectors are direct calls with a single argument and supported result operations', () => {
+  for (const source of [
+    'const el=document.querySelector(name); if (el) el.focus()',
+    'document.querySelector("main")?.focus()',
+    'document.querySelector(".row")?.scrollIntoView({block:"end"})',
+    'const width=document.querySelector(".row").offsetWidth',
+    'const height=document.querySelector(".row")?.offsetHeight',
+    'const rows=document.querySelectorAll(".a, .b")',
+    'document.querySelectorAll("form .ng-dirty").length > 0',
+    'document.querySelectorAll("input").item(1)',
+    'document.querySelectorAll("input")[0]',
+    'document.querySelectorAll("input")[0]?.focus()',
+    'document.querySelectorAll("input").item(1)?.offsetHeight',
+    'document.querySelectorAll("input").item(0)?.scrollIntoView({block:"nearest"})',
+  ]) {
+    const out=link(source)
+    assert.deepEqual(out.globals.map(x=>x.adapter),['lookup'],source)
+    assert.equal(link(out.code).globals.length,0,source)
+    assert.ok(out.code.includes('.querySelector'))
+  }
+  for (const source of [
+    'const query=document.querySelector', 'document.querySelector(...args)', 'document.querySelectorAll()',
+    'document.querySelector("x", null)', 'document.querySelector?.("x")','document?.querySelector("x")',
+    'document["querySelector"]("input")', 'document.querySelector("input")?.select()',
+    'document.querySelector("x").offsetHeight = 10','document.querySelector("x").offsetWidth++',
+    'document.querySelectorAll("x").length = 1','document.querySelectorAll("x")[0] = other',
+    'document.querySelectorAll("x")[member]', 'document.querySelectorAll("x").item',
+    'document.querySelectorAll("x").item()', 'document.querySelector("x").focus = fn',
+    'document.querySelectorAll("x")[0]?.select()', 'document.querySelectorAll("x").item(0)?.select()',
+    'document.querySelectorAll("x").item(0).innerHTML', 'document.querySelector("x")()',
+    'document.querySelectorAll("x")[0]?.scrollIntoView({behavior:"smooth"})',
+    'document.querySelector("x").innerHTML', 'document.querySelectorAll("x").focus()',
+    'document.querySelector("x").scrollIntoView({behavior:"smooth"})',
+  ]) {
+    const out=link(source)
+    assert.equal(out.code,source)
+    assert.ok(out.globals.some(s=>!s.adapter),source)
+  }
+  assert.equal(link('function read(document){return document.querySelectorAll(q)}').globals.length,0)
+})
+
 test('TypeScript ES2016 optional chains preserve the receiver and blocked operations', () => {
   const ts = createRequire(join(tools,'package.json'))('typescript')
   const emit = source => ts.transpileModule(source,{
     compilerOptions:{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.ES2020},
   }).outputText
-  for (const value of ['document.getElementById(id)']) {
+  for (const value of ['document.querySelector("input")', 'document.querySelectorAll("input")[0]',
+    'document.querySelectorAll("input").item(0)', 'document.querySelectorAll("input")?.[0]',
+    'document.querySelectorAll("input")?.item(0)']) {
     const input = emit(value+'?.select()')
     assert.ok(!input.includes('?.'))
     const out = link(input)
     assert.equal(out.code,input)
     assert.match(out.globals[0].reason,/operation select/)
-    for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.scrollIntoView({block:"nearest"})',
+    for (const suffix of ['?.focus()', '?.focus?.()', '.focus?.()', '?.offsetHeight', '?.scrollIntoView({block:"nearest"})',
       '?.scrollIntoView?.({block:"nearest"})', '.scrollIntoView?.({block:"nearest"})']) {
       const good = link(emit(value + suffix))
       assert.equal(good.globals[0].adapter,'lookup',good.code)
