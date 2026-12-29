@@ -109,6 +109,15 @@ and a throwing destroy handler. Each process must exit on its own. The
 Desktop inspection checks the two idle timer call sites without running
 any client code. No application feature coverage is inferred from the probe.
 
+The independent probe observes native window sizes through a direct listener
+and an Angular HostListener. In memory it checks deduplication, removal during
+dispatch, self-removal, one-shot subscriptions, abort and late events after
+close. The clean Ubuntu X11 job asks the window manager to grow and shrink
+the window. It compares listener counts and the direction of changes in
+logical bounds through AT-SPI before driving the button. The Desktop inspector
+reports which emitted dimension reads and subscriptions qualify for linking.
+It keeps unsupported queries such as getComputedStyle in the report.
+
 ```sh
 node ci/unchanged/timers.test.mjs out/desktop-tools
 node ci/unchanged/zone.test.mjs out/desktop-tools

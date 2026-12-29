@@ -1,4 +1,5 @@
 """Drive the original TodoMVC or the separate scheduling probe through X11."""
+import re
 import subprocess
 import sys
 import time
@@ -62,6 +63,28 @@ def label(nodes, name):
 
 if sys.argv[3] == "zone":
     find(a.ROLE_LABEL, "In zone true")
+
+    def size(nodes):
+        for n in nodes:
+            if n.getRole() == a.ROLE_LABEL:
+                match = re.fullmatch(r"Size (\d+)x(\d+) / (\d+) / (\d+) / (\d+)", n.name.strip())
+                if match:
+                    return tuple(map(int, match.groups()))
+
+    # GTK decorations can differ from the X11 frame. Compare changes in
+    # logical client bounds and listener counts, not outer pixel sizes.
+    def changed(nodes):
+        value = size(nodes)
+        if value and value[2] == value[3] and value[2] > old[2] and value[4] == 1:
+            if (value[0] - old[0]) * direction > 24 and (value[1] - old[1]) * direction > 24:
+                return value
+
+    old = until("initial viewport", size)
+    for width, height, direction in [(840, 770, 1), (680, 550, -1)]:
+        subprocess.run(["xdotool", "windowsize", "--sync", wid, str(width), str(height)],
+                       timeout=5, check=True)
+        old = until("native resize and listener agreement", changed)
+        print("PASS GTK resize", old)
     for count in range(2):
         click(find(a.ROLE_PUSH_BUTTON, f"Count {count}"))
         find(a.ROLE_PUSH_BUTTON, f"Count {count + 1}")

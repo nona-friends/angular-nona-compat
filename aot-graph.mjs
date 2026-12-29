@@ -57,9 +57,19 @@ export function globalUses(babel, code, module) {
 
 const timer = /^(?:set|clear)(?:Timeout|Interval)$/
 
+function dimensionRead(t, path) {
+  const {node,parent} = path
+  if (!path.isReferenced() || t.isUpdateExpression(parent) ||
+      t.isUnaryExpression(parent, {operator:'delete'})) return false
+  if (t.isForXStatement(parent) && parent.left === node) return false
+  if (t.isObjectProperty(parent) && parent.value === node && path.parentPath.parentPath.isObjectPattern()) return false
+  if (t.isArrayPattern(parent) || t.isRestElement(parent)) return false
+  return parent.callee !== node && parent.tag !== node
+}
+
 // Both passes use the same AST check. A reference alone does not imply a
 // call. In particular, leave optional access, writes and aliases unresolved.
-export function hostReferences(babel, code, module, timerImport) {
+export function hostReferences(babel, code, module, imports) {
   const found = []
   const timerCalls = []
   const edits = []
@@ -67,11 +77,8 @@ export function hostReferences(babel, code, module, timerImport) {
   if (!/\b(?:window|document|ipc|navigator|location|localStorage|sessionStorage|indexedDB|WebAssembly|Worker|XMLHttpRequest|HTMLElement|customElements|globalThis|(?:set|clear)(?:Timeout|Interval))\b|\\u/.test(code)) return result
   const ast = babel.parseSync(code, {babelrc:false, configFile:false, sourceType:'unambiguous'})
   const t = babel.types
-  let alias
+  const aliases = new Map()
   babel.traverse(ast, {
-    Program(path) {
-      if (timerImport) alias = path.scope.generateUidIdentifier('nativeTimers').name
-    },
     ReferencedIdentifier(path) {
       const name = path.node.name
       if (!(hostName.test(name) || timer.test(name) || name === 'globalThis') || path.scope.getBinding(name)) return
@@ -87,10 +94,29 @@ export function hostReferences(babel, code, module, timerImport) {
       const method = cursor === path ? name : cursor.node.property.name
       const direct = cursor === path || ((name === 'window' || name === 'globalThis') &&
         cursor.node.object === path.node && t.isMemberExpression(cursor.node) && !cursor.node.computed)
-      if (direct && timer.test(method) && t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node) {
+      const call = t.isCallExpression(cursor.parent) && cursor.parent.callee === cursor.node
+      if (direct && timer.test(method) && call) {
         site.adapter = 'timer'
         timerCalls.push(site)
-        if (timerImport) edits.push([cursor.node.start, cursor.node.end, method])
+      }
+      if (name === 'window' && direct) {
+        const parent = cursor.parent
+        const dimension = method === 'innerWidth' || method === 'innerHeight'
+        if (dimension && dimensionRead(t, cursor)) {
+          site.adapter = 'viewport'
+        }
+        if (call && (method === 'addEventListener' || method === 'removeEventListener') &&
+            t.isStringLiteral(parent.arguments[0], {value:'resize'})) {
+          site.adapter = 'viewport'
+        }
+      }
+      if (site.adapter && imports) {
+        const exported = site.adapter === 'timer' ? 'timers' : 'viewport'
+        if (!aliases.has(exported)) {
+          const hint = exported === 'timers' ? 'nativeTimers' : 'nativeViewport'
+          aliases.set(exported, path.scope.getProgramParent().generateUidIdentifier(hint).name)
+        }
+        edits.push([cursor.node.start, cursor.node.end, aliases.get(exported) + '.' + method])
       }
       if (hostName.test(name)) found.push(site)
       if (!site.adapter && timer.test(name)) found.push(site)
@@ -110,10 +136,14 @@ export function hostReferences(babel, code, module, timerImport) {
   if (edits.length) {
     // Report locations in the original, pre-link AOT files. The import is
     // hoisted by ESM even when it follows the last statement of the module.
-    for (const [start,end,method] of edits.sort((a,b) => b[0]-a[0])) {
-      code = code.slice(0,start) + alias + '.' + method + code.slice(end)
+    for (const [start,end,replacement] of edits.sort((a,b) => b[0]-a[0])) {
+      code = code.slice(0,start) + replacement + code.slice(end)
     }
-    result.code = code + '\nimport { timers as ' + alias + ' } from ' + JSON.stringify(timerImport) + ';\n'
+    for (const [name,alias] of aliases) {
+      if (!imports[name]) throw Error('Missing host link for ' + name)
+      code += '\nimport { ' + name + ' as ' + alias + ' } from ' + JSON.stringify(imports[name]) + ';\n'
+    }
+    result.code = code
   }
   return result
 }
@@ -167,9 +197,12 @@ export async function inspectGraph({require, tools, aot, source, emitted, option
           }
           if (platform && /\.[cm]?js$/.test(path)) {
             const entry = platform.entryCode !== undefined && path === join(aot,emitted)
-            if (!entry && !platform.timerModules.has(display(path))) return
+            if (!entry && !platform.hostModules.has(display(path))) return
             const code = entry ? platform.entryCode : readFileSync(path, 'utf8')
-            const linked = hostReferences(babel, code, display(path), slash(join(platform.directory,'workspace/timers.js')))
+            const linked = hostReferences(babel, code, display(path), {
+              timers:slash(join(platform.directory,'workspace/timers.js')),
+              viewport:slash(join(platform.directory,'workspace/viewport.js')),
+            })
             if (linked.globals.some(site => !site.adapter)) throw Error('Unresolved host access in ' + display(path))
             return {contents:linked.code, loader:'js', resolveDir:dirname(path)}
           }

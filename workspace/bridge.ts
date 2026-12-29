@@ -10,6 +10,7 @@ import {StyleEngine} from './css.js';
 import {createPresentation} from './presentation.js';
 import {sheets} from './sheets.js';
 import {disposeTimers} from './timers.js';
+import {attachViewport, captureEvent, disposeViewport, resize} from './viewport.js';
 
 declare const nativeHost: Parameters<typeof openNative>[0] & {
   ready?(opened: Awaited<ReturnType<typeof openNative>>): void;
@@ -90,33 +91,22 @@ function componentRenderer(css: StyleEngine, renderer: TreeRenderer, host: TreeN
 @NgModule({exports: [CommonModule, ApplicationModule]})
 export class BrowserModule {}
 
-// Native callbacks start outside the registration context. Capture it once,
-// exactly when Angular registers each listener, including listeners on globals.
 function bindEvents(renderer: TreeRenderer) {
-  const zone = (globalThis as any).Zone;
-  if (!zone) return;
+  attachViewport(renderer.document.defaultView);
   const listen = renderer.listen.bind(renderer);
-  renderer.listen = (target, name, callback) => {
-    const context = zone.current;
-    if (context === zone.root || name.split('.').includes('zoneless')) return listen(target, name, callback);
-    return listen(target, name, event => {
-      // Angular uses the eventTask boundary for event coalescing. The native
-      // widget already owns the subscription. The task lasts one dispatch.
-      const task = context.scheduleEventTask('Renderer2.' + name, callback, {}, () => {}, () => {});
-      try {
-        return context.runTask(task, undefined, [event]);
-      } finally {
-        context.cancelTask(task);
-      }
-    });
-  };
+  renderer.listen = (target, name, callback) =>
+    listen(target, name, captureEvent('Renderer2.' + name, callback));
+}
+
+function dispose() {
+  try { disposeViewport(); } finally { disposeTimers(); }
 }
 
 async function bootstrap<T>(start: () => Promise<T>): Promise<T> {
   try {
     return await start();
   } catch (error) {
-    disposeTimers();
+    dispose();
     throw error;
   }
 }
@@ -135,14 +125,14 @@ async function mount(root: Type<unknown>, config?: ApplicationConfig, start?: Na
       bindEvents(renderer);
       return {createRenderer: (host, type) => componentRenderer(css, renderer, host, type)};
     },
-    presentation: createPresentation(css),
-    dispose: disposeTimers,
+    presentation: {...createPresentation(css), resize},
+    dispose,
     start,
   });
-  if (opened.app.destroyed) disposeTimers();
+  if (opened.app.destroyed) dispose();
   // Angular notifies ApplicationRef listeners before the component hooks.
   // Let synchronous ngOnDestroy callbacks finish before draining the pool.
-  else opened.app.onDestroy(() => queueMicrotask(disposeTimers));
+  else opened.app.onDestroy(() => queueMicrotask(dispose));
   nativeHost.ready?.(opened);
   return opened.app;
 }

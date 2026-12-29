@@ -16,7 +16,9 @@ class NativeEventTarget {
     if (!listeners?.size) this.eventListeners.delete(name);
   }
   deliver(name: string, event: unknown) {
-    for (const callback of [...(this.eventListeners.get(name) ?? [])]) callback(event);
+    for (const callback of [...(this.eventListeners.get(name) ?? [])]) {
+      if (this.eventListeners.get(name)?.has(callback)) callback(event);
+    }
   }
 }
 type Kind = 'element' | 'text' | 'comment';

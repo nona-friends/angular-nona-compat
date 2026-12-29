@@ -6,7 +6,7 @@ import {hostReferences} from '../../aot-graph.mjs'
 
 const tools = resolve(process.argv[2] ?? 'out/desktop-tools')
 const babel = createRequire(join(tools,'package.json'))('@babel/core')
-const link = source => hostReferences(babel, source, 'src/main.js', './timers.js')
+const link = source => hostReferences(babel, source, 'src/main.js', {timers:'./timers.js',viewport:'./viewport.js'})
 
 test('only directly called unbound timers are linked, including in nested scopes', () => {
   const code = [
@@ -65,4 +65,23 @@ test('reject detached timer references, aliases and indirect global calls', () =
     assert.equal(out.globals[0].adapter, undefined)
     assert.deepEqual(out.timerCalls, [])
   }
+})
+
+test('only size reads and explicit resize subscriptions can use the native viewport', () => {
+  for (const code of ['window.innerWidth = 0;', 'window.innerHeight++;', 'delete window.innerHeight;',
+    'for (window.innerHeight of values) {}', '[window.innerWidth] = size;', '({w:window.innerWidth}=size);',
+    'window.addEventListener(topic, fn);', 'window.addEventListener("drop", fn);',
+    'window.removeEventListener("mousedown", fn);', 'window?.innerWidth;', 'window["innerWidth"];',
+    'const {innerWidth} = window;', 'window.innerHeight();', 'window.innerWidth ||= 30;']) {
+    const out = link(code)
+    assert.equal(out.code, code)
+    assert.equal(out.globals.length, 1, code)
+    assert.equal(out.globals[0].adapter, undefined)
+  }
+  const code = 'function f(window) {return window.innerWidth} (window).addEventListener("resize", fn);' +
+    'window.setTimeout(() => { fn(window.innerHeight) }, window.innerWidth);'
+  const out = link(code)
+  assert.deepEqual(out.globals.map(s => s.adapter), ['viewport','timer','viewport','viewport'])
+  assert.match(out.code, /return window\.innerWidth/)
+  assert.equal(link(out.code).globals.length,0)
 })

@@ -46,13 +46,38 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     ].join('\n'),
     'src/app.module.ts': [
       'import "zone.js";',
-      'import {ApplicationRef, Component, inject, NgModule, NgZone} from "@angular/core";',
+      'import {ApplicationRef, Component, HostListener, inject, NgModule, NgZone, Renderer2} from "@angular/core";',
       'import {BrowserModule} from "@angular/platform-browser";',
       '@Component({standalone:false, selector:"app-root", templateUrl:"./page.html"})',
       'class Page { count = 0; active = NgZone.isInAngularZone();',
       '  private timer = window.setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
       '  private pending?: number;',
-      '  constructor(){ if ((globalThis as any).failClose) inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") }) }',
+      '  width = window.innerWidth; height = window.innerHeight; direct = 0; angular = 0; once = 0;',
+      '  private sized = (event: Event) => {',
+      '    NgZone.assertInAngularZone();',
+      '    if (event.type !== "resize" || !event.target || event.target !== event.currentTarget) throw Error("Bad resize");',
+      '    this.direct++; this.width = window.innerWidth; this.height = window.innerHeight;',
+      '  };',
+      '  @HostListener("window:resize") changed(){ NgZone.assertInAngularZone(); this.angular++ }',
+      '  constructor(){',
+      '    if ((globalThis as any).failClose) inject(ApplicationRef).onDestroy(() => { throw Error("Close failure") });',
+      '    const aborted = new AbortController();',
+      '    window.addEventListener("resize", this.sized); window.addEventListener("resize", this.sized);',
+      '    window.addEventListener("resize", () => this.once++, {once:true});',
+      '    const removed = () => { throw Error("Removed resize listener") };',
+      '    window.addEventListener("resize", removed); window.removeEventListener("resize", removed);',
+      '    window.addEventListener("resize", removed, {signal:aborted.signal}); aborted.abort();',
+      '    const renderer = inject(Renderer2);',
+      '    const cancel = renderer.listen("window", "resize.prevent.stop", () => { cancel(); stop(); });',
+      '    const stop = renderer.listen("window", "resize", removed);',
+      '    window.addEventListener("resize", function self(this: Window, event: Event){',
+      '      if (event.currentTarget !== this || event.defaultPrevented) throw Error("Invalid window target");',
+      '      this.removeEventListener("resize", self);',
+      '      if (this.innerWidth !== window.innerWidth) throw Error("Wrong viewport");',
+      '      (globalThis as any).sizes = ((globalThis as any).sizes ?? 0) + 1;',
+      '      if ((globalThis as any).sizes !== 1) throw Error("Resize listener was retained");',
+      '    });',
+      '  }',
       '  private owned = window.setTimeout(() => { throw Error("Timer survived close") }, 60000);',
       '  increment(){',
       '    NgZone.assertInAngularZone();',
@@ -68,7 +93,8 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '  ngOnDestroy(){ window.clearInterval(this.timer); (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1 } }',
       '@NgModule({declarations:[Page], imports:[BrowserModule], bootstrap:[Page]}) export class AppModule {}',
     ].join('\n'),
-    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>',
+    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>' +
+      '<p>Size {{ width }}x{{ height }} / {{ direct }} / {{ angular }} / {{ once }}</p>',
   }
   try {
     mkdirSync(join(client, 'src'), {recursive:true})
@@ -81,6 +107,8 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     const proof = JSON.parse(readFileSync(join(output,'native.json'), 'utf8'))
     const graph = JSON.parse(readFileSync(join(output,'inspection.json'), 'utf8'))
     assert.deepEqual(proof.timerCalls, graph.timerCalls)
+    assert.equal(proof.viewportSites.length, 12)
+    assert.ok(proof.viewportSites.every(site => site.adapter === 'viewport'))
     assert.equal(proof.timerCalls.length, 10)
     assert.equal(graph.globals.filter(site => site.adapter === 'timer').length, 9)
     assert.match(readFileSync(join(output,'aot/src/main.js'), 'utf8'), /window\.setTimeout/)
