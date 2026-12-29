@@ -108,15 +108,33 @@ if(ctx.rejectBootstrap){
     await until(()=>captions().includes('Size '+width+'x'+height+' / '+events+' / '+events+' / 1'));
     assert.equal(button('Count 0'),first);
   }
+  first.bounds={x:15,y:30,width:120,height:30};
   for(let i=1;i<=2;i++){
+    const pt={button:1,x:8,y:9,modifiers:5};
+    await emit(first,'pointerdown',pt);
+    await emit(first,'pointerup',pt);
+    await emit(first,'keyup',{keyval:0xff1b});
+    await until(()=>captions().includes('Events '+[i,i,i,i,i].join(' / ')));
+    assert.equal(app.instance.point,'0,1,23,39,true,true');
+    assert.equal(button('Count '+(i-1)),first,'Pointer must not duplicate activation');
     await emit(first,'activate');
     await until(()=>button('Count '+i));
     assert.equal(button('Count '+i),first);
     assert.equal(idle,false,'The interval must still be active while painting');
   }
+  const text=all('text').find(n=>n.props.text==='In zone true');
+  text.bounds={x:44,y:60,width:150,height:40};
+  await emit(text,'pointerdown',{button:3,x:53,y:74});
+  assert.equal(app.instance.scene,'2,2,53,74,1,true');
+  assert.equal(app.instance.global,2,'The text press must stop at its containing element');
+  const stale = first.events.get('pointerdown');
   app.close();
+  stale({button:1,x:8,y:9});
+  assert.equal(app.instance.presses,2);
+  assert.equal(ctx.finished,true);
   assert.equal(ctx.destroyed,1);
   win.opts.onEvent({type:'resize',width:400,height:400});
+  console.log('PASS native event mapping, coordinates, controls, keyboard and late event suppression');
   assert.equal(app.instance.direct,2);
   assert.equal(app.instance.angular,2);
   assert.equal(ctx.sizes,1);

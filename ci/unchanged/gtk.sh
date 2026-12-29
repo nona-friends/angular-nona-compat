@@ -11,6 +11,22 @@ if [ "${1:-}" != "--xvfb" ]; then
   dpkg-query -W libgtk-4-1
   ldd /native | tee /receipts/libraries.txt
   if grep -Ei 'lib(node|webkit|cef)|not found' /receipts/libraries.txt; then exit 1; fi
+  if [[ -x /registration ]]; then
+    # The pinned SDK rejects these subscriptions before a display is needed.
+    # Preserve the real failure separately from the interactive test result.
+    result=0
+    timeout 10 /registration > /receipts/registration.log 2>&1 || result=$?
+    echo "$result" > /receipts/registration.exit
+    cat /receipts/registration.log
+    test "$result" = 1
+    for kind in column entry; do
+      grep -Fx "CONTROL $kind pointerdown registered and removed" /receipts/registration.log
+      for event in dragover drop; do
+        grep -Fx "UNSUPPORTED $kind $event Expected a GUI element event and listener" /receipts/registration.log
+      done
+    done
+    grep -F 'No native dragover/drop registration for 4 cases' /receipts/registration.log
+  fi
   export LANG=C.UTF-8 GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
   exec timeout 90 dbus-run-session -- xvfb-run -a bash /ci/gtk.sh --xvfb "${1:-todomvc}"
 fi

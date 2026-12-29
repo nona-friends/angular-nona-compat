@@ -40,12 +40,15 @@ def find(role, name=None):
                                                   and (name is None or n.name == name)), None))
 
 
-def click(node):
+def click(node, dx=0):
     box = node.queryComponent().getExtents(a.WINDOW_COORDS)
     assert box.width > 0 and box.height > 0
     assert node.getState().contains(a.STATE_SENSITIVE)
-    subprocess.run(["xdotool", "mousemove", "--window", wid, str(box.x + box.width // 2),
+    assert abs(dx) < box.width / 2
+    x = box.x + box.width // 2 + dx
+    subprocess.run(["xdotool", "mousemove", "--window", wid, str(x),
                     str(box.y + box.height // 2), "click", "1"], timeout=5, check=True)
+    return x
 
 
 def key(name):
@@ -85,9 +88,30 @@ if sys.argv[3] == "zone":
                        timeout=5, check=True)
         old = until("native resize and listener agreement", changed)
         print("PASS GTK resize", old)
-    for count in range(2):
-        click(find(a.ROLE_PUSH_BUTTON, f"Count {count}"))
-        find(a.ROLE_PUSH_BUTTON, f"Count {count + 1}")
+    def press_x(nodes):
+        for n in nodes:
+            if n.getRole() == a.ROLE_LABEL:
+                match = re.fullmatch(r"Point 0,1,([0-9.]+),[0-9.]+,false,false", n.name.strip())
+                if match:
+                    return float(match.group(1))
+
+    points = []
+    for count, offset in enumerate((-8, 8)):
+        x = click(find(a.ROLE_PUSH_BUTTON, f"Count {count}"), offset)
+        button = find(a.ROLE_PUSH_BUTTON, f"Count {count + 1}")
+        if not button.getState().contains(a.STATE_FOCUSED):
+            button.queryComponent().grabFocus()
+        until("button has focus", lambda nodes: any(n.getRole() == a.ROLE_PUSH_BUTTON and
+              n.getState().contains(a.STATE_FOCUSED) for n in nodes))
+        key("Escape")
+        expected = "Events " + " / ".join([str(count + 1)] * 5)
+        until("native mouse and document key release", lambda nodes: label(nodes, expected))
+        points.append((x, until("primary mouse coordinates", press_x)))
+        print("PASS GTK control mouse, window and document events", expected)
+    # Window decorations may shift the origin. Compare displacements.
+    dx = points[1][0] - points[0][0]
+    assert dx > 8 and abs(points[1][1] - points[0][1] - dx) <= 1, points
+    print("PASS GTK horizontal mouse displacement", points)
     print("PASS zone.js NgModule, two clicks and ordinary field updates after Promise and timer")
     key("alt+F4")
     sys.exit(0)

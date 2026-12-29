@@ -82,10 +82,20 @@ pixels. Dimensions start at the requested size until GTK reports its first
 allocation. Repeated allocations of the same size do not dispatch resize.
 Direct function listeners support removal, `once` and cancellation by
 `AbortSignal`. The event has a logical window target and is non-cancelable.
-The linker only accepts a literal resize event name for these direct window
-calls. Capture, string handlers, arbitrary EventTarget methods, feature tests
-on a global window and browser layout queries remain unsupported. See
-`viewportSites` in native.json for the linked application references.
+The linker requires literal names for direct event subscriptions. See
+`viewportSites` in native.json for the linked resize and dimension references.
+
+For `mousedown`, `mouseup`, `keydown` and `keyup`, the linker connects direct
+`window` and `document` listener calls to the same event path as Angular.
+It also handles direct reads and assignments of `window.onmousedown` and
+`window.onmouseup`. See `eventSites` in native.json. Mouse input includes
+the three standard buttons, modifiers and client coordinates. A press on a
+text node targets its enclosing element. Focused controls forward navigation
+and function keys and a subset of ASCII keys. Editable fields use the input
+event for text. Password fields never forward printable key values.
+Passive listeners cannot cancel events. Logical cancellation does not undo
+a GTK action. Capture, arbitrary EventTarget methods, feature tests on a
+global window, browser layout queries and file drops remain unsupported.
 
 The style adapter handles a subset of selectors, component scoping, variables,
 visibility, flex direction, spacing, text size, alignment and hex colors.
