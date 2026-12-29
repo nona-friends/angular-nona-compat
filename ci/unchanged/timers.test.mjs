@@ -123,13 +123,49 @@ test('guarded media calls are lowered without granting other window access', () 
   }
 })
 
+test('focus fallback checks do not expose document roots or replace unrelated expressions', () => {
+  const binding = /import \{ lookup as (\w+) \} from "\.\/viewport\.js";\s*$/
+  for (const [source,expected] of [
+    ['document.activeElement === document.body', true],
+    ['document.body !== document.activeElement', false],
+    ['[document.documentElement,document.body,null].includes(document.activeElement)', true],
+    ['[null,document.body,document.documentElement].includes(document.activeElement)', true],
+  ]) {
+    const result = link(source)
+    assert.ok(result.globals.length >= 2 && result.globals.every(s=>s.adapter === 'focus'),source)
+    assert.deepEqual(link(result.code).globals,[])
+    const [,name] = result.code.match(binding)
+    for (const empty of [true,false]) {
+      let reads = 0
+      const actual = runInNewContext(result.code.replace(binding,''),{
+        [name]: {noFocusedElement() { reads++; return empty }},
+      })
+      assert.equal(actual,empty ? expected : !expected)
+      assert.equal(reads,1)
+    }
+  }
+  const local = 'function f(document){return document.activeElement === document.body || document.hasFocus()}'
+  assert.equal(link(local).code,local)
+  const activity = link('document.hasFocus(); window.addEventListener("focus",f); window.removeEventListener("blur",b);')
+  assert.deepEqual(activity.globals.map(s=>s.adapter),['lookup','event','event'])
+  assert.deepEqual(link(activity.code).globals,[])
+  for (const code of ['document.hasFocus(1)','document.hasFocus?.()', 'document["hasFocus"]()',
+    'document.body.appendChild(el)','document.activeElement === document.documentElement',
+    'document.activeElement == document.body','document.body === other', 'document.body === document?.activeElement',
+    '[document.documentElement,document.body,null].includes(document.activeElement,1)',
+    '[document.body,other,null].includes(document.activeElement)',
+    'document.addEventListener("focus",fn)','window.focus()']) {
+    assert.ok(link(code).globals.some(s=>!s.adapter),code)
+  }
+})
+
 test('id lookup and focus are limited to direct reads from the active logical tree', () => {
   const out = link('const a = document.getElementById(id); if (a && a === document.activeElement) a.focus();')
   assert.deepEqual(out.globals.map(x => x.adapter), ['lookup','lookup'])
   assert.equal(link(out.code).globals.length,0)
   for (const input of ['document.activeElement = item', 'document.getElementById.call(x,id)',
       'const lookup = document.getElementById', 'document.getElementById()', 'document?.getElementById(id)',
-      'document.getElementById(id)?.scrollIntoView?.()', 'document.body.innerHTML', 'document.hasFocus()']) {
+      'document.getElementById(id)?.scrollIntoView?.()', 'document.body.innerHTML', 'const f = document.hasFocus']) {
     assert.equal(link(input).code, input)
     assert.ok(link(input).globals.some(x => !x.adapter),input)
   }

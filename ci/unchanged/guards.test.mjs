@@ -29,7 +29,7 @@ function snapshot(dir) {
 
 // Run the upstream ranking function against synthetic entries in a separate
 // Angular project. Neither the input helper nor its compiled bundle is published.
-test('Angular event target guards with the original settings search function', () => {
+test('Angular event targets, settings search and focus after removing a row', () => {
   const file = 'apps/desktop/src/app/accounts/settings/search/search-settings.ts'
   const original = readFileSync(join(upstream,file))
   const blob = createHash('sha1').update('blob ' + original.length + '\0').update(original).digest('hex')
@@ -44,17 +44,31 @@ test('Angular event target guards with the original settings search function', (
     if (name.startsWith('@angular/')) assert.equal(version,'21.2.20',name)
     assert.equal(json(join(tools,'node_modules',name,'package.json')).version,version,name)
   }
-  const emitted = join(tools,'build/aot',file.slice(0,-3) + '.js')
-  let helper
-  if (elf) {
-    helper = readFileSync(emitted)
-  } else {
-    const ts = createRequire(join(tools,'package.json'))('typescript')
-    const result = ts.transpileModule(original.toString('utf8'),{fileName:file,reportDiagnostics:true,
+  const layout = 'libs/components/src/layout/layout.component.ts'
+  const layoutSource = readFileSync(join(upstream,layout))
+  const layoutBlob = createHash('sha1').update('blob ' + layoutSource.length + '\0').update(layoutSource).digest('hex')
+  assert.equal(layoutBlob,'580dd563869da549194a90caea7c80e281022247')
+  const local = createRequire(join(tools,'package.json'))
+  const emitted = name => join(tools,'build/aot',name.slice(0,-3) + '.js')
+  function compiled(name,source) {
+    if (elf) return readFileSync(emitted(name))
+    const ts = local('typescript')
+    const result = ts.transpileModule(source.toString('utf8'),{fileName:name,reportDiagnostics:true,
       compilerOptions:{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.ES2020}})
     assert.deepEqual(result.diagnostics,[])
-    helper = Buffer.from(result.outputText)
+    return Buffer.from(result.outputText)
   }
+  const helper = compiled(file,original)
+  // Exercise the standalone predicate from the original emitted module.
+  // Do not import the layout component or any of its services into this test.
+  const source = compiled(layout,layoutSource).toString('utf8')
+  const ast = local('@babel/core').parseSync(source,{configFile:false,babelrc:false,sourceType:'module'})
+  const declarations = ast.program.body.filter(s => s.type === 'VariableDeclaration' && s.kind === 'const' &&
+    s.declarations.length === 1 && s.declarations[0].id.name === 'isNothingFocused')
+  assert.equal(declarations.length,1)
+  const predicate = source.slice(declarations[0].start,declarations[0].end)
+  assert.match(predicate,/document\.documentElement/)
+  assert.match(predicate,/document\.activeElement/)
   const fixture = {
     'angular.json':{projects:{sample:{projectType:'application',architect:{build:{
       options:{browser:'src/main.ts',tsConfig:'tsconfig.json'},
@@ -63,11 +77,13 @@ test('Angular event target guards with the original settings search function', (
     'package-lock.json':lock,
     'tsconfig.json':{compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'bundler',
       rootDir:'.',outDir:'dist',strict:true,types:[],allowJs:true,skipLibCheck:true,experimentalDecorators:true},
-      files:['src/main.ts','src/search-settings.js'],angularCompilerOptions:{strictTemplates:true}},
+      files:['src/main.ts','src/search-settings.js','src/focus.js'],angularCompilerOptions:{strictTemplates:true}},
+    'src/focus.js':predicate + '\nexport {isNothingFocused};\n',
     'src/main.ts':[
-      'import {Component, computed, signal} from "@angular/core";',
+      'import {afterNextRender, Component, computed, HostListener, inject, Injector, signal} from "@angular/core";',
       'import {bootstrapApplication} from "@angular/platform-browser";',
       'import {searchSettings} from "./search-settings.js";',
+      'import {isNothingFocused} from "./focus.js";',
       'const entries = [{labelKey:"Tools",keywords:["generate"]}, {labelKey:"Key generator"},',
       '  {labelKey:"Generator"}, {labelKey:"Account"}];',
       'function shadowed(target: unknown) {',
@@ -78,6 +94,41 @@ test('Angular event target guards with the original settings search function', (
       '}',
       '@Component({standalone:true,selector:"app-root",templateUrl:"./page.html",styleUrl:"./page.css"})',
       'class Page {',
+      '  injector = inject(Injector);',
+      '  show = signal(true); restored = signal(false);',
+      '  active = signal(document.hasFocus());',
+      '  transitions = 0; waiting = false;',
+      '  nothing = isNothingFocused;',
+      '  hidden = signal(false);',
+      '  hideGroup() {',
+      '    this.hidden.set(true);',
+      '    return new Promise<boolean>(resolve => afterNextRender(() => {',
+      '      resolve(!!this.input?.isConnected && isNothingFocused() && document.activeElement === document.body);',
+      '    }, {injector:this.injector}));',
+      '  }',
+      '  current() { return document.hasFocus(); }',
+      '  enter = () => this.activity(true);',
+      '  constructor(){ window.addEventListener("focus",this.enter); }',
+      '  @HostListener("window:blur") leave(){ this.activity(false); }',
+      '  activity(value: boolean) {',
+      '    if (document.hasFocus() !== value || this.active() === value) throw Error("Invalid window transition");',
+      '    this.active.set(value); this.transitions++;',
+      '    console.log(value ? "PASS window active" : "PASS window inactive");',
+      '  }',
+      '  remove(row: HTMLButtonElement, field: HTMLInputElement) {',
+      '    if (document.activeElement !== row || isNothingFocused()) throw Error("Expected focused row");',
+      '    this.show.set(false);',
+      '    afterNextRender(() => {',
+      '      if (row.isConnected || !isNothingFocused() || document.activeElement !== document.body)',
+      '        throw Error("Expected empty focus after removal");',
+      '      this.waiting = true; field.focus({preventScroll:true});',
+      '    }, {injector:this.injector});',
+      '  }',
+      '  focused(field: HTMLInputElement) {',
+      '    if (!this.waiting) return;',
+      '    if (isNothingFocused() || document.activeElement !== field) throw Error("Focus was not restored");',
+      '    this.waiting = false; this.restored.set(true);',
+      '  }',
       '  query = signal("");',
       '  results = computed(() => searchSettings(entries, this.query(), (key: string) => key));',
       '  summary = computed(() => this.results().map((row: {label:string}) => row.label).join(" / ") || "No matches");',
@@ -110,18 +161,21 @@ test('Angular event target guards with the original settings search function', (
       '    this.checks++;',
       '    this.query.set("");',
       '  }',
-      '  ngOnDestroy() { console.log("PASS guards destroy " + this.checks); }',
+      '  ngOnDestroy() { window.removeEventListener("focus",this.enter); console.log("PASS guards destroy " + this.checks); }',
       '}',
       'void bootstrapApplication(Page);',
     ].join('\n'),
     'src/page.html':[
-      '<div><section role="group">',
-      '  <input id="search" #field type="search" placeholder="Search" [value]="query()" (input)="search($event, field)">',
+      '<div><section role="group" [class.concealed]="hidden()">',
+      '  <input id="search" #field type="search" placeholder="Search" [value]="query()" (input)="search($event, field)" (focus)="focused(field)">',
       '  <button (click)="clear($event, field)">Clear</button>',
       '  @if (query()) { <p>{{summary()}}</p> } @else { <p>Ready</p> }',
+      '  @if (show()) { <button #row (click)="remove(row,field)">Remove row</button> }',
+      '  @if (restored()) { <p>Restored</p> }',
+      '  <p>{{active() ? "Active" : "Inactive"}}</p>',
       '</section></div>',
     ].join('\n'),
-    'src/page.css':'section { gap: 8px; } p { color: #123456; }',
+    'src/page.css':'section { gap: 8px; } p { color: #123456; } .concealed { display: none; }',
   }
   assert.doesNotMatch(JSON.stringify(fixture),/angular-nona-compat|nona:|native-platform:|<n-/)
   const output = join(tools,'guards-native')
@@ -159,7 +213,11 @@ test('Angular event target guards with the original settings search function', (
       new Set(['Node','Element','HTMLElement','HTMLInputElement','HTMLButtonElement']))
     assert.ok(guards.every(s => s.module === 'src/main.js' && s.line > 0 && s.column > 0))
     const aot = {}
-    for (const name of ['src/main.js','src/search-settings.js']) {
+    assert.deepEqual(proof.treeSites.filter(s=>s.module==='src/focus.js').map(s=>s.key),
+      ['document.documentElement','document.body','document.activeElement'])
+    assert.ok(proof.treeSites.some(s => s.key === 'document.hasFocus'))
+    assert.equal(proof.eventSites.filter(s=>s.event==='focus').length,2)
+    for (const name of ['src/main.js','src/search-settings.js','src/focus.js']) {
       aot[name] = hash(join(dir,'dist',name))
       assert.equal(hash(join(output,'aot',name)),aot[name],name)
       assert.ok(proof.application.includes(name))
@@ -176,6 +234,7 @@ test('Angular event target guards with the original settings search function', (
     assert.deepEqual(snapshot(dir),before)
     if (keep) {
       const evidence = {file,blob,helperSha256:sha(helper),origin:elf ? 'Desktop AOT' : 'ts.transpileModule',
+        layout,layoutBlob,predicateSha256:sha(predicate),unchangedEntries:before.length,
         versions:proof.versions,input:proof.input,inputLock:hash(join(dir,'package-lock.json')),
         aot,buildExit:build.status,js:proof.jsSha256,elf:proof.elf,memoryExit:run.status,destroy}
       writeFileSync(join(output,'guards-proof.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'})
@@ -185,6 +244,10 @@ test('Angular event target guards with the original settings search function', (
     rmSync(dir,{recursive:true,force:true})
     if (!keep) rmSync(output,{recursive:true,force:true})
     assert.equal(hash(join(upstream,file)),sha(original))
-    if (elf) assert.equal(hash(emitted),sha(helper))
+    assert.equal(hash(join(upstream,layout)),sha(layoutSource))
+    if (elf) {
+      assert.equal(hash(emitted(file)),sha(helper))
+      assert.equal(hash(emitted(layout)),sha(source))
+    }
   }
 })

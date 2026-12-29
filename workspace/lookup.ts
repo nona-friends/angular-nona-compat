@@ -62,9 +62,19 @@ export const lookup = {
     }
     return null;
   },
-  get activeElement() {
+  hasFocus() { return tree?.hasFocus() ?? false; },
+  noFocusedElement() {
     const current = tree?.activeElement;
-    return current?.isConnected && !current.hiddenInTree ? current : tree?.body ?? null;
+    if (!current?.isConnected) return true;
+    // Angular's afterNextRender may run before Scene releases a hidden widget.
+    // Consult the same visibility rules as the next frame, including parents.
+    for (let node: TreeNode | null = current; node; node = node.parent) {
+      if (tree?.isHidden?.(node) ?? node.ownHidden) return true;
+    }
+    return false;
+  },
+  get activeElement() {
+    return this.noFocusedElement() ? tree?.body ?? null : tree!.activeElement;
   },
   watch(callback: () => void) {
     const zone = (globalThis as any).Zone?.current;

@@ -331,6 +331,7 @@ export class NativeDocument extends NativeEventTarget {
   queryAll?: (root:TreeNode, selector:string, includeRoot?:boolean) => TreeMatches;
   selectorMatcher?: (scope:TreeNode, selector:string) => (node:TreeNode) => boolean;
   bounds?: (node:TreeNode) => {width:number; height:number} | null | undefined;
+  isHidden?: (node:TreeNode) => boolean;
   pendingScroll?: {target:TreeNode; block:BlockAlignment};
   pendingFocus?: {target:TreeNode; preventScroll:boolean};
   readonly defaultView = Object.assign(new NativeEventTarget(), {
@@ -340,8 +341,9 @@ export class NativeDocument extends NativeEventTarget {
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
   });
   activeElement: TreeNode | null = null;
+  windowActive = false;
   constructor(readonly body: TreeNode) { super(); body.ownerDocument = this; }
-  hasFocus() { return this.activeElement !== null; }
+  hasFocus() { return this.windowActive; }
   createTreeWalker(root: TreeNode, whatToShow: number, filter?: {acceptNode(node: TreeNode): number}) {
     if (whatToShow !== 1) throw Error('Only element tree traversal is supported');
     const nodes: TreeNode[] = [];
@@ -416,10 +418,12 @@ export class TreeRenderer implements Renderer2 {
   dispose() {
     this.document.pendingScroll = this.document.pendingFocus = undefined;
     this.document.selectorMatcher = undefined;
+    this.document.isHidden = undefined;
     this.document.bounds = this.document.queryAll = this.document.query = this.document.invalidate = undefined;
     this.flushDestroyed();
     this.clearSubtree(this.host);
     this.document.activeElement = null;
+    this.document.windowActive = false;
     this.document.eventListeners.clear();
     this.document.defaultView.eventListeners.clear();
   }
@@ -562,6 +566,19 @@ export class TreeRenderer implements Renderer2 {
     if (previous) { this.emit(previous, 'blur', {relatedTarget: target}); this.emit(previous, 'focusout', {relatedTarget: target}); }
     if (target) { this.emit(target, 'focus', {relatedTarget: previous}); this.emit(target, 'focusin', {relatedTarget: previous}); }
   }
+  // The top-level GTK window can be inactive while retaining the focused
+  // control. Do not blur that control or change the user's text selection.
+  activate(active: boolean) {
+    if (this.document.windowActive === active) return;
+    this.document.windowActive = active;
+    const view = this.document.defaultView;
+    const type = active ? 'focus' : 'blur';
+    const event = {type, target:view, currentTarget:view as NativeEventTarget | null,
+      relatedTarget:null, bubbles:false, cancelable:false, defaultPrevented:false,
+      preventDefault() {}, stopPropagation() {}};
+    try { view.deliver(type,event); }
+    finally { event.currentTarget = null; }
+  }
   emit(target: TreeNode, name: string, event: unknown = {}) {
     return this.dispatch(target, name, event).count;
   }
@@ -584,7 +601,8 @@ export class TreeRenderer implements Renderer2 {
           count++;
         }
       }
-      if (stopped) break;
+      // Element focus and blur stay at their target. Only focusin/out bubble.
+      if (stopped || name === 'focus' || name === 'blur') break;
     }
     input.currentTarget = null;
     return {count, defaultPrevented: input.defaultPrevented};

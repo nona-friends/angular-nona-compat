@@ -209,6 +209,20 @@ focused control, the root host represents the active surface. A returned
 node is a renderer handle and supports only operations the renderer
 implements.
 
+Window activity and control focus are independent. Direct calls to
+`document.hasFocus()` return false until the first native activation.
+GTK activation changes update this value before calling `window` focus
+or blur listeners. Changing fields emits local `focus` and `blur` events.
+Only `focusin` and `focusout` bubble to ancestors.
+
+The linker recognizes `document.activeElement === document.body`, its
+strict inverse and reversed operands. It also recognizes the literal
+`[document.documentElement, document.body, null].includes(document.activeElement)`
+in any array order. These tests check for the absence of a connected,
+visible focus target, including after removal. They do not expose a global
+document, a mutable body or the document element. Dynamic keys and aliases
+of these globals remain unsupported.
+
 Direct `document.querySelector(selector)` and `document.querySelectorAll(selector)`
 calls search the mounted Angular host and its descendants. Calling the
 corresponding methods on an element searches its descendants only. Selector

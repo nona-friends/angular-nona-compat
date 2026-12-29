@@ -4,6 +4,9 @@ if [ "${1:-}" != "--xvfb" ]; then
   test -z "${DISPLAY:-}"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
+  if [[ "${1:-}" == guards ]]; then
+    apt-get install -y -qq --no-install-recommends x11-utils >/tmp/focus-packages
+  fi
   apt-get install -y -qq --no-install-recommends xvfb xauth openbox libgtk-4-1 fonts-dejavu-core xdotool xclip dbus-x11 python3-pyatspi at-spi2-core scrot >/tmp/packages
   for exe in node nodejs npm chromium firefox electron; do
     if command -v "$exe"; then exit 1; fi
@@ -70,6 +73,9 @@ test ! -d "/proc/$pid"
 if [[ "$2" == major ]]; then
   test "$(grep -Fxc 'PASS workspace destroy 2 4' /receipts/events.log)" = 1
   test "$(grep -c '^PASS workspace destroy' /receipts/events.log)" = 1
+elif [[ "$2" == guards ]]; then
+  test "$(grep -Fxc 'PASS window active' /receipts/events.log)" -ge 2
+  test "$(grep -Fxc 'PASS window inactive' /receipts/events.log)" -ge 1
 elif [[ "$2" == zone-major ]]; then
   test "$(grep -Fxc 'PASS zone major destroy 2 2 2' /receipts/events.log)" = 1
   test "$(grep -c '^PASS zone major destroy' /receipts/events.log)" = 1
