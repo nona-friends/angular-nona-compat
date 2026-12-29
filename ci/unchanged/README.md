@@ -111,9 +111,26 @@ application listener. The exception must still reach the caller. The native
 window must close and release listeners even if Angular stops running hooks.
 A successful component destroy hook schedules a second long timeout. Each
 process must exit on its own with no live application timers.
+The resize probe compares all emitted application modules with an ordinary
+ngc build before linking. The input files and directory listing must stay
+unchanged. The independent component reads the initial size and registers a
+bound resize handler inside a window availability check. Its count must match
+the direct handler count plus the initial call on both native resizes.
+Desktop inspection checks the guard and listener in the emitted dialog
+service. This does not execute dialog positioning or exercise an overlay.
+
 Desktop inspection checks the unqualified menu timer and both window idle
 timer calls in the emitted application component. The probe does not execute
 the Desktop component or count any application scenario as passed.
+
+The independent probe observes native window sizes through a direct listener
+and an Angular HostListener. In memory it checks deduplication, removal during
+dispatch, self-removal, one-shot subscriptions, abort and late events after
+close. The clean Ubuntu X11 job asks the window manager to grow and shrink
+the window. It compares listener counts and the direction of changes in
+logical bounds through AT-SPI before driving the button. The Desktop inspector
+reports which emitted dimension reads and subscriptions qualify for linking.
+It keeps unsupported queries such as getComputedStyle in the report.
 
 ```sh
 node ci/unchanged/timers.test.mjs out/desktop-tools

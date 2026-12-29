@@ -27,6 +27,7 @@ export interface Gui {
 }
 export type SceneListener = Parameters<NativeElement['on']>[1];
 export interface ScenePresentation {
+  resize?(width: number, height: number): void;
   beginFrame(): void;
   endFrame(): void;
   kind(node: TreeNode, fallback: () => string): string;
@@ -298,8 +299,11 @@ export class Scene {
   constructor(private readonly gui: Gui, private readonly renderer: TreeRenderer,
     private readonly request: () => void, onClose: () => void, options: Props,
     private readonly minContentWidth?: number, private readonly presentation?: ScenePresentation) {
-    this.window = new gui.Window({...options, onEvent(event: {type: string}) {
+    this.window = new gui.Window({...options, onEvent(event: {type: string; width?: number; height?: number}) {
       if (event.type === 'close') onClose();
+      if (event.type === 'resize' && event.width !== undefined && event.height !== undefined) {
+        presentation?.resize?.(event.width, event.height);
+      }
     }});
   }
   scrollToStart() {

@@ -78,6 +78,22 @@ This does not cover unrelated top-level exceptions before bootstrap.
 The `timerCalls` arrays in the inspection and build reports list locations
 in emitted JS. Inspection alone does not run these calls.
 
+The workspace runtime also forwards native window size changes to Angular
+`@HostListener('window:resize')` and direct `window.addEventListener('resize', fn)`
+subscriptions. Read `window.innerWidth` and `window.innerHeight` in logical
+pixels. Dimensions start at the requested size until GTK reports its first
+allocation. Repeated allocations of the same size do not dispatch resize.
+Direct function listeners support removal, `once` and cancellation by
+`AbortSignal`. The event has a logical window target and is non-cancelable.
+The linker only accepts a literal resize event name for these direct window
+calls. A positive `if (typeof window !== "undefined")` can guard a resize
+subscription on its own. The block may also initialize the same bound method
+once, optionally with a new AbortController for that subscription. Only the
+guard reads the native viewport binding. There is no global window. Other
+platform checks, branches with `else`, capture, arbitrary EventTarget methods
+and browser layout queries remain unsupported. Guarded references appear
+with `guard: true` in the `viewportSites` list in native.json.
+
 The style adapter handles a subset of selectors, component scoping, variables,
 visibility, flex direction, spacing, text size, alignment and hex colors.
 It reports unsupported selectors and rules. Unsupported properties or values

@@ -146,6 +146,13 @@ if (stage === 'prepare') {
   const timers = graph.timerCalls.filter(site => site.module === 'apps/desktop/src/app/app.component.js')
   assert.deepEqual(timers.map(site => site.key), ['setTimeout','window.clearTimeout','window.setTimeout'])
   assert.ok(timers.every(site => site.adapter === 'timer' && site.line > 0 && site.column > 0))
+  const viewport = graph.globals.filter(site => site.adapter === 'viewport')
+  assert.equal(viewport.filter(site => site.key === 'window.innerWidth').length,3)
+  assert.deepEqual(viewport.filter(site => site.module === 'libs/components/src/dialog/dialog.service.js')
+    .map(site => [site.key, !!site.guard]), [['window',true],['window.addEventListener',false]])
+  assert.deepEqual(viewport.filter(site => site.module.endsWith('/spotlight.service.js')).map(site => site.key),
+    ['window.addEventListener','window.removeEventListener'])
+  assert.ok(graph.globals.some(site => !site.adapter && site.key === 'window.getComputedStyle'))
   assert.ok(!existsSync(join(tools, 'build/source')))
   const js = name => read(join(output, 'apps/desktop/src/app', name + '.js'))
   assert.match(js('main'), /platformBrowser\(\)\.bootstrapModule\(AppModule,/)
@@ -162,6 +169,7 @@ if (stage === 'prepare') {
     partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
     declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
     globals: graph.globals.length, timerCalls: graph.timerCalls.length, componentTimers: timers,
+    viewport,
     styles: styles.entries, styleSources: Object.keys(styles.sources).length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}

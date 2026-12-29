@@ -114,6 +114,14 @@ if(ctx.rejectBootstrap){
   let idle=false;
   app.app.whenStable().then(()=>{idle=true;});
   const first=button('Count 0');
+  assert.ok(captions().includes('Size 640x640 / 0 / 0 / 0'));
+  assert.ok(captions().includes('Guarded 1'));
+  for(const [width,height,events] of [[800,500,1],[800,500,1],[720,560,2]]){
+    win.opts.onEvent({type:'resize',width,height});
+    await until(()=>captions().includes('Size '+width+'x'+height+' / '+events+' / '+events+' / 1'));
+    assert.equal(button('Count 0'),first);
+    assert.ok(captions().includes('Guarded '+(events+1)));
+  }
   for(let i=1;i<=2;i++){
     await emit(first,'activate');
     await until(()=>button('Count '+i));
@@ -129,6 +137,12 @@ if(ctx.rejectBootstrap){
   }
   app.close();
   assert.equal(ctx.destroyed,1);
+  win.opts.onEvent({type:'resize',width:400,height:400});
+  assert.equal(app.instance.direct,2);
+  assert.equal(app.instance.guarded,3);
+  assert.equal(app.instance.angular,2);
+  assert.equal(ctx.sizes,1);
+  console.log('PASS changed native bounds, resize listeners, Angular HostListener and release');
   console.log('PASS Angular Zone, native listeners, Promise and timer updates without ticks');
 } else if(process.argv[2]==='module'){
   const first=button('Count 0');

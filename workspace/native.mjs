@@ -34,7 +34,7 @@ function buildBridge(output, ngc, major, sheets) {
   mkdirSync(join(platform, 'src'), {recursive: true})
   mkdirSync(join(platform, 'workspace'))
   for (const file of ['src/controls.ts', 'src/native.ts', 'src/scene.ts', 'src/runtime.ts', 'src/tree.ts',
-    'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts', 'workspace/timers.ts']) {
+    'workspace/css.ts', 'workspace/bridge.ts', 'workspace/presentation.ts', 'workspace/timers.ts', 'workspace/viewport.ts']) {
     copyFileSync(join(root, file), join(platform, file))
   }
   copyFileSync(join(root, 'matrix', major, 'scheduling.ts'), join(platform, 'src/scheduling.ts'))
@@ -58,7 +58,8 @@ export async function buildNative({graphInput, report, options, values, output, 
     !['@angular/platform-browser', 'zone.js'].includes(dep.specifier) &&
     !(dep.kind === 'stylesheet' && prepared.summary.imports.some(i =>
       i.module === dep.module && i.specifier === dep.specifier)))
-  const unresolved = report.globals.filter(site => site.adapter !== 'timer')
+  const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
+  const unresolved = report.globals.filter(site => !site.adapter)
   if (blocked.length || unresolved.length) {
     const diagnostics = [...blocked.map(dep => dep.module + ': ' + dep.specifier),
       ...unresolved.map(site => site.module + ':' + site.line + ':' + site.column + ' ' + site.key)]
@@ -80,7 +81,7 @@ export async function buildNative({graphInput, report, options, values, output, 
   const styles = prepared.sheets
   const platform = buildBridge(output, ngc, major, styles)
   platform.entryCode = prepared.linked
-  platform.timerModules = new Set(report.timerCalls.map(site => site.module))
+  platform.hostModules = new Set([...report.timerCalls,...viewportSites].map(site => site.module))
   const versions = {...report.versions}
   if (polyfills.length || report.externalImports.some(dep => dep.specifier === 'zone.js')) {
     versions['zone.js'] = zoneRuntime(graphInput, platform)
@@ -97,7 +98,7 @@ export async function buildNative({graphInput, report, options, values, output, 
     JSON.stringify(window) + ';\n' + preamble + code
   writeFileSync(join(output, 'application.js'), js, {flag: 'wx'})
   const result = {project: report.project, versions, input: report.input,
-    entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls,
+    entry: report.entry, window, application, dependencies, timerCalls: report.timerCalls, viewportSites,
     styles: styles.map(({name, css}) => ({name, sha256: sha(css)})), skippedScripts: scripts,
     skippedPolyfills: [], polyfills, jsSha256: sha(js), runtime: 'not tested', elf: null}
   console.log('Linked AOT and native renderer:', result.entry, application.length, 'application modules')
