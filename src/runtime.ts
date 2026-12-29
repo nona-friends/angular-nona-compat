@@ -10,6 +10,6 @@ export async function createNativeApplication(renderer: TreeRenderer, scheduling
     } }],
   });
   return { app, destroy: () => {
-    try { app.destroy(); } finally { destroyPlatform(); }
+    try { if (!app.destroyed) app.destroy(); } finally { destroyPlatform(); }
   } };
 }

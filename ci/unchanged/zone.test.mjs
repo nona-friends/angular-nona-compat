@@ -34,7 +34,11 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       'import {platformBrowser} from "@angular/platform-browser";',
       'import {AppModule} from "./app.module";',
       'void platformBrowser().bootstrapModule(AppModule, {applicationProviders:[provideZoneChangeDetection(' +
-        (process.argv.includes('--coalesce') ? '{eventCoalescing: true}' : '') + ')]});',
+        (process.argv.includes('--coalesce') ? '{eventCoalescing: true}' : '') + ')]})',
+      '  .then(ref => { (globalThis as any).testModule = ref; }, error => {',
+      '    if (!(globalThis as any).failWindow) throw error;',
+      '    (globalThis as any).startupError = error.message;',
+      '  });',
     ].join('\n'),
     'src/app.module.ts': [
       'import "zone.js";',
@@ -43,6 +47,7 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '@Component({standalone:false, selector:"app-root", templateUrl:"./page.html"})',
       'class Page { count = 0; active = NgZone.isInAngularZone();',
       '  private timer = setInterval(() => { throw Error("Test exceeded time limit") }, 60000);',
+      '  stop(){ (globalThis as any).testModule.destroy(); }',
       '  increment(){',
       '    NgZone.assertInAngularZone();',
       '    if ((globalThis as any).Zone.currentTask?.type !== "eventTask") throw Error("Expected eventTask");',
@@ -51,10 +56,16 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
       '      setTimeout(() => { NgZone.assertInAngularZone(); this.count++ }, 0);',
       '    });',
       '  }',
-      '  ngOnDestroy(){ clearInterval(this.timer); (globalThis as any).destroyed = ((globalThis as any).destroyed ?? 0) + 1 } }',
+      '  ngOnDestroy(){',
+      '    clearInterval(this.timer);',
+      '    const state = globalThis as any;',
+      '    state.destroyed = (state.destroyed ?? 0) + 1;',
+      '    console.log("PASS zone destroy " + this.count + " " + state.destroyed);',
+      '  } }',
       '@NgModule({declarations:[Page], imports:[BrowserModule], bootstrap:[Page]}) export class AppModule {}',
     ].join('\n'),
-    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>',
+    'src/page.html': '<button (click)="increment()">Count {{ count }}</button><p>In zone {{ active }}</p>' +
+      '<button (click)="stop()">Destroy module</button>',
   }
   try {
     mkdirSync(join(client, 'src'), {recursive:true})
@@ -69,9 +80,12 @@ test('original zone.js import, NgModule bootstrap and asynchronous Angular chang
     assert.deepEqual(proof.skippedPolyfills, [])
     assert.ok(proof.dependencies.includes('node_modules/zone.js/fesm2015/zone.js'))
     if (elf) assert.match(proof.elf.sha256, /^[0-9a-f]{64}$/)
-    const run = spawnSync(process.execPath, [memory, 'zone'], {cwd: output, encoding:'utf8', timeout:15000})
-    assert.equal(run.status, 0, run.stderr.slice(-1800))
-    console.log(run.stdout)
+    for (const mode of ['--close', '--destroy-module', '--fail-window']) {
+      const run = spawnSync(process.execPath, [memory, 'zone', mode], {cwd: output, encoding:'utf8', timeout:15000})
+      assert.ifError(run.error)
+      assert.equal(run.status, 0, run.stderr.slice(-1800))
+      console.log(mode,run.stdout)
+    }
     if (process.argv.includes('--keep')) console.log('Target ' + basename(output))
   } finally {
     if (!elf && !process.argv.includes('--keep')) rmSync(output, {recursive:true, force:true})

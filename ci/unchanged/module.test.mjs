@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
-import {join, resolve} from 'node:path'
+import {basename, dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
 import {nativeOptions} from '../../workspace/compile.mjs'
@@ -20,6 +20,56 @@ test('default build inputs cannot silently fall back to development settings', (
   assert.throws(() => nativeOptions(build), /fileReplacements in production/)
   build.defaultConfiguration = 'unknown'
   assert.throws(() => nativeOptions(build), /missing default configuration/)
+  build.defaultConfiguration = 'toString'
+  assert.throws(() => nativeOptions(build), /missing default configuration/)
+})
+
+test('inspection and native build compile the same default entry and tsConfig', () => {
+  const client = mkdtempSync(join(tools, 'default-config-'))
+  const output = label => basename(client) + '-' + label
+  const production = {browser:'prod.ts', tsConfig:'tsconfig.prod.json'}
+  const build = {options:{browser:'dev.ts', tsConfig:'tsconfig.dev.json'},
+    defaultConfiguration:'production', configurations:{production}}
+  const save = (file, data) => writeFileSync(join(client,file),
+    typeof data === 'string' ? data : JSON.stringify(data))
+  const report = (folder, file) => JSON.parse(readFileSync(join(tools,output(folder),file),'utf8'))
+  function compile(command, folder) {
+    const result = spawnSync(process.execPath,[command,client,output(folder)],
+      {cwd:tools, encoding:'utf8', timeout:60000})
+    assert.equal(result.status,0,result.stderr)
+    const inspection = report(folder,'inspection.json')
+    assert.equal(inspection.entry,production.browser)
+    assert.equal(inspection.config,production.tsConfig)
+    assert.equal(inspection.ngcExit,0)
+    const aot = join(tools,output(folder),'aot')
+    assert.deepEqual(readdirSync(aot),['prod.js'])
+    return readFileSync(join(aot,'prod.js'),'utf8')
+  }
+  try {
+    save('angular.json',{projects:{sample:{projectType:'application',targets:{build}}}})
+    save('package.json',{name:'sample',private:true})
+    save('package-lock.json',{packages:Object.fromEntries(['typescript','@angular/core',
+      '@angular/common','@angular/platform-browser','@angular/compiler','@angular/compiler-cli']
+      .map(dep=>['node_modules/'+dep,{version:require(dep+'/package.json').version}]))})
+    for (const name of ['dev','prod']) {
+      save('tsconfig.'+name+'.json',{compilerOptions:{module:'ESNext',target:'ES2022',types:[],
+        moduleResolution:'bundler',experimentalDecorators:true,skipLibCheck:true},files:[name+'.ts']})
+      save(name+'.ts',[
+        'import {Component} from "@angular/core";',
+        'import {bootstrapApplication} from "@angular/platform-browser";',
+        '@Component({standalone:true,selector:"app-root",template:"'+name+' view"}) class App {}',
+        'void bootstrapApplication(App);',
+      ].join('\n'))
+    }
+    const inspect = join(dirname(cli),'inspect-cli.mjs')
+    const inspected = compile(inspect,'inspected')
+    assert.match(inspected,/prod view/)
+    assert.equal(compile(cli,'native'),inspected)
+    assert.equal(report('native','native.json').entry,production.browser)
+  } finally {
+    for (const label of ['inspected','native']) rmSync(join(tools,output(label)),{recursive:true,force:true})
+    rmSync(client,{recursive:true,force:true})
+  }
 })
 
 test('NgModule with browser bootstrap, external template and component stylesheet', () => {

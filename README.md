@@ -84,9 +84,17 @@ The CLI reads angular.json and the npm lock. Select an application in a
 multi-project workspace with `--project name`. Use `--tsconfig relative/file.json`
 when the upstream build chooses a more specific renderer configuration.
 The output folder name must be a single new directory under the tools directory.
-The command copies the workspace excluding Git metadata, node_modules,
-.angular and dist. It rejects symlinks, invokes the matching Angular compiler,
-resolves aliases against emitted JS and runs Angular Linker on partial libraries.
+Both commands use the build target's default configuration for the entry
+and TypeScript configuration. An explicit `--tsconfig` takes precedence.
+The compiler copy excludes Git metadata, node_modules, .angular and dist.
+Before and after compilation the tool also checks the three excluded build
+and dependency directories for changes, including new files, empty folders
+and link destinations. It never follows those links or includes the private
+check in reports. Large installations take additional time to read.
+Links in staged inputs are rejected. The tool invokes the matching Angular
+compiler, resolves aliases against emitted JS and runs Angular Linker on
+partial libraries. Destroying the public Angular application or module
+reference releases the native window after synchronous destroy hooks.
 
 Inspect `analysis/inspection.json` for free host references in participating
 application JS and external imports across the graph. Locations refer to the

@@ -15,10 +15,13 @@ class Element {
   dispose(){nodes.delete(this);this.events.clear();}
 }
 class Window {
-  constructor(o){this.opts=o;win=this;}
+  constructor(o){
+    if(ctx.failWindow)throw Error('Test window unavailable');
+    this.opts=o;win=this;
+  }
   setRoot(root){this.root=root;return this;}
   open(){}
-  dispose(){this.closed=true;}
+  dispose(){assert.ok(!this.closed,'Window already disposed');this.closed=true;}
 }
 const errors=[];
 const diagnostics=[];
@@ -61,8 +64,9 @@ async function emit(el,event,detail={}){
   el.events.get(event)(detail);
   await flush();
 }
+ctx.failWindow=process.argv.includes('--fail-window');
 runInNewContext(readFileSync('application.js','utf8'),ctx,{filename:'application.js'});
-await until(()=>!!app);
+await until(()=>ctx.failWindow ? ctx.startupError : !!app);
 assert.equal('window' in ctx,false);
 assert.equal('document' in ctx,false);
 if(process.argv[2]==='module'){
@@ -76,7 +80,13 @@ if(process.argv[2]==='module'){
   assert.equal('EventTarget' in ctx,false);
   assert.equal('XMLHttpRequest' in ctx,false);
 }
-if(process.argv[2]==='zone'){
+if(ctx.failWindow){
+  assert.equal(ctx.startupError,'Test window unavailable');
+  assert.ok(!app && !win && !ctx.testModule);
+  assert.equal(ctx.destroyed,1);
+  assert.equal(nodes.size,0);
+  console.log('PASS NgModule teardown after window construction failure');
+} else if(process.argv[2]==='zone'){
   assert.ok(captions().includes('In zone true'));
   let idle=false;
   app.app.whenStable().then(()=>{idle=true;});
@@ -86,6 +96,13 @@ if(process.argv[2]==='zone'){
     await until(()=>button('Count '+i));
     assert.equal(button('Count '+i),first);
     assert.equal(idle,false,'The interval must still be active while painting');
+  }
+  if(process.argv.includes('--destroy-module')){
+    ctx.testModule.destroy();
+    await new Promise(done=>setImmediate(done));
+    assert.ok(win.closed && app.app.destroyed);
+    assert.equal(first.events.size,0);
+    console.log('PASS public NgModuleRef.destroy released the native window');
   }
   app.close();
   assert.equal(ctx.destroyed,1);
@@ -163,9 +180,14 @@ if(process.argv[2]==='zone'){
   await emit(button('Clear completed'),'activate');
   await until(()=>!captions().includes('Новое имя') && !button('All'));
   assert.equal(header,all('entry')[0]);
+  app.app.destroy();
+  await new Promise(done=>setImmediate(done));
+  assert.ok(win.closed && app.app.destroyed);
+  assert.equal(header.events.size,0);
+  console.log('PASS public ApplicationRef.destroy released the native window');
   app.close();
 }
-assert.ok(win.closed && app.app.destroyed);
+if(!ctx.failWindow)assert.ok(win.closed && app.app.destroyed);
 assert.equal([...nodes].reduce((n,x)=>n+x.events.size,0),0);
 assert.deepEqual(errors,[]);
 console.log('CSS diagnostics',diagnostics);
