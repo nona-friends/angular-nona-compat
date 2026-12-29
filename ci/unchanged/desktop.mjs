@@ -167,6 +167,12 @@ if (stage === 'prepare') {
   assert.ok(graph.scrollSites.some(s => s.module === settings + 'settings-search.component.js' && s.block === 'nearest'))
   assert.ok(graph.scrollSites.some(s => s.module === settings + 'reveal-settings-row.js' && s.block === 'center'))
   assert.ok(treeSites.some(s => s.key === 'document.activeElement'))
+  const vault = 'apps/desktop/src/vault/app/vault-v3/vault.component.js'
+  assert.ok(treeSites.some(site => site.module === vault && site.key === 'document.querySelectorAll'))
+  assert.ok(graph.globals.some(site => site.module === vault && site.key === 'document.querySelector' &&
+    !site.adapter && site.reason?.endsWith('operation select')))
+  assert.equal(treeSites.filter(site => site.key === 'document.querySelector' &&
+    site.module === 'libs/components/src/a11y/router-focus-manager.service.js').length,2)
   // Check the real transformation on the original emitted modules in memory.
   // The remaining host requirements must stay visible, including the two
   // document subscriptions in the entry. Nothing in the app is executed.

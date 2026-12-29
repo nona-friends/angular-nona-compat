@@ -186,6 +186,29 @@ disconnection and pending callbacks on both application and window teardown.
 Only receipts for this view are uploaded. The test does not cover the
 Desktop settings route, actual theme colors, transitions or services.
 
+## Measure projected rows with Angular CDK
+
+After preparing the external Desktop tools, run the following from this repository.
+
+```sh
+node ci/unchanged/query.test.mjs out/desktop-tools out/desktop-tools/client --elf
+dir=out/desktop-tools/query-native
+mkdir -p "$dir/receipts"
+docker run --rm -v "$PWD/$dir/application:/native:ro" -v "$PWD/ci/unchanged:/ci:ro" \
+  -v "$PWD/$dir/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh query
+```
+
+The test pins the original
+[item sizing directive](https://github.com/bitwarden/clients/blob/6fdd01bf2bdcee11012e77942ebdff66062b3296/libs/angular/src/directives/cipherListVirtualScroll.directive.ts)
+and uses CDK 21.2.9 from the upstream lock. This test and the settings lookup
+test target ES2016 like the original Desktop renderer. An Angular component
+projects tracked rows. The test calls the directive's measurement callback,
+checks the updated CDK item size, removes rows and checks static query
+membership against fresh lookups. The memory test also varies the reported
+bounds while CSS stays unchanged. The GTK X11 test uses native button input
+and waits for each rendered result. Only the test report and receipts are
+uploaded. Full CDK virtualization and the Desktop vault screen remain untested.
+
 ## Original startup settings helpers on a Linux target
 
 The [external plan](desktop-preload.json) pins the preload chain, local

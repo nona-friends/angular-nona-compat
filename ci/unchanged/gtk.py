@@ -64,6 +64,35 @@ def label(nodes, name):
     return any(n.getRole() == a.ROLE_LABEL and n.name.strip() == name for n in nodes)
 
 
+if sys.argv[3] == "query":
+    def press(name):
+        click(find(a.ROLE_PUSH_BUTTON, name))
+
+    def measure(count, size):
+        width = r"[1-9]\d*" if count else "0"
+        pattern = re.compile(f"Rows {count} size {size} saved 2 width {width}")
+        press("Measure")
+        result = until(pattern.pattern, lambda nodes: next((n.name.strip() for n in nodes
+                       if n.getRole() == a.ROLE_LABEL and pattern.fullmatch(n.name.strip())), None))
+        print("PASS GTK", result, flush=True)
+
+    find(a.ROLE_LABEL, "Ready")
+    find(a.ROLE_LABEL, "Row A")
+    find(a.ROLE_LABEL, "Row B")
+    measure(2, 43)
+    press("Grow")
+    find(a.ROLE_LABEL, "Row A tall")
+    measure(2, 61)
+    press("Remove first")
+    until("second row only", lambda nodes: label(nodes, "Row B") and not label(nodes, "Row A tall"))
+    measure(1, 43)
+    press("Remove first")
+    until("empty list", lambda nodes: label(nodes, "Empty list") and not label(nodes, "Row B"))
+    measure(0, 43)
+    key("alt+F4")
+    sys.exit(0)
+
+
 if sys.argv[3] == "target":
     def startup(nodes):
         if not (label(nodes, "Device 8 / Linux 8") and

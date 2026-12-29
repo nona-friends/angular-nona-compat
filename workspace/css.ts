@@ -1,5 +1,5 @@
 // Based on the CSS engine from angular-nona-compat cda92a310f49cba9a1482f7f40abc84197d314cb.
-import type { TreeNode } from '../src/tree.js';
+import type { TreeMatches, TreeNode } from '../src/tree.js';
 import {parseMediaQuery} from './media-query.mjs';
 
 type Declaration = { name: string; value: string; important: boolean };
@@ -37,7 +37,7 @@ function declarations(source: string): Declaration[] {
   });
 }
 
-function compound(source: string): Compound | null {
+function compound(source: string, query: boolean): Compound | null {
   const tests: Compound['tests'] = [];
   let specificity = 0;
   const tag = /^[\w-]+|^\*/.exec(source);
@@ -46,7 +46,7 @@ function compound(source: string): Compound | null {
       const name = tag[0].toLowerCase();
       // The single native root also carries the page's typography. There is
       // no artificial html/body hierarchy in the logical tree.
-      tests.push(node => node.name === name || (!node.parent && (name === 'html' || name === 'body')));
+      tests.push(node => node.name === name || (!query && !node.parent && (name === 'html' || name === 'body')));
       specificity++;
     }
     source = source.slice(tag[0].length);
@@ -89,7 +89,7 @@ function compound(source: string): Compound | null {
       const name = functionName[1];
       const choices: Selector[] = [];
       for (const argument of split(source.slice(functionName[0].length, end - 1), ',')) {
-        const parsed = parseSelector(argument.trim());
+        const parsed = parseSelector(argument.trim(), query);
         if (!parsed) return null;
         choices.push(parsed);
       }
@@ -126,7 +126,7 @@ function compound(source: string): Compound | null {
   return {tests, specificity};
 }
 
-function parseSelector(source: string): Selector | null {
+function parseSelector(source: string, query = false): Selector | null {
   const pieces: string[] = [], combinators: string[] = [];
   let current = '', depth = 0, quote = '', next = '';
   for (const ch of source.trim()) {
@@ -149,7 +149,7 @@ function parseSelector(source: string): Selector | null {
   if (current) pieces.push(current);
   if (depth || quote || next || !pieces.length || combinators.length !== pieces.length - 1) return null;
   const parts: Compound[] = [];
-  for (const piece of pieces) { const item = compound(piece); if (!item) return null; parts.push(item); }
+  for (const piece of pieces) { const item = compound(piece, query); if (!item) return null; parts.push(item); }
   return {parts, combinators, specificity: parts.reduce((sum, item) => sum + item.specificity, 0)};
 }
 
@@ -176,22 +176,38 @@ function matches(node: TreeNode, selector: Selector, index = selector.parts.leng
 const inherited = new Set(['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'white-space']);
 export function cssName(name: string) { return name.startsWith('--') ? name : name.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()); }
 
-// A selector list is a union. Return the first descendant in tree order,
-// regardless of which selector matched it.
-export function queryDescendant(root: TreeNode, selector: string): TreeNode | null {
+// A selector list is a union. Visit each element once in tree order. Only
+// queries from the application level can return the bootstrap host itself.
+function collect(root: TreeNode, selector: string, includeRoot: boolean, first: boolean) {
+  if (typeof selector !== 'string') throw Error('Expected a native selector string');
   const choices = split(selector, ',').map(source => {
-    const parsed = parseSelector(source.trim());
+    const parsed = parseSelector(source.trim(), true);
     if (!parsed) throw Error('Unsupported native query selector ' + selector);
     return parsed;
   });
-  const stack = [...root.children].reverse();
+  const result: TreeNode[] = [];
+  const stack = includeRoot ? [root] : [...root.children].reverse();
   while (stack.length) {
     const node = stack.pop()!;
     if (node.kind !== 'element') continue;
-    if (choices.some(choice => matches(node, choice))) return node;
+    if (choices.some(choice => matches(node, choice))) {
+      result.push(node);
+      if (first) break;
+    }
     for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
   }
-  return null;
+  return result;
+}
+
+export function queryDescendant(root: TreeNode, selector: string, includeRoot = false): TreeNode | null {
+  return collect(root, selector, includeRoot, true)[0] ?? null;
+}
+
+export function queryDescendants(root: TreeNode, selector: string, includeRoot = false): TreeMatches {
+  const nodes = collect(root, selector, includeRoot, false);
+  // Membership and order are fixed. The matched objects remain live.
+  Object.defineProperty(nodes, 'item', {value: (index:number) => nodes[index >>> 0] ?? null});
+  return Object.freeze(nodes) as TreeMatches;
 }
 
 export class StyleEngine {

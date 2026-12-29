@@ -137,17 +137,35 @@ calls and `document.activeElement` reads against the attached renderer
 tree. The first matching element in current tree order wins. With no
 focused control, the root host represents the active surface. A returned
 node is a renderer handle and supports only operations the renderer
-implements. Its `querySelector` searches descendants in tree order using
-the supported CSS selector subset. Unsupported selectors raise a diagnostic.
+implements.
+
+Direct `document.querySelector(selector)` and `document.querySelectorAll(selector)`
+calls search the mounted Angular host and its descendants. Calling the
+corresponding methods on an element searches its descendants only. Selector
+lists use the supported CSS subset and return each match once in tree order.
+Unsupported selectors raise an error. The all-results query takes a static
+snapshot with indexed reads, `length`, `item(index)` and iteration. A saved
+snapshot retains the original handles across a tracked move or removal.
+This provides no browser globals, DOM constructors or live collections.
+
+On a renderer handle, `offsetWidth` and `offsetHeight` read the rounded
+bounds of the element's own widget from the most recent native layout.
+Wait for that frame before measuring updates. A read never forces a layout.
+Detached elements and elements without a published box return zero,
+including inline spans drawn as part of a larger text node. Native bounds
+exclude browser-specific metrics such as scrollbars and CSS box fragments.
 
 A call to `scrollIntoView` or a direct registration of a window scroll
 handler in the emitted application requests a single native scrolling
 surface. The linker inventories method calls in `scrollSites` without
 changing the receiving object. A method name alone cannot prove a value
 is a renderer node. Calls on other receivers may also enable the surface.
-A call chained directly from an ID lookup
+A call chained directly from an ID or selector lookup
 requires one literal `block` option, one of `start`, `center`, `end` and
 `nearest`. Native requests use the committed geometry after view updates.
+The linker also checks optional calls emitted as null checks and temporary
+variables by TypeScript for ES2016. The receiving expression and its argument
+evaluation order are preserved.
 Focus with `preventScroll` preserves this placement. A focusable plain row
 uses the shared canvas and a logical focus target. GTK controls the focus
 indicator. Nested scroll containers and smooth scrolling are unsupported.
