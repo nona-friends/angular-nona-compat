@@ -1,5 +1,29 @@
 # Native Angular compatibility
 
+## Compatibility goal for existing applications
+
+An application author should be able to point the external build tool at an
+existing Angular workspace. Preserve the original entry point and bootstrap,
+components, services, TypeScript, HTML, styles, imports, configuration,
+manifests and locks. The normal Angular build must remain usable. Keep all
+Nona dependencies, generated files and platform adapters outside the project.
+Do not require new tags, directives, a second UI or an alternative main.ts.
+Use the application's Angular compiler and preserve template diagnostics.
+
+Run unchanged third-party projects, including the open-source Bitwarden
+Desktop renderer, as compatibility tests. Check the source tree before and
+after the build, including new files. Test through the installed package.
+Report AOT compilation, native linking, launch and functional coverage
+separately. Only scenarios exercised on the actual application count.
+Document every platform substitution and report unsupported operations at
+their source. Use synthetic data and isolated services for runtime tests.
+
+This is the acceptance target. The original controls and consumer fixtures
+below remain regression tests. Their success alone does not establish
+compatibility with an unchanged Angular application.
+
+## Runtime contract
+
 Build ordinary Angular standalone TypeScript components and external templates
 using the matching Angular AOT compiler. Angular owns component state,
 scheduling, rendering instructions and lifecycle. RendererFactory2 and Renderer2

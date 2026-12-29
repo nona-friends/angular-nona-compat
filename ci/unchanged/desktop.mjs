@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import {execFileSync, spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
+import {join, resolve} from 'node:path'
+import {buildProfile} from './lock.mjs'
+
+const revision = '6fdd01bf2bdcee11012e77942ebdff66062b3296'
+const entry = 'apps/desktop/src/app/main.ts'
+const config = 'apps/desktop/tsconfig.renderer.json'
+const tools = resolve('out/desktop-tools')
+const client = join(tools, 'client')
+const read = file => readFileSync(file, 'utf8')
+const json = file => JSON.parse(read(file))
+const save = (name, value) => writeFileSync(join(tools, name),
+  JSON.stringify(value, null, 2) + '\n', {flag: 'wx'})
+const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+const names = [
+  '@angular/core', '@angular/common', '@angular/compiler', '@angular/compiler-cli',
+  '@angular/animations', '@angular/platform-browser', '@angular/forms', '@angular/router',
+  '@angular/cdk', 'typescript', 'rxjs', 'tslib', 'zone.js', '@bitwarden/sdk-internal',
+  '@bufbuild/protobuf', '@microsoft/signalr', '@microsoft/signalr-protocol-msgpack',
+  '@ng-select/ng-select', 'big-integer', 'buffer', 'core-js', 'electron', 'jszip',
+  'lunr', '@types/lunr', 'ngx-toastr', 'node-forge', '@types/node-forge', 'oauth4webapi',
+  'papaparse', '@types/papaparse', 'semver', '@types/semver', 'tldts', 'type-fest',
+  'zxcvbn', '@types/zxcvbn', '@types/node',
+]
+
+function fingerprint() {
+  const git = (...args) => execFileSync('git', args, {cwd: client, encoding: 'utf8'}).trim()
+  assert.equal(git('rev-parse', 'HEAD'), revision)
+  assert.equal(git('status', '--porcelain', '--untracked-files=all', '--ignored'), '')
+  assert.equal(existsSync(join(client, 'bitwarden_license')), false)
+  const lock = hash(join(client, 'package-lock.json'))
+  assert.equal(lock, 'b398c68bc30b8fab1009d744e119374851b89d24788a92cf5ded8769101d5300')
+  const options = json(join(client, 'angular.json')).projects.desktop.architect.build.options
+  assert.equal(options.main, entry)
+  assert.equal(hash(join(client, entry)), '3e50310dd980b113e8a7ca80749c6ac11ac7153044f717c4a890da598654f67f')
+  assert.match(read(join(client, 'apps/desktop/webpack.config.js')), /tsconfig\.renderer\.json/)
+  assert.equal(json(join(client, config)).angularCompilerOptions.strictTemplates, true)
+  const tree = createHash('sha256')
+  let files = 0
+  function walk(dir) {
+    const entries = readdirSync(join(client, dir), {withFileTypes: true})
+    for (const item of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      if (!dir && item.name === '.git') continue
+      const path = dir + item.name
+      assert.ok(item.isFile() || item.isDirectory(), 'Unexpected input type: ' + path)
+      tree.update(path + '\0')
+      if (item.isDirectory()) walk(path + '/')
+      else {
+        tree.update(hash(join(client, path)))
+        files++
+      }
+    }
+  }
+  walk('')
+  return {revision, entry, config, lock, files, treeSha256: tree.digest('hex')}
+}
+
+const input = fingerprint()
+const profile = buildProfile(json(join(client, 'package-lock.json')), names)
+const versions = profile.manifest.dependencies
+for (const name of ['@angular/core', '@angular/compiler', '@angular/compiler-cli']) {
+  assert.equal(versions[name], '21.2.20')
+}
+assert.equal(versions.typescript, '5.9.3')
+const stage = process.argv[2]
+if (stage === 'prepare') {
+  save('input.json', input)
+  save('package.json', profile.manifest)
+  save('package-lock.json', profile.lock)
+  console.log('Pinned compiler inputs', input, names.length, 'direct dependencies')
+} else if (stage === 'compile') {
+  assert.deepEqual(input, json(join(tools, 'input.json')))
+  assert.deepEqual(profile.lock, json(join(tools, 'package-lock.json')))
+  const modules = join(tools, 'node_modules')
+  for (const [name, version] of Object.entries(versions)) {
+    assert.equal(json(join(modules, name, 'package.json')).version, version, name)
+  }
+  assert.equal(existsSync(join(modules, 'electron/dist')), false)
+  // Resolve the workspace type import in preload. No native module is loaded.
+  const types = join(modules, '@bitwarden/desktop-napi')
+  mkdirSync(types)
+  copyFileSync(join(client, 'apps/desktop/desktop_native/napi/index.d.ts'), join(types, 'index.d.ts'))
+  const output = join(tools, 'aot')
+  mkdirSync(output)
+  save('tsconfig.json', {
+    extends: './client/' + config,
+    compilerOptions: {rootDir: './client', outDir: './aot', noEmitOnError: true, sourceMap: false},
+    angularCompilerOptions: {compilationMode: 'full'},
+  })
+  const compiler = join(modules, '@angular/compiler-cli')
+  const ngc = join(compiler, json(join(compiler, 'package.json')).bin.ngc)
+  const result = spawnSync(process.execPath, ['--max-old-space-size=11000', ngc, '-p', 'tsconfig.json'],
+    {cwd: tools, stdio: 'inherit'})
+  assert.deepEqual(fingerprint(), input)
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, 'Desktop ngc exit ' + (result.signal ?? result.status))
+  const js = name => read(join(output, 'apps/desktop/src/app', name + '.js'))
+  assert.match(js('main'), /platformBrowser\(\)\.bootstrapModule\(AppModule,/)
+  assert.match(js('main'), /provideZoneChangeDetection\(\)/)
+  assert.match(js('app.module'), /ɵɵdefineNgModule\(/)
+  assert.match(js('app-routing.module'), /ɵɵdefineNgModule\(/)
+  assert.match(js('app.component'), /ɵɵdefineComponent\(/)
+  const emitted = readdirSync(output, {recursive: true}).filter(name => name.endsWith('.js')).sort()
+  const digest = createHash('sha256')
+  for (const name of emitted) digest.update(name + '\0' + hash(join(output, name)))
+  const report = {...input, node: process.version, angular: versions['@angular/core'],
+    typescript: versions.typescript, unchanged: true, ngcExit: result.status,
+    javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
+    nativeLink: 'not tested', runtime: 'not tested'}
+  save('receipt.json', report)
+  console.log(report)
+} else {
+  throw Error('Expected prepare or compile')
+}
