@@ -23,7 +23,7 @@ const names = [
   '@ng-select/ng-select', 'big-integer', 'buffer', 'core-js', 'electron', 'jszip',
   'lunr', '@types/lunr', 'ngx-toastr', 'node-forge', '@types/node-forge', 'oauth4webapi',
   'papaparse', '@types/papaparse', 'semver', '@types/semver', 'tldts', 'type-fest',
-  'zxcvbn', '@types/zxcvbn', '@types/node',
+  'zxcvbn', '@types/zxcvbn', '@types/node', 'esbuild', '@babel/core',
 ]
 
 function fingerprint() {
@@ -66,6 +66,17 @@ for (const name of ['@angular/core', '@angular/compiler', '@angular/compiler-cli
 }
 assert.equal(versions.typescript, '5.9.3')
 const stage = process.argv[2]
+const compat = json('package.json')
+const archive = compat.name + '-' + compat.version + '.tgz'
+if (stage === 'prepare') {
+  execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--pack-destination', tools], {stdio: 'inherit'})
+}
+const integrity = 'sha512-' + createHash('sha512').update(readFileSync(join(tools, archive))).digest('base64')
+const spec = 'file:' + archive
+profile.manifest.dependencies[compat.name] = spec
+profile.lock.packages['node_modules/' + compat.name] = {
+  version: compat.version, resolved: spec, integrity, bin: compat.bin,
+}
 if (stage === 'prepare') {
   save('input.json', input)
   save('package.json', profile.manifest)
@@ -76,27 +87,35 @@ if (stage === 'prepare') {
   assert.deepEqual(profile.lock, json(join(tools, 'package-lock.json')))
   const modules = join(tools, 'node_modules')
   for (const [name, version] of Object.entries(versions)) {
-    assert.equal(json(join(modules, name, 'package.json')).version, version, name)
+    assert.equal(json(join(modules, name, 'package.json')).version,
+      name === compat.name ? compat.version : version, name)
   }
   assert.equal(existsSync(join(modules, 'electron/dist')), false)
   // Resolve the workspace type import in preload. No native module is loaded.
   const types = join(modules, '@bitwarden/desktop-napi')
   mkdirSync(types)
   copyFileSync(join(client, 'apps/desktop/desktop_native/napi/index.d.ts'), join(types, 'index.d.ts'))
-  const output = join(tools, 'aot')
-  mkdirSync(output)
-  save('tsconfig.json', {
-    extends: './client/' + config,
-    compilerOptions: {rootDir: './client', outDir: './aot', noEmitOnError: true, sourceMap: false},
-    angularCompilerOptions: {compilationMode: 'full'},
-  })
-  const compiler = join(modules, '@angular/compiler-cli')
-  const ngc = join(compiler, json(join(compiler, 'package.json')).bin.ngc)
-  const result = spawnSync(process.execPath, ['--max-old-space-size=11000', ngc, '-p', 'tsconfig.json'],
-    {cwd: tools, stdio: 'inherit'})
+  const output = join(tools, 'build/aot')
+  const cli = join(modules, '.bin/angular-nona-inspect')
+  const result = spawnSync(cli, ['client', 'build', '--project', 'desktop', '--tsconfig', config],
+    {cwd: tools, stdio: 'inherit', env: {...process.env, NODE_OPTIONS: '--max-old-space-size=11000'}})
   assert.deepEqual(fingerprint(), input)
   if (result.error) throw result.error
-  assert.equal(result.status, 0, 'Desktop ngc exit ' + (result.signal ?? result.status))
+  assert.equal(result.status, 0, 'Desktop inspection exit ' + (result.signal ?? result.status))
+  const graph = json(join(tools, 'build/inspection.json'))
+  assert.equal(graph.entry, entry)
+  assert.equal(graph.config, config)
+  assert.equal(graph.ngcExit, 0)
+  assert.ok(graph.partialLibraries.length > 0)
+  assert.ok(graph.partialLibraries.every(lib => lib.declarations > 0))
+  assert.ok(graph.applicationModules > 1000)
+  assert.ok(graph.externalImports.some(i => i.module === 'apps/desktop/src/app/main.js' &&
+    i.specifier === '@angular/platform-browser'))
+  assert.equal(graph.externalImports.filter(i => i.module === 'apps/desktop/src/app/main.js' &&
+    i.kind === 'stylesheet').length, 2)
+  assert.ok(graph.globals.some(i => i.module === 'apps/desktop/src/app/app.component.js' &&
+    i.key === 'ipc.platform.reloadProcess'))
+  assert.ok(!existsSync(join(tools, 'build/source')))
   const js = name => read(join(output, 'apps/desktop/src/app', name + '.js'))
   assert.match(js('main'), /platformBrowser\(\)\.bootstrapModule\(AppModule,/)
   assert.match(js('main'), /provideZoneChangeDetection\(\)/)
@@ -107,10 +126,19 @@ if (stage === 'prepare') {
   const digest = createHash('sha256')
   for (const name of emitted) digest.update(name + '\0' + hash(join(output, name)))
   const report = {...input, node: process.version, angular: versions['@angular/core'],
-    typescript: versions.typescript, unchanged: true, ngcExit: result.status,
+    typescript: versions.typescript, unchanged: true, ngcExit: graph.ngcExit, packageIntegrity: integrity,
+    applicationModules: graph.applicationModules, dependencies: graph.dependencies,
+    partialLibraries: graph.partialLibraries.length, externalImports: graph.externalImports.length,
+    declarationsLinked: graph.partialLibraries.reduce((total, lib) => total + lib.declarations, 0),
+    globals: graph.globals.length,
     javascriptFiles: emitted.length, outputSha256: digest.digest('hex'),
     nativeLink: 'not tested', runtime: 'not tested'}
   save('receipt.json', report)
+  const keys = new Map()
+  for (const ref of graph.globals) keys.set(ref.key, (keys.get(ref.key) ?? 0) + 1)
+  console.log('Most frequent references in emitted application JS',
+    [...keys].sort((a, b) => b[1] - a[1]).slice(0, 20))
+  console.log('External dependencies', [...new Set(graph.externalImports.map(i => i.specifier))].sort())
   console.log(report)
 } else {
   throw Error('Expected prepare or compile')
