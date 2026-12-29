@@ -244,6 +244,8 @@ export const viewport = {
   },
   get innerWidth() { return width; },
   get innerHeight() { return height; },
+  get bodyClasses() { return nativeStyles().bodyClasses; },
+  get rootClasses() { return nativeStyles().rootClasses; },
   get rootFontSize() {
     return nativeStyles().rootFontPixels() + 'px';
   },
@@ -259,6 +261,8 @@ export function attachViewport(doc: TreeRenderer['document']) {
   if (target || closed) throw Error('Expected one native application per bundle');
   const view = doc.defaultView;
   target = view;
+  nativeStyles().attachHost(doc.body);
+  nativeStyles().onPageChange = () => doc.invalidate?.();
   attachLookup(doc);
   documentListeners.attach(doc);
   windowListeners.attach(view);
@@ -307,6 +311,8 @@ function emitWindowEvent(view: View, type: 'resize' | 'scroll') {
 
 export function disposeViewport() {
   closed = true;
+  if (engine) engine.onPageChange = undefined;
+  engine?.attachHost();
   engine = undefined;
   for (const list of observed) list.dispose();
   disposeLookup();

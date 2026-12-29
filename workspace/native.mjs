@@ -80,7 +80,7 @@ export async function buildNative({graphInput, report, options, values, output, 
       i.module === dep.module && i.specifier === dep.specifier)))
   const viewportSites = report.globals.filter(site => site.adapter === 'viewport')
   const mediaSites = report.globals.filter(site => site.adapter === 'media')
-  const styleSites = report.globals.filter(site => site.adapter === 'rootFont')
+  const styleSites = report.globals.filter(site => ['rootFont','pageClass'].includes(site.adapter))
   const preloadSites = report.globals.filter(site => site.adapter === 'preload')
   const eventSites = report.globals.filter(site => site.adapter === 'event')
   const treeSites = report.globals.filter(site => ['lookup','children','typeGuard','focus'].includes(site.adapter))

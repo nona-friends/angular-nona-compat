@@ -244,6 +244,18 @@ if sys.argv[3] == "lookup":
         click(find(a.ROLE_PUSH_BUTTON, "Add field"))
         center = until("original reveal, scroll event and native focus", revealed)
         print("PASS GTK row center", center)
+        toggle = find(a.ROLE_PUSH_BUTTON, "Toggle lock")
+        locked_y = toggle.queryComponent().getExtents(a.WINDOW_COORDS).y
+        click(toggle)
+        find(a.ROLE_LABEL, "Locked")
+        subprocess.run(["xdotool", "click", "5"], timeout=5, check=True)
+        # Wait for another application action, then verify both the actual
+        # position and the Angular event count across the locked wheel input.
+        click(toggle)
+        find(a.ROLE_LABEL, "Unlocked")
+        until("locked wheel", lambda nodes: label(nodes, "Scroll " + str(2 * iteration + 1)))
+        assert toggle.queryComponent().getExtents(a.WINDOW_COORDS).y == locked_y
+        print("PASS GTK preserved background scroll", flush=True)
         click(find(a.ROLE_PUSH_BUTTON, "Remove field"))
         until("removed field", lambda nodes: label(nodes, "Removed") and
               label(nodes, "Scroll " + str(2 * iteration + 2)) and
@@ -251,6 +263,19 @@ if sys.argv[3] == "lookup":
         click(find(a.ROLE_PUSH_BUTTON, "Check missing"))
         find(a.ROLE_LABEL, "Missing")
         print("PASS upstream waitForElement, GTK focus, removal and timeout", iteration + 1)
+    click(find(a.ROLE_PUSH_BUTTON, "Add field"))
+    until("recentered", lambda nodes: label(nodes, "Scroll 5") and label(nodes, "Focused"))
+    toggle = find(a.ROLE_PUSH_BUTTON, "Toggle lock")
+    click(toggle)
+    find(a.ROLE_LABEL, "Locked")
+    click(toggle)
+    find(a.ROLE_LABEL, "Unlocked")
+    top = toggle.queryComponent().getExtents(a.WINDOW_COORDS).y
+    subprocess.run(["xdotool", "click", "5"], timeout=5, check=True)
+    until("wheel after unlock", lambda nodes: toggle.queryComponent().getExtents(a.WINDOW_COORDS).y < top
+          and any(n.getRole() == a.ROLE_LABEL and re.fullmatch(r"Scroll \d+", n.name)
+                  and int(n.name.split()[1]) > 5 for n in nodes))
+    print("PASS GTK wheel scroll after unlock", flush=True)
     key("alt+F4")
     sys.exit(0)
 

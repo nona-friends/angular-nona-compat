@@ -31,6 +31,7 @@ export interface ScenePresentation {
   // Return true if the presentation needs a frame independently of Angular.
   resize?(width: number, height: number): boolean | void;
   scroll?(x: number, y: number): void;
+  scrollLocks?(): {x:boolean; y:boolean};
   beginFrame(): void;
   endFrame(): void;
   kind(node: TreeNode, fallback: () => string): string;
@@ -295,6 +296,8 @@ export class Scene {
   private readonly live = new Map<TreeNode, RecordEntry>();
   private scroller?: NativeElement;
   private stopScroll?: () => void;
+  private scrollX = 0;
+  private scrollY = 0;
   private opened = false;
   private focusOnMount: TreeNode | null = null;
   private closed = false;
@@ -317,11 +320,31 @@ export class Scene {
       }
     }});
   }
+  private position(x: number, y: number) {
+    // Programmatic reveals and resets are still allowed with overflow:hidden.
+    this.scrollX = x;
+    this.scrollY = y;
+    this.scroller?.scrollTo?.(x,y);
+  }
+  private moved(view: NonNullable<NativeElement['viewport']>) {
+    const locks = this.presentation?.scrollLocks?.();
+    // Nona 0.38 reports a viewport after the native input. Restore the
+    // locked axes before notifying Angular. Content shrink can clamp them.
+    const x = locks?.x ? Math.min(this.scrollX,view.maxScrollX) : view.scrollX;
+    const y = locks?.y ? Math.min(this.scrollY,view.maxScrollY) : view.scrollY;
+    this.scrollX = x;
+    this.scrollY = y;
+    if (x !== view.scrollX || y !== view.scrollY) {
+      this.scroller?.scrollTo?.(x,y);
+      return;
+    }
+    this.presentation?.scroll?.(x,y);
+  }
   scrollToStart() {
     const root = this.scroller;
     if (!root?.scrollTo) return;
     const view = root.viewport;
-    if (view && (view.scrollX || view.scrollY)) root.scrollTo(0, 0);
+    if (view && (view.scrollX || view.scrollY)) this.position(0,0);
   }
   private reveal(widget: NativeElement, block?: BlockAlignment) {
     const root = this.scroller;
@@ -346,7 +369,7 @@ export class Scene {
     const height = view.viewportHeight - (view.maxScrollX ? trackSize : 0);
     const x = offset(view.scrollX, box.x - origin.x, box.width, Math.max(0, width), view.maxScrollX, block && 'nearest');
     const y = offset(view.scrollY, box.y - origin.y, box.height, Math.max(0, height), view.maxScrollY, block);
-    if (x !== view.scrollX || y !== view.scrollY) root.scrollTo(x, y);
+    if (x !== view.scrollX || y !== view.scrollY) this.position(x,y);
   }
   private activateButton(node: TreeNode, expected?: TreeNode) {
     if (this.closed || node.ownerDocument !== this.renderer.document || !node.isConnected || node.hiddenInTree || node.disabled) return;
@@ -662,7 +685,7 @@ export class Scene {
       if (this.presentation?.scroll) {
         this.stopScroll = this.scroller.on('viewportchange', event => {
           const view = event.viewport;
-          if (!this.closed && view) this.presentation?.scroll?.(view.scrollX, view.scrollY);
+          if (!this.closed && view) this.moved(view);
         });
       }
     }

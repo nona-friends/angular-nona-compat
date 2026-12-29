@@ -159,6 +159,24 @@ if(ctx.rejectBootstrap){
     page.nearest();
     await flush();
     assert.equal(root.offsets.length,1,'Visible row should stay put');
+    assert.equal(page.locked(),false);
+    assert.ok(captions().includes('Unlocked'));
+    if (i) page.lock(); else await emit(button('Toggle lock'),'activate');
+    await flush();
+    assert.ok(page.locked() && captions().includes('Locked') && !captions().includes('Unlocked'));
+    page.lock();
+    for (const y of [725,420,621]) {
+      root.scrollTo(0,y);
+      assert.equal(root.viewport.scrollY,620,'Preserve the nonzero position while locked');
+      assert.equal(page.offset,620);
+      assert.equal(page.scrolls(),2*i+1,'No transient offset delivered to the application');
+    }
+    if (i) page.unlock(); else await emit(button('Toggle lock'),'activate');
+    await flush();
+    assert.ok(!page.locked() && captions().includes('Unlocked') && !captions().includes('Locked'));
+    assert.equal(tree.document.activeElement,entry);
+    assert.equal(page.find('строка'),entry);
+    console.log('PASS original scroll strategy, retained focus and CSS-only redraw');
     assert.notEqual(entry,previous);
     assert.equal(tree.document.childrenChanged,undefined);
     previous=entry;
@@ -253,6 +271,46 @@ if(ctx.rejectBootstrap){
   const entry=all('entry')[0], clear=button('Clear');
   assert.ok(entry && clear);
   assert.deepEqual(captions(),['Ready','Inactive']);
+  const host=app.renderer.host;
+  const caption=()=>all('text').find(node=>node.props.text==='Ready');
+  const ready=caption();
+  function checkTheme(color){
+    assert.equal(caption(),ready);
+    assert.equal(ready.props.color,color);
+    assert.equal(host.classList.contains('shell'),true);
+    assert.equal(host.classList.contains('day'),false);
+    assert.equal(host.classList.contains('night'),false);
+    assert.equal(page.hasShell(),false);
+  }
+  assert.equal(page.hasDay(),true);
+  checkTheme('#176653');
+  assert.throws(()=>page.invalid(),/Invalid page class token/);
+  assert.equal(page.hasNight(),false,'Validate all arguments before changing the class set');
+  assert.equal(page.contrast(true),true);
+  assert.equal(page.contrast(true),true);
+  await app.frameApplied();
+  checkTheme('#522879');
+  assert.equal(host.querySelector('html,body'),null);
+  assert.equal(host.parentElement,null);
+  assert.equal(page.contrast(false),false);
+  await app.frameApplied();
+  checkTheme('#176653');
+  // No Angular event, signal write or change detection request between frames.
+  page.reset();
+  await app.frameApplied();
+  assert.equal(page.hasDay(),false);
+  checkTheme('#123456');
+  assert.equal(page.night(),true);
+  await app.frameApplied();
+  checkTheme('#9a3154');
+  assert.equal(page.night(),false);
+  await app.frameApplied();
+  checkTheme('#123456');
+  page.day();
+  await app.frameApplied();
+  checkTheme('#176653');
+  assert.equal(all('entry')[0],entry);
+  assert.equal(button('Clear'),clear);
   const activate=active=>win.opts.onEvent({type:'activation',active});
   assert.equal(page.nothing(),true);
   assert.equal(page.current(),false);
@@ -295,6 +353,8 @@ if(ctx.rejectBootstrap){
   assert.equal(page.query(),'zzz');
   await emit(clear,'activate');
   await until(()=>captions().includes('Ready') && entry.props.text==='');
+  assert.equal(caption().props.color,'#176653');
+  assert.equal(caption().props.background,'#eef4fb','Body tracks focus in application descendants');
   assert.equal(all('entry')[0],entry);
   assert.equal(button('Clear'),clear);
   assert.equal(page.input,field);
@@ -325,7 +385,20 @@ if(ctx.rejectBootstrap){
   await flush();
   assert.equal(all('entry').length,0);
   assert.equal(doc.activeElement,null);
+  assert.equal(page.hasDay(),true);
+  page.hidden.set(false);
+  await until(()=>all('entry').length===1);
+  for (const root of [true,false]) {
+    page.loading(root,true);
+    await app.frameApplied();
+    assert.equal(all('entry').length,0,'Hidden page ancestor takes priority over host display');
+    page.loading(root,false);
+    await app.frameApplied();
+    assert.equal(all('entry').length,1);
+  }
   app.close();
+  assert.equal(page.cleaned,true);
+  console.log('PASS global page styles before bootstrap, frame updates, host isolation and cleanup');
   activate(false);
   activate(true);
   assert.equal(page.current(),false);

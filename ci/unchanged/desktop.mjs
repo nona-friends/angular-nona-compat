@@ -191,9 +191,12 @@ if (stage === 'prepare') {
     .map(s => s.key),['document.documentElement','document.body','document.activeElement'])
   assert.ok(treeSites.some(s => s.module === components + 'input/autofocus.directive.js' &&
     s.key === 'document.hasFocus' && s.adapter === 'lookup'))
-  assert.ok(missing.globals.some(s => s.key === 'document.body.classList.add'))
   const mediaSites = graph.globals.filter(site => site.adapter === 'media')
-  const styleSites = graph.globals.filter(site => site.adapter === 'rootFont')
+  const styleSites = graph.globals.filter(site => ['rootFont','pageClass'].includes(site.adapter))
+  for (const service of ['libs/components/src/dialog/dialog.service.js','libs/angular/src/services/modal.service.js']) {
+    assert.deepEqual(styleSites.filter(s => s.module === service && s.adapter === 'pageClass').map(s => s.key),
+      ['document.body.classList.add','document.body.classList.remove'])
+  }
   const fontHelper = 'libs/components/src/shared/root-font-size.js'
   assert.deepEqual(styleSites.filter(s => s.module === fontHelper).map(s => s.key),
     ['document','getComputedStyle','document.documentElement'])
