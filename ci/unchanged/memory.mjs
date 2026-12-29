@@ -41,7 +41,13 @@ class Window {
 const errors=[];
 const diagnostics=[];
 const marks=new Set();
+const builtins=new Set(['node:events','node:stream','node:buffer','node:path','node:url','node:util']);
+const usedBuiltins=new Set();
 const ctx={AbortController,AbortSignal,process:{getBuiltinModule(name){
+  if(process.argv[2]==='builtins' && builtins.has(name)){
+    usedBuiltins.add(name);
+    return process.getBuiltinModule(name);
+  }
   assert.equal(name,'nona:gui');
   return {Window,Element,ready:o=>{app=o;}};
 }},
@@ -88,7 +94,7 @@ assert.equal('document' in ctx,false);
 assert.equal('shell' in ctx,false);
 assert.equal('ipc' in ctx,false);
 assert.equal('MutationObserver' in ctx,false);
-if(['module','major','styles','lookup','media','target','query'].includes(process.argv[2])){
+if(['module','major','styles','lookup','media','target','query','builtins'].includes(process.argv[2])){
   assert.equal(typeof ctx.Zone,'undefined');
   assert.equal(marks.has('Zone'),false);
 } else {
@@ -239,6 +245,23 @@ if(ctx.rejectBootstrap){
   assert.equal(page.scrolls(),finalScrolls,'No post-close scroll');
   assert.equal(tree.document.childrenChanged,undefined);
   console.log('PASS duplicate ID order, retained nodes, subtree filtering, 100 disconnects and close');
+} else if(process.argv[2]==='builtins'){
+  const util=process.getBuiltinModule('node:util');
+  assert.equal(ctx.TextEncoder,util.TextEncoder);
+  assert.equal(ctx.TextDecoder,util.TextDecoder);
+  assert.equal('require' in ctx,false);
+  assert.deepEqual(captions(),['Ready']);
+  const control=button('Run');
+  await emit(control,'activate');
+  const expected='Привет / note.txt / /sample / 1';
+  await until(()=>captions().includes(expected));
+  assert.equal(app.instance.deliveries,1);
+  assert.equal(button('Run'),control);
+  assert.deepEqual(usedBuiltins,builtins);
+  if(process.argv.includes('--destroy')) app.app.destroy();
+  app.close();
+  assert.equal(control.events.size,0);
+  console.log('PASS shared codecs, emitter identity, stream, buffer, path and URL',expected);
 } else if(process.argv[2]==='query'){
   const page=app.instance;
   assert.equal(page.sizing.itemSize,17);

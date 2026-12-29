@@ -43,6 +43,21 @@ jobs:
         run: node ci/unchanged/zone.test.mjs
       - name: Inspect original Desktop with the installed CLI and check source integrity
         run: node ci/unchanged/desktop.mjs compile
+      - name: Verify static built-ins in an independent Angular ELF on GTK X11
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ci/unchanged/builtins.test.mjs out/desktop-tools out/desktop-tools/client --elf
+          cd out/desktop-tools/builtins-native
+          mkdir receipts
+          test -x application
+          sha256sum application > receipts/SHA256SUMS
+          docker run --rm -v "$PWD/application:/native:ro" -v "$GITHUB_WORKSPACE/ci/unchanged:/ci:ro" \
+            -v "$PWD/receipts:/receipts" ubuntu:24.04 bash /ci/gtk.sh builtins 2>&1 | tee receipts/gtk.log
+          test "$(cat receipts/native.exit)" = 0
+          test "$(grep -Fxc 'PASS builtins destroy 1' receipts/events.log)" = 1
+          test "$(grep -c '^PASS builtins destroy' receipts/events.log)" = 1
+          sha256sum -c receipts/SHA256SUMS
       - name: Run the original settings lookup helper in an isolated Angular view
         shell: bash
         run: |
@@ -106,6 +121,8 @@ jobs:
             out/desktop-tools/receipt.json
             out/desktop-tools/build/inspection.json
             out/desktop-tools/build/styles.json
+            out/desktop-tools/builtins-native/builtins-proof.json
+            out/desktop-tools/builtins-native/receipts/
             out/desktop-tools/lookup-native/lookup-proof.json
             out/desktop-tools/lookup-native/receipts/
             out/desktop-tools/media-native/media-proof.json
